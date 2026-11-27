@@ -7,11 +7,11 @@ description: Implement or debug axtext editing behavior, including multi-caret e
 
 ## Trace the input path
 
-- Start in `app/src/ui.rs` for keyboard and pointer events and focus routing.
-  Follow `Cmd` or `Intent` in `app/src/cmd.rs` to the dispatch in
-  `app/src/commands.rs`. Keep find, replace, palette and prompt fields able to
+- Start in `src/ui.rs` for keyboard and pointer events and focus routing.
+  Follow `Cmd` or `Intent` in `src/cmd.rs` to the dispatch in
+  `src/commands.rs`. Keep find, replace, palette and prompt fields able to
   consume their own text and navigation input.
-- Keep document changes in `app/src/buffer.rs`. Reuse buffer operations so
+- Keep document changes in `src/buffer.rs`. Reuse buffer operations so
   editing from a shortcut and editing from a command share the same behavior.
   For IME work, check where composing text is displayed and where committed
   text enters the normal edit path.
@@ -30,7 +30,7 @@ description: Implement or debug axtext editing behavior, including multi-caret e
 ## Verify
 
 ```sh
-cargo test --locked --manifest-path app/Cargo.toml buffer::tests
+cargo test --locked buffer::tests
 ```
 
 For changes to event routing, verify typing in the editor and the affected

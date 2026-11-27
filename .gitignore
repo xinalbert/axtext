@@ -2,10 +2,9 @@
 .DS_Store
 
 # Cargo outputs and local editor state
-/app/target/
-/app/data/Preferences.json
+/target/
 /data/Preferences.json
-/app/shots/
+/shots/
 
 # Local Craft session and investigation artifacts
 /build-activity.log

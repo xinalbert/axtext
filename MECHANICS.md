@@ -3,7 +3,7 @@
 Target studied: `/Applications/Sublime Text.app` (build 4152, `sublime_text` Mach-O universal
 binary, sha256 `29c0478e…22997`), plus its read-only resource packages.
 Everything below was read from files or from the binary's code — nothing was run.
-Machine-readable copy: `app/mechanics.json`.
+See the [machine-readable values](mechanics.json).
 
 ## 1. Look — colours
 

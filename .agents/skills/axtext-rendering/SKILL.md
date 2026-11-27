@@ -7,10 +7,10 @@ description: Change or verify axtext visual behavior, including editor and panel
 
 ## Locate the change
 
-- Use `app/src/view.rs` for panel layout and editor painting, `theme.rs` for
+- Use `src/view.rs` for panel layout and editor painting, `theme.rs` for
   shared metrics and palette values, and `prefs.rs` for configurable defaults.
   Font setup and the first measurement pass live in `ui.rs`.
-- `app/src/paint.rs` owns the per-line galley cache and the mapping between
+- `src/paint.rs` owns the per-line galley cache and the mapping between
   buffer positions and visual rows. When a change affects geometry, verify
   cache invalidation, pointer hit testing, and caret and selection placement on
   wrapped lines. Measure fonts inside an active egui pass.
