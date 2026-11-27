@@ -1,0 +1,21 @@
+# macOS metadata
+.DS_Store
+
+# Cargo outputs and local editor state
+/app/target/
+/app/data/Preferences.json
+/data/Preferences.json
+/app/shots/
+
+# Local Craft session and investigation artifacts
+/build-activity.log
+/capture/
+/checks/
+/craft.json
+/feed.json
+/inbox/
+/investigation.cany/
+/pinned/
+/reference/picture-1.jpg
+/transcript.json
+/usage.json

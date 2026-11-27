@@ -1,0 +1,492 @@
+//! A small hand-written tokenizer.
+//!
+//! The original gets its highlighting from `.sublime-syntax` files inside the
+//! `Python`, `HTML`, `JavaScript`, … packages; the *colours* those syntax
+//! definitions select come from the colour scheme, which is what is reproduced
+//! here (`MECHANICS.md` §1). Rather than re-implement the syntax engine, this
+//! recognises the same handful of scopes with per-language rules and maps them
+//! onto the scheme's colours.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Text,
+    Comment,
+    String,
+    Number,
+    Constant,
+    Keyword,
+    Storage,
+    Support,
+    Variable,
+    Entity,
+    Operator,
+    Punct,
+    Tag,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tok {
+    pub start: usize,
+    pub end: usize,
+    pub scope: Scope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lang {
+    Plain,
+    Rust,
+    Python,
+    JavaScript,
+    C,
+    Json,
+    Html,
+    Markdown,
+    Shell,
+    Yaml,
+}
+
+impl Default for Lang {
+    fn default() -> Self {
+        Lang::Plain
+    }
+}
+
+pub const LANGS: [(&str, Lang); 10] = [
+    ("Plain Text", Lang::Plain),
+    ("Rust", Lang::Rust),
+    ("Python", Lang::Python),
+    ("JavaScript", Lang::JavaScript),
+    ("C/C++", Lang::C),
+    ("JSON", Lang::Json),
+    ("HTML", Lang::Html),
+    ("Markdown", Lang::Markdown),
+    ("Shell Script", Lang::Shell),
+    ("YAML", Lang::Yaml),
+];
+
+impl Lang {
+    pub fn from_path(p: &str) -> Lang {
+        let ext = p.rsplit('.').next().unwrap_or("").to_lowercase();
+        match ext.as_str() {
+            "rs" | "ron" => Lang::Rust,
+            "py" | "pyw" => Lang::Python,
+            "js" | "mjs" | "jsx" | "ts" | "tsx" => Lang::JavaScript,
+            "c" | "h" | "cpp" | "hpp" | "cc" | "m" | "mm" => Lang::C,
+            "json" | "jsonc" | "sublime-settings" | "sublime-keymap" | "sublime-theme"
+            | "sublime-color-scheme" => Lang::Json,
+            "html" | "htm" | "xml" | "svg" => Lang::Html,
+            "md" | "markdown" => Lang::Markdown,
+            "sh" | "bash" | "zsh" => Lang::Shell,
+            "yaml" | "yml" => Lang::Yaml,
+            _ => Lang::Plain,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        LANGS
+            .iter()
+            .find(|(_, l)| *l == self)
+            .map(|(n, _)| *n)
+            .unwrap_or("Plain Text")
+    }
+
+    fn line_comment(self) -> Option<&'static str> {
+        match self {
+            Lang::Rust | Lang::JavaScript | Lang::C | Lang::Json | Lang::Shell => Some("//"),
+            Lang::Python | Lang::Yaml => Some("#"),
+            _ => None,
+        }
+    }
+}
+
+fn is_ident_start(c: char) -> bool {
+    c.is_alphabetic() || c == '_' || c == '$' || c == '@' || c == '#'
+}
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn kw(l: Lang) -> &'static [&'static str] {
+    match l {
+        Lang::Rust => &[
+            "as", "break", "const", "continue", "dyn", "else", "enum", "extern", "false", "fn",
+            "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+            "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true",
+            "type", "unsafe", "use", "where", "while", "async", "await", "crate",
+        ],
+        Lang::Python => &[
+            "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+            "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in",
+            "is", "lambda", "None", "not", "or", "pass", "raise", "return", "True", "False",
+            "try", "while", "with", "yield", "self", "cls",
+        ],
+        Lang::JavaScript => &[
+            "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger",
+            "default", "delete", "do", "else", "export", "extends", "false", "finally", "for",
+            "from", "function", "get", "if", "import", "in", "instanceof", "let", "new", "null",
+            "of", "return", "set", "static", "super", "switch", "this", "throw", "true", "try",
+            "typeof", "undefined", "var", "void", "while", "with", "yield",
+        ],
+        Lang::C => &[
+            "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
+            "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
+            "register", "return", "short", "signed", "sizeof", "static", "struct", "switch",
+            "typedef", "union", "unsigned", "void", "volatile", "while", "NULL", "bool", "new",
+            "delete", "class", "public", "private", "protected", "template", "namespace", "using",
+        ],
+        Lang::Json => &["true", "false", "null"],
+        Lang::Html => &[
+            "if", "else", "for", "foreach", "while", "end", "true", "false", "null", "return",
+            "function", "var", "let", "const",
+        ],
+        Lang::Markdown => &[],
+        Lang::Shell => &[
+            "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
+            "esac", "function", "return", "local", "export", "in", "echo", "cd", "set", "source",
+        ],
+        Lang::Yaml => &[
+            "true", "false", "null", "yes", "no", "on", "off",
+        ],
+        Lang::Plain => &[],
+    }
+}
+
+fn types(l: Lang) -> &'static [&'static str] {
+    match l {
+        Lang::Rust => &[
+            "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64",
+            "bool", "char", "str", "String", "Vec", "Option", "Some", "None", "Result", "Ok",
+            "Err", "Box", "Arc", "Rc", "HashMap",
+        ],
+        Lang::Python => &[
+            "int", "float", "str", "bytes", "list", "dict", "tuple", "set", "bool", "object",
+            "print", "len", "range", "enumerate", "zip", "map", "filter", "isinstance",
+            "super", "type", "open", "abs", "min", "max", "sum", "sorted",
+        ],
+        Lang::JavaScript => &[
+            "Array", "Object", "String", "Number", "Boolean", "Math", "JSON", "Map", "Set",
+            "Promise", "console", "document", "window", "Date", "RegExp", "Symbol",
+        ],
+        Lang::C => &[
+            "int", "char", "float", "double", "void", "size_t", "FILE", "printf", "malloc",
+            "free", "std",
+        ],
+        Lang::Shell => &["sudo", "grep", "awk", "sed", "cat", "ls", "rm", "cp", "mv", "mkdir"],
+        _ => &[],
+    }
+}
+
+/// Tokenise one logical line (no `\n` inside).
+pub fn tokenize(line: &str, lang: Lang, state: &mut Lang) -> Vec<Tok> {
+    let _ = state;
+    let b: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let push = |out: &mut Vec<Tok>, start: usize, end: usize, scope: Scope| {
+        if end > start {
+            out.push(Tok { start, end, scope });
+        }
+    };
+
+    if lang == Lang::Markdown {
+        return tokenize_md(&b);
+    }
+    if lang == Lang::Yaml {
+        return tokenize_yaml(&b);
+    }
+
+    let lc = lang.line_comment().unwrap_or("");
+    while i < b.len() {
+        let c = b[i];
+        // whitespace
+        if c == ' ' || c == '\t' {
+            let s = i;
+            while i < b.len() && (b[i] == ' ' || b[i] == '\t') {
+                i += 1;
+            }
+            continue;
+        }
+        // line comment
+        if !lc.is_empty() && line_at(&b, i, lc) {
+            push(&mut out, i, b.len(), Scope::Comment);
+            i = b.len();
+            continue;
+        }
+        // block comment (rust/py/doc)
+        if lang == Lang::Rust && line_at(&b, i, "/*") {
+            let s = i;
+            i += 2;
+            let mut depth = 1;
+            while i < b.len() && depth > 0 {
+                if line_at(&b, i, "/*") {
+                    depth += 1;
+                    i += 2;
+                } else if line_at(&b, i, "*/") {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            push(&mut out, s, i, Scope::Comment);
+            continue;
+        }
+        if (lang == Lang::C || lang == Lang::JavaScript || lang == Lang::Html)
+            && (line_at(&b, i, "/*") || line_at(&b, i, "<!--"))
+        {
+            let close = if line_at(&b, i, "<!--") { "-->" } else { "*/" };
+            let s = i;
+            i += if close == "-->" { 4 } else { 2 };
+            while i < b.len() && !line_at(&b, i, close) {
+                i += 1;
+            }
+            i = (i + close.len()).min(b.len());
+            push(&mut out, s, i, Scope::Comment);
+            continue;
+        }
+        // strings
+        if matches!(c, '"' | '\'' | '`') {
+            let s = i;
+            let quote = c;
+            let triple = lang == Lang::Python && line_at(&b, i, "\"\"\"") || lang == Lang::Python && line_at(&b, i, "'''");
+            if triple {
+                let q3: String = line[s..s + 3].chars().collect();
+                i += 3;
+                while i < b.len() && !line_at(&b, i, &q3) {
+                    i += 1;
+                }
+                i = (i + 3).min(b.len());
+                push(&mut out, s, i, Scope::String);
+                continue;
+            }
+            // rust raw strings r"..."
+            let raw = lang == Lang::Rust && c == '"' && i > 0 && b[i - 1] == 'r';
+            i += 1;
+            let mut closed = false;
+            while i < b.len() {
+                if b[i] == '\\' && !raw {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == quote {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            if closed || lang == Lang::Json || i >= b.len() {
+                push(&mut out, s, i, Scope::String);
+            } else {
+                push(&mut out, s, i, Scope::Invalid);
+            }
+            continue;
+        }
+        // numbers
+        if c.is_ascii_digit()
+            || (c == '.' && i + 1 < b.len() && b[i + 1].is_ascii_digit())
+        {
+            let s = i;
+            while i < b.len()
+                && (b[i].is_alphanumeric() || b[i] == '.' || b[i] == '_')
+            {
+                i += 1;
+            }
+            push(&mut out, s, i, Scope::Number);
+            continue;
+        }
+        // html tag
+        if lang == Lang::Html && c == '<' {
+            let s = i;
+            let j = i + 1;
+            if j < b.len() && (b[j].is_alphabetic() || b[j] == '/' || b[j] == '!') {
+                let mut k = j;
+                while k < b.len() && b[k] != '>' {
+                    k += 1;
+                }
+                push(&mut out, s, (k + 1).min(b.len()), Scope::Tag);
+                i = k + 1;
+                continue;
+            }
+        }
+        // decorator / attribute
+        if (lang == Lang::Python || lang == Lang::Rust || lang == Lang::JavaScript)
+            && (c == '@' || (lang == Lang::Rust && c == '#'))
+        {
+            let s = i;
+            i += 1;
+            while i < b.len() && is_ident(b[i]) {
+                i += 1;
+            }
+            push(&mut out, s, i, Scope::Entity);
+            continue;
+        }
+        // identifier
+        if is_ident_start(c) {
+            let s = i;
+            while i < b.len() && is_ident(b[i]) {
+                i += 1;
+            }
+            let word: String = b[s..i].iter().collect();
+            let lower = word.to_lowercase();
+            let scope = if kw(lang).contains(&word.as_str()) || kw(lang).contains(&lower.as_str())
+            {
+                Scope::Keyword
+            } else if types(lang).contains(&word.as_str()) {
+                Scope::Support
+            } else if word.chars().next().map(char::is_uppercase).unwrap_or(false) {
+                Scope::Entity
+            } else if i < b.len() && b[i] == '(' {
+                Scope::Entity
+            } else if lang == Lang::Json {
+                Scope::Variable
+            } else {
+                Scope::Text
+            };
+            push(&mut out, s, i, scope);
+            continue;
+        }
+        // punctuation / operators
+        let s = i;
+        i += 1;
+        push(&mut out, s, i, Scope::Punct);
+    }
+    out
+}
+
+fn tokenize_md(b: &[char]) -> Vec<Tok> {
+    let mut out = Vec::new();
+    let s: String = b.iter().collect();
+    let t = s.trim_start();
+    let indent = s.len() - t.len();
+    if t.starts_with('#') {
+        out.push(Tok { start: 0, end: b.len(), scope: Scope::Keyword });
+        return out;
+    }
+    if t.starts_with("```") {
+        out.push(Tok { start: indent, end: b.len(), scope: Scope::Comment });
+        return out;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        if (b[i] == '*' || b[i] == '_' || b[i] == '`') && i + 1 < b.len() && b[i + 1] == b[i] {
+            let q = b[i];
+            let s = i;
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == q && b[i + 1] == q) {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+            out.push(Tok { start: s, end: i, scope: if q == '`' { Scope::String } else { Scope::Entity } });
+            continue;
+        }
+        if b[i] == '*' || b[i] == '_' || b[i] == '`' {
+            let q = b[i];
+            let s = i;
+            i += 1;
+            while i < b.len() && b[i] != q {
+                i += 1;
+            }
+            i = (i + 1).min(b.len());
+            out.push(Tok { start: s, end: i, scope: if q == '`' { Scope::String } else { Scope::Entity } });
+            continue;
+        }
+        if b[i].is_ascii_digit() || (b[i] == '-' && i + 1 < b.len() && b[i + 1] == ' ') {
+            let s = if b[i] == '-' { i } else { i };
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == '.') {
+                i += 1;
+            }
+            if i < b.len() && b[i] == '.' {
+                i += 1;
+            }
+            out.push(Tok { start: s, end: i, scope: Scope::Number });
+            continue;
+        }
+        if b[i] == '[' {
+            let s = i;
+            while i < b.len() && b[i] != ']' {
+                i += 1;
+            }
+            i = (i + 1).min(b.len());
+            if i < b.len() && b[i] == '(' {
+                while i < b.len() && b[i] != ')' {
+                    i += 1;
+                }
+                i = (i + 1).min(b.len());
+            }
+            out.push(Tok { start: s, end: i, scope: Scope::Variable });
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn tokenize_yaml(b: &[char]) -> Vec<Tok> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == '#' {
+            out.push(Tok { start: i, end: b.len(), scope: Scope::Comment });
+            break;
+        }
+        if c == '-' && (i == 0 || b[i - 1] == ' ') && i + 1 < b.len() && b[i + 1] == ' ' {
+            out.push(Tok { start: i, end: i + 1, scope: Scope::Keyword });
+            i += 2;
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let s = i;
+            let q = c;
+            i += 1;
+            while i < b.len() && b[i] != q {
+                i += 1;
+            }
+            i = (i + 1).min(b.len());
+            out.push(Tok { start: s, end: i, scope: Scope::String });
+            continue;
+        }
+        if is_ident_start(c) {
+            let s = i;
+            while i < b.len() && (is_ident(b[i]) || b[i] == '-' || b[i] == '.') {
+                i += 1;
+            }
+            let word: String = b[s..i].iter().collect();
+            let is_key = i < b.len() && (b[i] == ':' || (b[i] == ' ' && i + 1 < b.len() && b[i + 1] == ':'));
+            let scope = if is_key {
+                Scope::Variable
+            } else if kw(Lang::Yaml).contains(&word.as_str()) {
+                Scope::Constant
+            } else if word.chars().next().map(char::is_uppercase).unwrap_or(false) {
+                Scope::Entity
+            } else {
+                Scope::Text
+            };
+            out.push(Tok { start: s, end: i, scope });
+            continue;
+        }
+        if c.is_ascii_digit() || (c == '.' && i + 1 < b.len() && b[i + 1].is_ascii_digit()) {
+            let s = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == '.' || b[i] == '_') {
+                i += 1;
+            }
+            out.push(Tok { start: s, end: i, scope: Scope::Number });
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn line_at(b: &[char], i: usize, s: &str) -> bool {
+    let mut j = 0;
+    for c in s.chars() {
+        if i + j >= b.len() || b[i + j] != c {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}

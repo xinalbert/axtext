@@ -1,0 +1,109 @@
+//! axtext — a small text editor in Rust.
+//!
+//! The interface metrics, colours and keybindings were measured from a
+//! well-known desktop editor and are documented in `MECHANICS.md`; no code,
+//! assets or text from it are used here.
+//!
+//! usage: axtext [--screenshot <out.png>] [file …]
+
+mod buffer;
+mod cmd;
+mod commands;
+mod paint;
+mod prefs;
+mod session;
+mod syntax;
+mod theme;
+mod ui;
+mod view;
+
+use std::path::PathBuf;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut shot: Option<std::sync::Arc<ui::Shot>> = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--screenshot" => {
+                let p = args.next().unwrap_or_else(|| "axtext.png".to_owned());
+                shot = Some(std::sync::Arc::new(ui::Shot {
+                    path: PathBuf::from(p),
+                    frames: 60,
+                    done: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                }));
+            }
+            "-h" | "--help" => {
+                println!("usage: axtext [--screenshot <out.png>] [file …]");
+                return Ok(());
+            }
+            other => files.push(PathBuf::from(other)),
+        }
+    }
+
+    let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let (settings, loaded) = prefs::Settings::load_from_disk(&start);
+    for l in &loaded {
+        eprintln!("using settings from {}", l.display());
+    }
+
+    // Restore the previous window's files if nothing was given on the command
+    // line and no settings file asked for anything either.
+    let mut folder: Option<PathBuf> = None;
+    if files.is_empty() && loaded.is_empty() {
+        if let Some(p) = session::session_dir() {
+            if let Some(s) = session::load_session(&p) {
+                files = s.files;
+                folder = s.folders.into_iter().next();
+            }
+        }
+    }
+
+    let app = ui::App::new(settings, &files, folder, shot.clone());
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1200.0, 760.0])
+            .with_title("axtext"),
+        // In screenshot mode there is nobody to type to.
+        clipboard_shortcuts: shot.is_none(),
+        ..Default::default()
+    };
+
+    let result = eframe::run_native("axtext", opts, Box::new(move |cc| Ok(Box::new(app.start(cc)))));
+
+    let mut ok = true;
+    if let Some(s) = shot.as_ref() {
+        match s.done.lock().ok().and_then(|d| d.clone()) {
+            Some(img) => match ui::write_png(&s.path, &img) {
+                Ok(()) => {
+                    let (colours, spread) = ui::image_spread(&img);
+                    println!(
+                        "screenshot: {} ({}x{}), {} distinct colours, channel spread {}",
+                        s.path.display(),
+                        img.width(),
+                        img.height(),
+                        colours,
+                        spread
+                    );
+                    if colours < 8 || spread < 40 {
+                        eprintln!("screenshot looks blank");
+                        ok = false;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("screenshot write failed: {e}");
+                    ok = false;
+                }
+            },
+            None => {
+                eprintln!("screenshot: the window never returned a frame");
+                ok = false;
+            }
+        }
+    }
+    result?;
+    if !ok {
+        return Err("screenshot was blank or missing".into());
+    }
+    Ok(())
+}
