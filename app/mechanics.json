@@ -1,0 +1,472 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "font face",
+   "group": "typography",
+   "value": "Menlo",
+   "source": "Preferences (OSX).sublime-settings:4"
+  },
+  {
+   "name": "font size",
+   "group": "typography",
+   "value": 12,
+   "unit": "pt",
+   "source": "Preferences.sublime-settings:127"
+  },
+  {
+   "name": "line spacing",
+   "group": "typography",
+   "value": 1.0,
+   "source": "Preferences.sublime-settings:213; View::set_line_height 0x1002d7d14"
+  },
+  {
+   "name": "ui font size",
+   "group": "typography",
+   "value": 12,
+   "unit": "pt",
+   "source": "Default.sublime-theme:6 font_size"
+  },
+  {
+   "name": "ui font size small",
+   "group": "typography",
+   "value": 11,
+   "unit": "pt",
+   "source": "Default.sublime-theme:5 font_size_sm"
+  },
+  {
+   "name": "tab size",
+   "group": "editing",
+   "value": 4,
+   "unit": "spaces",
+   "source": "Preferences.sublime-settings:109"
+  },
+  {
+   "name": "translate tabs to spaces",
+   "group": "editing",
+   "value": false,
+   "source": "Preferences.sublime-settings:115"
+  },
+  {
+   "name": "margin columns",
+   "group": "layout",
+   "value": 4,
+   "source": "Preferences.sublime-settings:33"
+  },
+  {
+   "name": "ruler column",
+   "group": "layout",
+   "value": 80,
+   "source": "Preferences.sublime-settings:46"
+  },
+  {
+   "name": "caret width",
+   "group": "caret",
+   "value": 2,
+   "unit": "px",
+   "source": "View::get_caret_width 0x1002eb5b4"
+  },
+  {
+   "name": "caret extra width",
+   "group": "caret",
+   "value": 0,
+   "unit": "px",
+   "source": "Preferences.sublime-settings:293"
+  },
+  {
+   "name": "caret extra top",
+   "group": "caret",
+   "value": 0,
+   "unit": "px",
+   "source": "Preferences.sublime-settings:297"
+  },
+  {
+   "name": "caret extra bottom",
+   "group": "caret",
+   "value": 0,
+   "unit": "px",
+   "source": "Preferences.sublime-settings:300"
+  },
+  {
+   "name": "caret style",
+   "group": "caret",
+   "value": "smooth",
+   "source": "Preferences.sublime-settings:285"
+  },
+  {
+   "name": "caret blink period",
+   "group": "caret",
+   "value": 1.2,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "tab bar height",
+   "group": "layout",
+   "value": 34,
+   "unit": "px",
+   "source": "Default.sublime-theme:625 tab_height"
+  },
+  {
+   "name": "tab inner margin",
+   "group": "layout",
+   "value": 12,
+   "unit": "px",
+   "source": "Default.sublime-theme:578"
+  },
+  {
+   "name": "tab min width",
+   "group": "layout",
+   "value": 48,
+   "unit": "px",
+   "source": "register_tabset_control_initializer 0x1003d0c8c property slot 100"
+  },
+  {
+   "name": "tab overlap",
+   "group": "layout",
+   "value": 0,
+   "unit": "px",
+   "source": "register_tabset_control_initializer 0x1003d0c8c property slot 104"
+  },
+  {
+   "name": "tab horizontal padding",
+   "group": "layout",
+   "value": 20,
+   "unit": "px",
+   "source": "edit_window::apply_settings 0x1003120b4 @ 0x1003134a4 mov w8,#20 -> slot 104"
+  },
+  {
+   "name": "mouse click spacing",
+   "group": "input",
+   "value": 20,
+   "unit": "px",
+   "source": "mach-o .rdata 0x1005db1a8 property slot 104"
+  },
+  {
+   "name": "side bar row padding",
+   "group": "layout",
+   "value": "16, 3, 4, 3",
+   "unit": "px ltrb",
+   "source": "Default.sublime-theme:216"
+  },
+  {
+   "name": "status bar content margin",
+   "group": "layout",
+   "value": "8, 0, 8, 0",
+   "unit": "px ltrb",
+   "source": "Default.sublime-theme:2411"
+  },
+  {
+   "name": "panel row padding",
+   "group": "layout",
+   "value": "16, 2, 4, 2",
+   "unit": "px ltrb",
+   "source": "Default.sublime-theme:226"
+  },
+  {
+   "name": "overlay row padding",
+   "group": "layout",
+   "value": "6, 4, 6, 4",
+   "unit": "px ltrb",
+   "source": "Default.sublime-theme:1286"
+  },
+  {
+   "name": "widget content margin",
+   "group": "layout",
+   "value": 4,
+   "unit": "px",
+   "source": "Default.sublime-theme:1282"
+  },
+  {
+   "name": "minimap scale",
+   "group": "layout",
+   "value": 3,
+   "unit": "1/N of text",
+   "source": "SkylineMinimap::draw 0x10032547c, constant 3.0 at .rdata 0x1006613a0"
+  },
+  {
+   "name": "minimap width",
+   "group": "layout",
+   "value": "10% of viewport",
+   "estimated": true
+  },
+  {
+   "name": "window size",
+   "group": "layout",
+   "value": "1100, 700",
+   "unit": "px",
+   "estimated": true
+  },
+  {
+   "name": "scroll speed",
+   "group": "input",
+   "value": 1.0,
+   "source": "Preferences.sublime-settings:250"
+  },
+  {
+   "name": "overlay scroll bars",
+   "group": "input",
+   "value": "enabled",
+   "source": "Preferences (OSX).sublime-settings:6"
+  },
+  {
+   "name": "background",
+   "group": "colors",
+   "value": "#303841",
+   "source": "Mariana.sublime-color-scheme var blue3 = hsl(210,15%,22%)"
+  },
+  {
+   "name": "foreground",
+   "group": "colors",
+   "value": "#d8dee9",
+   "source": "Mariana var white3 = hsl(219,28%,88%)"
+  },
+  {
+   "name": "gutter background",
+   "group": "colors",
+   "value": "#343e4c",
+   "source": "Mariana var blue2 = hsl(215,19%,25%)"
+  },
+  {
+   "name": "caret color",
+   "group": "colors",
+   "value": "#f9ae58",
+   "source": "Mariana var orange = hsl(32,93%,66%)"
+  },
+  {
+   "name": "selection color",
+   "group": "colors",
+   "value": "#5b6b7a",
+   "source": "Mariana var blue5 = hsla(210,13%,40%,0.7) over blue3"
+  },
+  {
+   "name": "selection inactive color",
+   "group": "colors",
+   "value": "#4a5561",
+   "source": "Mariana var blue5_inactive = hsla(210,13%,40%,0.4)"
+  },
+  {
+   "name": "highlight line color",
+   "group": "colors",
+   "value": "#36404e",
+   "source": "Mariana var current_line = hsl(215,18%,26%)"
+  },
+  {
+   "name": "find highlight color",
+   "group": "colors",
+   "value": "#fad67a",
+   "source": "Mariana rule 'Uncovered Find Highlight' var yellow2"
+  },
+  {
+   "name": "staged find color",
+   "group": "colors",
+   "value": "#cf932a",
+   "source": "Mariana var yellow2_stage = hsl(38,66%,49%)"
+  },
+  {
+   "name": "bracket highlight color",
+   "group": "colors",
+   "value": "#f29f2c",
+   "source": "Mariana var yellow = hsl(35,88%,56%)"
+  },
+  {
+   "name": "comment color",
+   "group": "colors",
+   "value": "#7b8da3",
+   "source": "Mariana rule Comments = var gray4"
+  },
+  {
+   "name": "string color",
+   "group": "colors",
+   "value": "#a8c769",
+   "source": "Mariana rule Strings = var green"
+  },
+  {
+   "name": "number color",
+   "group": "colors",
+   "value": "#dfb966",
+   "source": "Mariana rule Numbers = var yellow2"
+  },
+  {
+   "name": "keyword color",
+   "group": "colors",
+   "value": "#cc7373",
+   "source": "Mariana rule Keywords = var red"
+  },
+  {
+   "name": "support color",
+   "group": "colors",
+   "value": "#6699cc",
+   "source": "Mariana rule Support = var blue1"
+  },
+  {
+   "name": "entity color",
+   "group": "colors",
+   "value": "#5fb3b3",
+   "source": "Mariana rule Entity Name = var cyan"
+  },
+  {
+   "name": "word cycle color",
+   "group": "colors",
+   "value": "#7cafc2",
+   "source": "mach-o .rdata 0x1006631e8 f1 (Word Cycle)"
+  },
+  {
+   "name": "multi caret color",
+   "group": "colors",
+   "value": "#9a4040",
+   "source": "mach-o .rdata 0x1006631ec f5 (Multi Highlight Caret)"
+  },
+  {
+   "name": "tab bar background",
+   "group": "colors",
+   "value": "#737d8c",
+   "source": "Default.sublime-theme var tab_bar_bg = color(hsl(215,10%,50%) l(-28%))"
+  },
+  {
+   "name": "side bar background",
+   "group": "colors",
+   "value": "#3a3e44",
+   "source": "Default.sublime-theme var side_bar_bg = color(base_hue l(-27%))"
+  },
+  {
+   "name": "panel background",
+   "group": "colors",
+   "value": "#3a3e44",
+   "source": "Default.sublime-theme var panel_bg"
+  },
+  {
+   "name": "overlay background",
+   "group": "colors",
+   "value": "#4c5259",
+   "source": "Default.sublime-theme var overlay_bg = color(base_hue l(-20%))"
+  },
+  {
+   "name": "widget background",
+   "group": "colors",
+   "value": "#44484e",
+   "source": "Default.sublime-theme var widget_bg = color(base_hue l(-24%))"
+  },
+  {
+   "name": "minimap viewport color",
+   "group": "colors",
+   "value": "hsla(0,0%,50%,0.18)",
+   "source": "Default.sublime-theme viewport_always_visible_color"
+  },
+  {
+   "name": "minimap viewport hover color",
+   "group": "colors",
+   "value": "hsla(0,0%,50%,0.25)",
+   "source": "Default.sublime-theme viewport_hide_show_color"
+  },
+  {
+   "name": "word wrap",
+   "group": "editing",
+   "value": "auto",
+   "source": "Preferences.sublime-settings:80"
+  },
+  {
+   "name": "wrap width",
+   "group": "editing",
+   "value": 0,
+   "source": "Preferences.sublime-settings:83"
+  },
+  {
+   "name": "word wrap at preceding space",
+   "group": "editing",
+   "value": false,
+   "source": "Preferences.sublime-settings:91"
+  },
+  {
+   "name": "default line ending",
+   "group": "editing",
+   "value": "LF",
+   "source": "Preferences (OSX).sublime-settings:8"
+  },
+  {
+   "name": "fallback encoding",
+   "group": "editing",
+   "value": "UTF-8",
+   "source": "Preferences.sublime-settings:96"
+  },
+  {
+   "name": "detect indentation",
+   "group": "editing",
+   "value": true,
+   "source": "Preferences.sublime-settings:121"
+  },
+  {
+   "name": "trim trailing white space on save",
+   "group": "editing",
+   "value": false,
+   "source": "Preferences.sublime-settings:64"
+  },
+  {
+   "name": "ensure newline at eof on save",
+   "group": "editing",
+   "value": false,
+   "source": "Preferences.sublime-settings:71"
+  },
+  {
+   "name": "copy with empty selection",
+   "group": "editing",
+   "value": true,
+   "source": "Preferences.sublime-settings:208"
+  },
+  {
+   "name": "highlight line",
+   "group": "editing",
+   "value": true,
+   "source": "Preferences.sublime-settings:268"
+  },
+  {
+   "name": "draw white space",
+   "group": "editing",
+   "value": "none",
+   "source": "Preferences.sublime-settings:277"
+  },
+  {
+   "name": "incremental find delay",
+   "group": "search",
+   "value": 0.2,
+   "unit": "s",
+   "source": "Preferences.sublime-settings:217"
+  },
+  {
+   "name": "find wrap",
+   "group": "search",
+   "value": true,
+   "source": "Default (OSX).sublime-keymap:254-279 show_panel args"
+  },
+  {
+   "name": "find preserve case",
+   "group": "search",
+   "value": false,
+   "source": "Default (OSX).sublime-keymap:274 show_panel args"
+  },
+  {
+   "name": "find whole word",
+   "group": "search",
+   "value": false,
+   "source": "Default (OSX).sublime-keymap:279 show_panel args"
+  },
+  {
+   "name": "find selected text",
+   "group": "search",
+   "value": true,
+   "source": "Preferences.sublime-settings:244"
+  },
+  {
+   "name": "hot exit",
+   "group": "files",
+   "value": true,
+   "source": "Preferences.sublime-settings:229"
+  },
+  {
+   "name": "save",
+   "group": "files",
+   "value": "async",
+   "source": "Default (OSX).sublime-keymap:15 async_save"
+  }
+ ]
+}

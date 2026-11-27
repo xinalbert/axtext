@@ -1,0 +1,135 @@
+# MECHANICS — what the rebuild implements, and where each number came from
+
+Target studied: `/Applications/Sublime Text.app` (build 4152, `sublime_text` Mach-O universal
+binary, sha256 `29c0478e…22997`), plus its read-only resource packages.
+Everything below was read from files or from the binary's code — nothing was run.
+Machine-readable copy: `app/mechanics.json`.
+
+## 1. Look — colours
+
+**Default scheme = `Mariana`** (`Preferences.sublime-settings:153`, macOS override adds
+`magenta` → the binary's `color_scheme_dark`/`color_scheme_light` settings register these
+keys). Light appearance switches to `Breakers` (`magenta` is a light scheme; the scheme
+declares `"extends": "Mariana"` and re-declares only the background).
+
+| Role | Value | Source |
+|---|---|---|
+| Editor background | `hsl(210, 15%, 22%)` = `#303841` | `Color Scheme - Default/Mariana.sublime-color-scheme` `blue3` |
+| Editor foreground | `hsl(219, 28%, 88%)` = `#d8dee9` | same, `white3` |
+| Gutter / line-number background | `hsl(215, 19%, 25%)` = `#343e4c` | same, `blue2` |
+| Caret | `hsl(32, 93%, 66%)` = `#f9ae58` | same, `orange` |
+| Selection (active) | `hsla(210, 13%, 40%, 70%)` = `#596673` over bg | same, `blue5` |
+| Selection (inactive) | `hsla(210, 13%, 40%, 40%)` | same, `blue5_inactive` |
+| Highlighted (current) line | `hsl(215, 18%, 26%)` = `#36404e` | same, `current_line` |
+| Find match highlight | `hsl(40, 94%, 68%)` = `#fac761` | same, `yellow2` (rule "Uncovered Find Highlight") |
+| Staged find match | `hsl(38, 66%, 49%)` | same, `yellow2_stage` |
+| Bracket underline | `hsl(35, 88%, 56%)` | same, `yellow` |
+| Fold placeholder | `hsla(215, 10%, 50%, 0.3)` | same, `gray` |
+| Syntax: comment | `#7b8da3` | scheme rule "Comments" (`gray4`) |
+| Syntax: string | `#a8c769` | scheme rule "Strings" (`green`) |
+| Syntax: number / constant | `#dfb966` | scheme rules "Numbers", "Constants" (`yellow2`) |
+| Syntax: keyword / storage / tag / method | `#cc7373` | scheme rules "Keywords","Storage","Tags","Method Name" (`red`) |
+| Syntax: support / variable | `#6699cc` | scheme rules "Support","Variables" (`blue1`) |
+| Syntax: entity / invalid | `#5fb3b3` | scheme rules "Entity Name","Invalid" (`cyan`) |
+| Word-cycle colour | `#7cafc2` | binary `.rdata` `0x1006631e8` → `f1` (rule in scheme "Word Cycle") |
+| Multi-caret colour | `#9a4040` | binary `.rdata` `0x1006631ec` → `f5` (rule "Multi Highlight Caret") |
+
+**Chrome (UI) colours** — `Theme - Default/Default.sublime-theme` "variables" block
+(`base_hue = hsl(215, 10%, 50%)`; light appearance is `l(+30%)`, dark `l(-28%)`):
+
+| Role | Light | Dark |
+|---|---|---|
+| Tab bar background | `#c9ccd0` | `#32373e` |
+| Status bar background | `#c9ccd0` | `#32373e` |
+| Side bar background | `#cfd2d6` | `#3a3e44` |
+| Panel background | `#cfd2d6` | `#3a3e44` |
+| Overlay (command palette) background | `#e0e3e6` | `#4c5259` |
+| Widget (find field) background | `#e9eaec` | `#44484e` |
+| Minimap viewport, always shown | `hsla(0,0%,50%,18%)` | same |
+| Minimap viewport, shown on hover | `hsla(0,0%,50%,25%)` | same |
+
+## 2. Look — sizes and metrics
+
+| Metric | Value | Source |
+|---|---|---|
+| Font family (macOS) | `Menlo` | `Preferences (OSX).sublime-settings:4` |
+| Font size | 12 pt | `Preferences.sublime-settings:127` |
+| Line spacing (`line_spacing`) | 1.0 → `line_height = round(font_height × 1.0)` | `Preferences.sublime-settings:213`; `View::set_line_height` `0x1002d7d14` |
+| Tab size | 4 spaces | `Preferences.sublime-settings:109` |
+| Translate tabs to spaces | false | `Preferences.sublime-settings:115` |
+| Margin columns | 4 | `Preferences.sublime-settings:33` |
+| Caret width | 2 px | `View::get_caret_width()` `0x1002eb5b4` returns `2` |
+| `caret_extra_width` | 0 | `Preferences.sublime-settings:293` (also a binary setting key `0x1005f9f1d`) |
+| `caret_extra_top` / `caret_extra_bottom` | 0 / 0 | `Preferences.sublime-settings:297,300` |
+| Caret style | `smooth` | `Preferences.sublime-settings:285` |
+| `draw_centered` | false | `Preferences.sublime-settings:36` |
+| `show_line_numbers` | true | `Preferences.sublime-settings:24` |
+| `hide_minimap` | false | `Preferences.sublime-settings:199` |
+| Minimap scale | 1/3 of the text (`SCALE = 3`) | `SkylineMinimap::draw()` `0x10032547c` — the constant `3.0` at `0x1006613a0` (minimap line height = `line_height / 3`, gutter half as wide) |
+| Tab bar height | 34 px | `Default.sublime-theme:625` `"tab_height": 34` (default `square`/`angled` style, `Default.sublime-theme:43-44`; the `rounded` style is 32) |
+| Tab left/right inner margin | 12 px | `Default.sublime-theme:578` |
+| Tab minimum width | 48 px | binary `register_tabset_control_initializer` `0x1003d0c8c` → defaults `f100=48`, `f104=0` (overlap), `f108=0` (=auto) |
+| Tab horizontal padding | 20 px | `edit_window::apply_settings` `0x1003120b4` @ `0x1003134a4`: `mov w8, #20; str w8, [x19, #104]` (the value read from `tab_width`) |
+| `tab_overdraw` | true | `Preferences.sublime-settings:175` |
+| Side bar row padding | `[16, 3, 4, 3]` (left, top, right, bottom) | `Default.sublime-theme:216` |
+| Status bar content margin | `[8, 0, 8, 0]` | `Default.sublime-theme:2411` |
+| Panel row padding | `[16, 2, 4, 2]` | `Default.sublime-theme:226` |
+| Overlay / quick-panel row padding | `[6, 4, 6, 4]` | `Default.sublime-theme:1286` |
+| Widget content margin | 4 px | `Default.sublime-theme` `text_widget` / `overlay_control:1282` |
+| UI font sizes | 11 / 12 / 13 / 24 (sm / base / lg / title) | `Default.sublime-theme:5-8` |
+| Minimap text size | 1/3 of the editor font, gutter = 6 px | `SkylineMinimap::draw()` `0x10032547c` |
+| Ruler | single column at 80 | `Preferences.sublime-settings:46` |
+| Scroll speed | 1.0 | `Preferences.sublime-settings:250` |
+| `overlay_scroll_bars` (macOS) | `enabled` | `Preferences (OSX).sublime-settings:6` |
+| `gpu_window` (macOS) | false | `Preferences (OSX).sublime-settings:5` |
+| Window default size | 1100 × 700 | estimated — no default window size found in the resources or the binary's settings keys (`panel_height`, `status_bar_height`, `minimap_width` are absent as settings; grep over the whole 32 MB binary found none). |
+| Minimap width | 10 % of the viewport, clamped | estimated (derived from the above scale rule; no explicit width in the theme) |
+
+## 3. Behaviour
+
+| Rule | Value / behaviour | Source |
+|---|---|---|
+| Word wrap | `auto` | `Preferences.sublime-settings:80` |
+| `wrap_width` | 0 (= use the margin) | `Preferences.sublime-settings:83` |
+| `word_wrap_at_preceding_space` | false | `Preferences.sublime-settings:91` |
+| Line-ending conversion | `true` (LF on macOS) | `Preferences.sublime-settings:103`; `Default (OSX).sublime-settings:8` |
+| Default encoding | `UTF-8` | `Preferences.sublime-settings:96` |
+| Detect indent | true | `Preferences.sublime-settings:121` |
+| Trim trailing whitespace on save | false | `Preferences.sublime-settings:64` |
+| Ensure newline at EOF on save | false | `Preferences.sublime-settings:71` |
+| Copy with empty selection | true (copy whole line) | `Preferences.sublime-settings:208` |
+| Highlight line | true | `Preferences.sublime-settings:268` |
+| Draw white space | `none` | `Preferences.sublime-settings:277` |
+| Mouse click spacing | 20 px | binary `.rdata` `0x1005db1a8` → `f104` in `register_tabset_control_initializer` (used as the click slop) |
+| Find: incremental | true; `highlight` true; `preserve_case` false; `reverse` false; `whole_word` false; `wrap` true | keymap `show_panel` args, `Default (OSX).sublime-keymap:254-279` |
+| `incremental_find_delay` | 0.2 s | `Preferences.sublime-settings:217` |
+| Multi-caret: add next occurrence | `Cmd+D`, word-scoped | keymap `find_under_expand`, `Default (OSX).sublime-keymap:42` |
+| `find_selected_text` | true | `Preferences.sublime-settings:244` |
+| Save | asynchronous, no confirmation needed | keymap `async_save`, `super+s` |
+| Hot exit | true | `Preferences.sublime-settings:229` |
+
+## 4. Keybindings reproduced (macOS "super" = Cmd, "primary" = Ctrl)
+
+From `Default (OSX).sublime-keymap` (950 lines) — the ones this build implements:
+
+`super+n` new_file · `super+o` open_file · `super+s` async_save · `super+shift+s` prompt_save_as ·
+`super+alt+s` save_all · `super+w` close_file · `super+z` undo · `super+shift+z` redo ·
+`super+x`/`super+c`/`super+v` cut/copy/paste · `super+a` select_all · `super+shift+l`
+split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` find_under_expand_skip ·
+`super+/` toggle_comment · `super+shift+d` duplicate_line · `super+shift+k` delete_line ·
+`super+shift+u`/`super+ctrl+u` upper/lowercase · `super+shift+j` join_lines · `super+l` select_line ·
+`primary+shift+up/down` select_lines · `super+g`/`super+shift+g` find_next/find_prev ·
+`super+f` incremental_find panel · `super+alt+f` replace panel · `super+i` incremental find ·
+`super+p` goto overlay · `super+t` command palette · `super+shift+p` command palette ·
+`super+r` goto symbol · `primary+g` goto line · `super+alt+left/right` prev/next sheet ·
+`super+[`/`super+]` indent/outdent · `super+enter` run_tile_command(add_line_below) ·
+`super+shift+enter` add_line_above · `primary+super+up/down` swap_line_up/down ·
+`f5` toggle_record · `f6` toggle_preserve_case · `f4` next result · `primary+\`` show_panel console ·
+`super+shift+up/down` select_line (up/down variants) · `primary+shift+d` duplicate_line (linux-style).
+
+## 5. Not rebuilt (out of scope for this version)
+
+Python plugin host (`_ssl`/`_cffi_backend`/`.pyd` runtime in `Contents/Libraries/`), the
+`Default.*.sublime-macro` macro engine beyond the handful baked in above, project files /
+folder indexing / "Find in Files", VCS gutter, `vintage` (vim) mode, remote/SFTP, auto-updater,
+the console (`sublime` API), the colour/indent guide layers of the theme, and IME composition.
