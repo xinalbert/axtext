@@ -1,0 +1,38 @@
+---
+name: axtext-editing
+description: Implement or debug axtext editing behavior, including multi-caret edits, selections, undo, find and replace, shortcuts, focus, and IME input.
+---
+
+# axtext editing
+
+## Trace the input path
+
+- Start in `app/src/ui.rs` for keyboard and pointer events and focus routing.
+  Follow `Cmd` or `Intent` in `app/src/cmd.rs` to the dispatch in
+  `app/src/commands.rs`. Keep find, replace, palette and prompt fields able to
+  consume their own text and navigation input.
+- Keep document changes in `app/src/buffer.rs`. Reuse buffer operations so
+  editing from a shortcut and editing from a command share the same behavior.
+  For IME work, check where composing text is displayed and where committed
+  text enters the normal edit path.
+
+## Preserve buffer invariants
+
+- `Pt.col` counts Rust `char` values. Translate to a UTF-8 byte index at the
+  string-slicing boundary. `Region` retains anchor/head direction, and
+  `Region::range()` returns the ordered bounds.
+- Reuse the buffer's normalization and back-to-front edit pattern for multiple
+  selections. Check the resulting text and where the carets land, especially
+  across line breaks.
+- Reuse the buffer's edit transaction methods. `begin_edit` updates the
+  revision used by the wrap cache and controls undo grouping.
+
+## Verify
+
+```sh
+cargo test --locked --manifest-path app/Cargo.toml buffer::tests
+```
+
+For changes to event routing, verify typing in the editor and the affected
+field in a desktop session. For IME changes, exercise composition, commit and
+undo with the relevant input method.
