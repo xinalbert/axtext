@@ -67,7 +67,8 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/ui.rs` | Application state, input and focus |
 | `src/view.rs` | Editor and panel layout |
 | `src/buffer.rs` | Text model, multi-caret edits and undo |
-| `src/cmd.rs` and `src/commands.rs` | Command and input types, dispatch, file operations and find/replace |
+| `src/cmd.rs` and `src/commands.rs` | Command and input types, dispatch, navigation, and find/replace |
+| [`src/ui/files.rs`](src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |
 | `src/file_io.rs`, `src/loading.rs` and `src/editorconfig.rs` | File format preservation, atomic writes, background opening and EditorConfig rules |
 | `src/search.rs` and `src/code.rs` | Search jobs, folding and bracket handling |
 | `src/paint.rs` | Glyph layout, soft wrapping and hit testing |

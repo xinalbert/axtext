@@ -25,8 +25,9 @@
 | --- | --- | --- | --- |
 | `src/main.rs` | 启动和 CLI | `main` | 参数、会话恢复、窗口和截图入口 |
 | `src/ui.rs` | 应用状态、事件与焦点 | `App`、`process_input`、`on_key`、`save_state` | 原生关闭事件、IME、键盘映射和应用级测试 |
-| `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`open_path`、`close_tab`、`replace_current` | 查找、保存、关闭、目录树和命令面板 |
-| `src/buffer.rs` | 文本、选择和历史 | `Buffer`、`Pt`、`Snapshot`、`write_to` | 编码与换行现状、编辑事务、缓冲区内联测试 |
+| `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`replace_current` | 编辑、查找、目录树和命令面板 |
+| `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、后台结果校验 |
+| `src/buffer.rs` | 文本、选择和历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、编辑事务、缓冲区内联测试 |
 | `src/view.rs`、`src/paint.rs` | 窗口布局及文本排版 | `status_bar`、`editor`、`paint_text`、`Doc::sync` | 滚动、折行、命中测试、缩略图和状态栏 |
 | `src/accessibility.rs` | 编辑器正文的无障碍表示 | `DocumentText::update`、`DocumentText::selection` | AccessKit 文本、屏幕坐标、选区和文档版本校验 |
 | `src/syntax.rs` | 语言识别和词法着色 | `Lang::from_path`、`tokenize` | 扩展名、语法支持和多行上下文 |
@@ -38,6 +39,7 @@
 ## 常用定位
 
 - 输入从 `ui::App` 进入，通过 `Cmd` 或 `Intent` 到 `commands.rs`，再修改 `Buffer`。
+- 文件命令和确认对话框通过 `ui::files` 提交。后台重载、查找和 AccessKit 使用 `Tab::document_version` 检查文档版本。
 - 展示从 `view::editor` 进入 `paint::Doc`，文档 `revision` 参与布局缓存失效。
 - 全量检查从仓库根目录运行 `cargo build --locked` 和 `cargo test --locked`，热缓存可加 `--offline`。
 
@@ -52,4 +54,4 @@
 
 ## 最后更新时间
 
-- 2026-12-02 15:19 +0800
+- 2026-12-02 16:33 +0800
