@@ -245,30 +245,21 @@ impl Settings {
 
     pub fn candidate_paths(start: &std::path::Path) -> Vec<PathBuf> {
         let mut v = vec![start.join("data").join("Preferences.json")];
-        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
-            v.push(dir.join("axtext").join("Preferences.json"));
-        }
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            v.push(home.join(".config/axtext/Preferences.json"));
+        if let Some(path) = crate::session::session_dir() {
+            v.push(path.with_file_name("Preferences.json"));
         }
         v
     }
 
     pub fn save_to_disk(&self, start: &std::path::Path) -> Option<PathBuf> {
         let p = start.join("data").join("Preferences.json");
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        match serde_json::to_string_pretty(self) {
-            Ok(text) => {
-                if std::fs::write(&p, text).is_ok() {
-                    Some(p)
-                } else {
-                    None
-                }
-            }
-            Err(_) => None,
-        }
+        crate::file_io::create_parent(&p).ok()?;
+        let expected = crate::file_io::FileStamp::at(&p).ok()?;
+        crate::file_io::atomic_write(&p, expected.as_ref(), |writer| {
+            serde_json::to_writer_pretty(writer, self).map_err(std::io::Error::other)
+        })
+        .ok()?;
+        Some(p)
     }
 
     pub fn wrap_enabled(&self) -> bool {

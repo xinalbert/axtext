@@ -1,0 +1,137 @@
+use crate::buffer::Buffer;
+use crate::file_io::{self, Encoding};
+use crate::prefs::Settings;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver},
+    Arc,
+};
+
+pub const BACKGROUND_BYTES: u64 = 8 << 20;
+const PREVIEW_BYTES: u64 = 1 << 30;
+
+#[derive(Clone, Copy)]
+pub struct Page {
+    pub offset: u64,
+    pub len: u64,
+}
+
+pub struct Loaded {
+    pub buffer: Buffer,
+    pub page: Option<Page>,
+}
+
+pub struct Load {
+    pub path: PathBuf,
+    pub replace: Option<(u64, u64)>,
+    pub expected_page: Option<crate::file_io::FileStamp>,
+    pub activate_from: u64,
+    cancel: Arc<AtomicBool>,
+    result: Receiver<io::Result<Loaded>>,
+}
+
+impl Load {
+    pub fn start(
+        path: PathBuf,
+        settings: Settings,
+        encoding: Option<Encoding>,
+        offset: Option<u64>,
+        replace: Option<(u64, u64)>,
+        expected_page: Option<crate::file_io::FileStamp>,
+        activate_from: u64,
+        ctx: &egui::Context,
+    ) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = Arc::clone(&cancel);
+        let (sender, result) = mpsc::sync_channel(1);
+        let source = path.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = load(&source, &settings, encoding, offset, &token);
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+        Self {
+            path,
+            replace,
+            expected_page,
+            activate_from,
+            cancel,
+            result,
+        }
+    }
+
+    pub fn poll(&self) -> Option<io::Result<Loaded>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err(io::Error::other("open worker stopped")))
+            }
+        }
+    }
+}
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn load(
+    path: &Path,
+    settings: &Settings,
+    encoding: Option<Encoding>,
+    offset: Option<u64>,
+    cancel: &AtomicBool,
+) -> io::Result<Loaded> {
+    let len = std::fs::metadata(path)?.len();
+    if offset.is_some() || len >= PREVIEW_BYTES {
+        let (text, format, stamp, offset, len) =
+            file_io::read_page(path, offset.unwrap_or(0), encoding, cancel)?;
+        let buffer = Buffer::from_page(&text, path, format, stamp, settings);
+        Ok(Loaded {
+            buffer,
+            page: Some(Page { offset, len }),
+        })
+    } else {
+        let buffer = Buffer::open_cancellable(path, settings, encoding, cancel)?;
+        Ok(Loaded { buffer, page: None })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Seek, SeekFrom, Write};
+
+    #[test]
+    fn large_preview_reads_a_page_and_preserves_utf8_at_its_edge() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"header\n").unwrap();
+        file.as_file_mut()
+            .seek(SeekFrom::Start(file_io::PAGE_BYTES - 1))
+            .unwrap();
+        file.write_all("汉next".as_bytes()).unwrap();
+        file.as_file().set_len(PREVIEW_BYTES).unwrap();
+        let settings = Settings::default();
+        let cancel = AtomicBool::new(false);
+        let first = load(file.path(), &settings, None, None, &cancel).unwrap();
+        assert!(first.buffer.read_only && first.buffer.fast_layout);
+        assert_eq!(first.page.unwrap().offset, 0);
+        assert!(first.buffer.line_text(1).ends_with('汉'));
+        let second = load(
+            file.path(),
+            &settings,
+            None,
+            Some(file_io::PAGE_BYTES),
+            &cancel,
+        )
+        .unwrap();
+        assert!(second.buffer.line_text(0).starts_with("next"));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(load(file.path(), &settings, None, None, &cancel).is_err());
+    }
+}

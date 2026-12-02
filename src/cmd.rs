@@ -2,6 +2,7 @@
 
 use crate::buffer::Pt;
 use crate::syntax;
+use axeguiponent::{CommandPaletteState, PaletteItem};
 
 /// A command the editor can run; the goto overlay lists these.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,11 +13,18 @@ pub enum Cmd {
     Save,
     SaveAs,
     SaveAll,
+    FileFormat,
+    Reload,
+    CancelOpen,
+    PreviousPage,
+    NextPage,
+    ToggleReadOnly,
     Close,
     Undo,
     Redo,
     Cut,
     Copy,
+    RequestPaste,
     Paste(String),
     SelectAll,
     SplitSelectionIntoLines,
@@ -40,6 +48,7 @@ pub enum Cmd {
     FindAll,
     TogglePreserveCase,
     ToggleWholeWord,
+    ToggleRegex,
     HidePanel,
     NextResult,
     GotoOverlay,
@@ -59,6 +68,8 @@ pub enum Cmd {
     ToggleCentered,
     ToggleWhitespace,
     ToggleIndentGuides,
+    ToggleFold,
+    FoldAt(usize),
     ToggleTheme,
     SetSyntax(syntax::Lang),
     TogglePanel,
@@ -99,17 +110,23 @@ impl Cmd {
     pub fn describe(&self) -> (&'static str, &'static str) {
         use Cmd::*;
         match self {
-            New => ("New File", "⇧⌘N"),
+            New => ("New File", "⌘N"),
             Open => ("Open…", "⌘O"),
             Save => ("Save", "⌘S"),
             SaveAs => ("Save As…", "⇧⌘S"),
             SaveAll => ("Save All", "⌥⌘S"),
+            FileFormat => ("File Encoding and Line Endings…", ""),
+            Reload => ("Reload from Disk…", ""),
+            CancelOpen => ("Cancel Opening Files", ""),
+            PreviousPage => ("Previous File Page", ""),
+            NextPage => ("Next File Page", ""),
+            ToggleReadOnly => ("Toggle Read-Only Mode", ""),
             Close => ("Close File", "⌘W"),
             Undo => ("Undo", "⌘Z"),
             Redo => ("Redo", "⇧⌘Z"),
             Cut => ("Cut", "⌘X"),
             Copy => ("Copy", "⌘C"),
-            Paste(_) => ("Paste", "⌘V"),
+            RequestPaste | Paste(_) => ("Paste", "⌘V"),
             SelectAll => ("Select All", "⌘A"),
             SplitSelectionIntoLines => ("Split Selection into Lines", "⇧⌘L"),
             AddNextOccurrence => ("Add Next Occurrence", "⌘D"),
@@ -129,9 +146,10 @@ impl Cmd {
             IncrementalFind => ("Incremental Find", "⌘I"),
             FindNext => ("Find Next", "⌘G"),
             FindPrev => ("Find Previous", "⇧⌘G"),
-            FindAll => ("Select All Occurrences", "⌘⇧I"),
-            TogglePreserveCase => ("Find: Preserve Case", "F6"),
+            FindAll => ("Select All Occurrences", "⇧⌘F"),
+            TogglePreserveCase => ("Find: Preserve Case", ""),
             ToggleWholeWord => ("Find: Whole Word", "F5"),
+            ToggleRegex => ("Find: Regular Expression", ""),
             HidePanel => ("Hide Panel", "Esc"),
             NextResult => ("Next Result", "F4"),
             GotoOverlay => ("Goto Anything", "⌘P"),
@@ -151,6 +169,7 @@ impl Cmd {
             ToggleCentered => ("Toggle Distraction Free", "⇧⌘⌃U"),
             ToggleWhitespace => ("Toggle White Space", ""),
             ToggleIndentGuides => ("Toggle Indent Guides", ""),
+            ToggleFold | FoldAt(_) => ("Toggle Code Fold", ""),
             ToggleTheme => ("Toggle Light / Dark", ""),
             SetSyntax(_) => ("Set Syntax", ""),
             TogglePanel => ("Show / Hide Panel", "⌃`"),
@@ -177,9 +196,9 @@ impl Cmd {
             OpenFolder(_) => ("Open Folder…", "⌘K ⌘O"),
             OpenPath(_) => ("Open File", ""),
             SelectLine => ("Select Line", "⌘L"),
-            ReplaceCurrent => ("Replace", "⌘⇧R"),
+            ReplaceCurrent => ("Replace Current Match", ""),
             ReplaceAll => ("Replace All", "⌘⌥R"),
-            ToggleCaseSensitive => ("Find: Case Sensitive", "F4"),
+            ToggleCaseSensitive => ("Find: Case Sensitive", ""),
             ShowConsole => ("Show Console", "⌃`"),
             GotoLineNum(_) => ("Goto Symbol", ""),
             None => ("", ""),
@@ -199,7 +218,7 @@ impl Cmd {
             Redo => "redo forward",
             Cut => "cut move clipboard",
             Copy => "copy clipboard",
-            Paste(_) => "paste clipboard insert",
+            RequestPaste | Paste(_) => "paste clipboard insert",
             SelectAll => "select all",
             SplitSelectionIntoLines => "multiple cursors carets lines split",
             AddNextOccurrence => "multiple cursors select next occurrence word",
@@ -242,8 +261,9 @@ impl Cmd {
     pub fn group(&self) -> &'static str {
         use Cmd::*;
         match self {
-            New | Open | Save | SaveAs | SaveAll | Close | CopyPath | OpenFolder(_) => "File",
-            Undo | Redo | Cut | Copy | Paste(_) | SelectAll => "Edit",
+            New | Open | Save | SaveAs | SaveAll | Close | CopyPath | OpenFolder(_)
+            | FileFormat | Reload | ToggleReadOnly => "File",
+            Undo | Redo | Cut | Copy | RequestPaste | Paste(_) | SelectAll => "Edit",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence
@@ -261,16 +281,8 @@ impl Cmd {
             | AddLineAbove
             | DeleteToWordEnd
             | DeleteWordBack => "Line",
-            Find
-            | Replace
-            | IncrementalFind
-            | FindNext
-            | FindPrev
-            | FindAll
-            | NextResult
-            | TogglePreserveCase
-            | ToggleWholeWord
-            | HidePanel => "Find",
+            Find | Replace | IncrementalFind | FindNext | FindPrev | FindAll | NextResult
+            | TogglePreserveCase | ToggleWholeWord | ToggleRegex | HidePanel => "Find",
             GotoOverlay | CommandPalette | GotoSymbol | GotoLine | ToggleSideBar | TogglePanel => {
                 "Goto"
             }
@@ -280,11 +292,44 @@ impl Cmd {
     }
 }
 
+impl Cmd {
+    pub fn edits_document(&self) -> bool {
+        use Cmd::*;
+        matches!(
+            self,
+            Undo | Redo
+                | Cut
+                | Paste(_)
+                | ToggleComment
+                | DuplicateLine
+                | DeleteLine
+                | JoinLines
+                | Indent
+                | Outdent
+                | SwapLineUp
+                | SwapLineDown
+                | Uppercase
+                | Lowercase
+                | DeleteToWordEnd
+                | DeleteWordBack
+                | AddLineBelow
+                | AddLineAbove
+                | ReplaceCurrent
+                | ReplaceAll
+        )
+    }
+}
+
 /// A pending user action collected while reading input.
 #[derive(Clone, Debug)]
 pub enum Intent {
     Cmd(Cmd),
     Insert(String),
+    CommitIme(String),
+    DeleteIme {
+        before: usize,
+        after: usize,
+    },
     Backspace,
     Delete,
     Enter,
@@ -294,6 +339,8 @@ pub enum Intent {
     ClearMark,
     DragTo(Pt),
     BeginDrag(Pt),
+    AddCaret(Pt),
+    RectSelect(Pt, Pt),
     Wheel(f32),
     WheelH(f32),
     MinimapClick(f32),
@@ -317,30 +364,80 @@ pub enum OverlayMode {
     Projects,
 }
 
-#[derive(Clone, Debug)]
 pub struct Overlay {
     pub mode: OverlayMode,
-    pub query: String,
-    pub items: Vec<Item>,
-    pub selected: usize,
+    pub state: CommandPaletteState,
+    pub candidates: OverlayCandidates,
 }
 
-#[derive(Clone, Debug)]
 pub struct Item {
     pub label: String,
     pub detail: String,
-    pub score: i64,
     pub cmd: Cmd,
 }
 
 impl Overlay {
-    pub fn new(mode: OverlayMode) -> Self {
-        Overlay {
+    pub fn new(mode: OverlayMode, items: Vec<Item>) -> Self {
+        Self {
             mode,
-            query: String::new(),
-            items: Vec::new(),
-            selected: 0,
+            state: CommandPaletteState::default(),
+            candidates: OverlayCandidates {
+                order: (0..items.len()).collect(),
+                items,
+                query: String::new(),
+            },
         }
+    }
+}
+
+pub struct OverlayCandidates {
+    items: Vec<Item>,
+    query: String,
+    order: Vec<usize>,
+}
+
+impl OverlayCandidates {
+    pub fn get(&self, id: usize) -> Option<&Item> {
+        self.items.get(id)
+    }
+
+    pub fn results(&mut self, query: &str) -> Vec<PaletteItem<'_, usize>> {
+        let query = query.trim();
+        if query != self.query {
+            self.query.clear();
+            self.query.push_str(query);
+            self.order.clear();
+            if query.is_empty() {
+                self.order.extend(0..self.items.len());
+            } else {
+                let mut scored = Vec::new();
+                for (id, item) in self.items.iter().enumerate() {
+                    let label = fuzzy_score(query, &item.label).map(|score| score + 40);
+                    let detail = fuzzy_score(query, &item.detail).map(|score| score / 2);
+                    if let Some(score) = label.into_iter().chain(detail).max() {
+                        scored.push((id, score));
+                    }
+                }
+                scored.sort_by(|&(a_id, a_score), &(b_id, b_score)| {
+                    b_score
+                        .cmp(&a_score)
+                        .then_with(|| self.items[a_id].label.cmp(&self.items[b_id].label))
+                });
+                self.order
+                    .extend(scored.into_iter().take(400).map(|(id, _)| id));
+            }
+        }
+        self.order
+            .iter()
+            .map(|&id| {
+                let item = &self.items[id];
+                PaletteItem {
+                    id,
+                    label: &item.label,
+                    detail: &item.detail,
+                }
+            })
+            .collect()
     }
 }
 

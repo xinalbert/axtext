@@ -8,9 +8,14 @@
 
 mod buffer;
 mod cmd;
+mod code;
 mod commands;
+mod editorconfig;
+mod file_io;
+mod loading;
 mod paint;
 mod prefs;
+mod search;
 mod session;
 mod syntax;
 mod theme;
@@ -20,6 +25,7 @@ mod view;
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let launched = std::time::Instant::now();
     let mut args = std::env::args().skip(1);
     let mut files: Vec<PathBuf> = Vec::new();
     let mut shot: Option<std::sync::Arc<ui::Shot>> = None;
@@ -30,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 shot = Some(std::sync::Arc::new(ui::Shot {
                     path: PathBuf::from(p),
                     frames: 60,
+                    launched,
                     done: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 }));
             }
@@ -43,14 +50,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let (settings, loaded) = prefs::Settings::load_from_disk(&start);
+    let restore_drafts = shot.is_none() && files.is_empty() && settings.hot_exit;
     for l in &loaded {
         eprintln!("using settings from {}", l.display());
     }
 
-    // Restore the previous window's files if nothing was given on the command
-    // line and no settings file asked for anything either.
+    // Restore the previous window when launched without file arguments.
     let mut folder: Option<PathBuf> = None;
-    if files.is_empty() && loaded.is_empty() {
+    if files.is_empty() && shot.is_none() {
         if let Some(p) = session::session_dir() {
             if let Some(s) = session::load_session(&p) {
                 files = s.files;
@@ -59,10 +66,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let app = ui::App::new(settings, &files, folder, shot.clone());
+    let window_size = [
+        settings.window_width.max(320.0),
+        settings.window_height.max(240.0),
+    ];
+    let mut app = ui::App::new(settings, &files, folder, shot.clone());
+    if restore_drafts {
+        app.restore_drafts();
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 760.0])
+            .with_inner_size(window_size)
             .with_title("axtext"),
         // In screenshot mode there is nobody to type to.
         clipboard_shortcuts: shot.is_none(),

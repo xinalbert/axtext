@@ -12,12 +12,14 @@
 //! ⌘ — egui's `Modifiers::command` — is the primary modifier, as on macOS.
 
 use crate::buffer::{Buffer, Pt, Region};
-use crate::cmd::{Cmd, Intent, Item, Overlay, PanelKind};
+use crate::cmd::{Cmd, Intent, Overlay, PanelKind};
+use crate::file_io::{Encoding, FileStamp};
 use crate::prefs::Settings;
 use crate::theme::{self, Palette, Scheme};
 use crate::{paint, session, view};
 use egui::{Color32, FontData, FontDefinitions, FontId, Id, Modifiers, Pos2, Rect};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------- screenshot
@@ -28,6 +30,7 @@ use std::sync::{Arc, Mutex};
 pub struct Shot {
     pub path: PathBuf,
     pub frames: usize,
+    pub launched: std::time::Instant,
     pub done: std::sync::Arc<Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
 }
 
@@ -90,22 +93,25 @@ pub const TEXT_PAD: f32 = 6.0; // estimated
 pub const PAGE_ROWS: usize = 18; // estimated
 
 pub fn edit_id() -> Id {
-    Id::new("axtext_editor")
+    Id::unique("axtext_editor")
 }
 pub fn find_id() -> Id {
-    Id::new("find_field")
+    Id::unique("find_field")
 }
 pub fn replace_id() -> Id {
-    Id::new("replace_field")
+    Id::unique("replace_field")
+}
+pub fn palette_id() -> Id {
+    Id::unique("axtext.command_palette")
 }
 pub fn overlay_id() -> Id {
-    Id::new("overlay_field")
+    axeguiponent::CommandPalette::new(palette_id()).input_id()
 }
 pub fn prompt_id() -> Id {
-    Id::new("prompt_field")
+    Id::unique("prompt_field")
 }
 pub fn console_id() -> Id {
-    Id::new("console_field")
+    Id::unique("console_field")
 }
 
 /// All of our text fields, so focus can be checked in one pass.
@@ -115,8 +121,155 @@ fn field_ids() -> [Id; 5] {
 
 /// One tab: a text buffer plus the wrap/layout cache that belongs to it.
 pub struct Tab {
+    pub id: u64,
     pub buf: Buffer,
     pub doc: paint::Doc,
+    pub locked: bool,
+    pub saving: bool,
+    pub external_change: bool,
+    pub page: Option<crate::loading::Page>,
+    pub folds: Vec<std::ops::Range<usize>>,
+    fold_revision: u64,
+    bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
+    recovery: Option<Arc<Mutex<Option<session::Recovery>>>>,
+    recovered_revision: Option<u64>,
+    recovery_job: Option<std::sync::mpsc::Receiver<(u64, std::io::Result<()>)>>,
+}
+
+impl Tab {
+    pub fn new(buf: Buffer) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            buf,
+            doc: paint::new_doc(),
+            locked: false,
+            saving: false,
+            external_change: false,
+            page: None,
+            folds: Vec::new(),
+            fold_revision: 0,
+            bracket_cache: None,
+            recovery: None,
+            recovered_revision: None,
+            recovery_job: None,
+        }
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.locked || self.buf.read_only || self.saving
+    }
+
+    pub fn update_folds(&mut self) {
+        if self.fold_revision != self.buf.revision {
+            self.folds = self
+                .folds
+                .iter()
+                .filter_map(|range| crate::code::fold_range(&self.buf, range.start - 1))
+                .collect();
+            self.fold_revision = self.buf.revision;
+        }
+        self.doc.set_folds(&self.folds);
+    }
+
+    pub fn toggle_fold(&mut self, line: usize) {
+        self.update_folds();
+        if let Some(index) = self.folds.iter().position(|range| range.start == line + 1) {
+            self.folds.remove(index);
+        } else if let Some(range) = crate::code::fold_range(&self.buf, line) {
+            if range.contains(&self.buf.head().line) {
+                self.buf
+                    .set_single_caret(Pt::new(line, self.buf.line_len(line)));
+            }
+            self.folds.push(range);
+            self.folds.sort_unstable_by_key(|range| range.start);
+        }
+        self.doc.set_folds(&self.folds);
+    }
+
+    pub fn show_line(&mut self, line: usize) {
+        self.folds.retain(|range| !range.contains(&line));
+        self.doc.set_folds(&self.folds);
+    }
+
+    pub fn brackets(&mut self) -> Option<[Pt; 2]> {
+        let key = (self.buf.revision, self.buf.lang, self.buf.head());
+        if let Some((revision, lang, caret, pair)) = self.bracket_cache {
+            if key == (revision, lang, caret) {
+                return pair;
+            }
+        }
+        let pair = crate::code::bracket_pair(&self.buf, key.2);
+        self.bracket_cache = Some((key.0, key.1, key.2, pair));
+        pair
+    }
+
+    pub fn clear_recovery(&mut self) {
+        if let Some(recovery) = self.recovery.take() {
+            if let Ok(mut slot) = recovery.lock() {
+                if let Some(recovery) = slot.take() {
+                    recovery.discard();
+                }
+            }
+        }
+        self.recovered_revision = None;
+        self.recovery_job = None;
+    }
+
+    fn checkpoint(&mut self, directory: &Path) -> std::io::Result<()> {
+        if !self.buf.dirty {
+            self.clear_recovery();
+            return Ok(());
+        }
+        if let Some(job) = &self.recovery_job {
+            match job.try_recv() {
+                Ok((revision, result)) => {
+                    self.recovery_job = None;
+                    result?;
+                    self.recovered_revision = Some(revision);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.recovery_job = None;
+                }
+            }
+        }
+        if self.recovered_revision != Some(self.buf.revision) {
+            let slot = match &self.recovery {
+                Some(slot) => Arc::clone(slot),
+                None => {
+                    let cell = Arc::new(Mutex::new(Some(session::Recovery::new(directory)?)));
+                    self.recovery = Some(Arc::clone(&cell));
+                    cell
+                }
+            };
+            if self.buf.fast_layout {
+                let snapshot = self.buf.draft_snapshot();
+                let revision = self.buf.revision;
+                let (send, receive) = std::sync::mpsc::sync_channel(1);
+                self.recovery_job = Some(receive);
+                std::thread::spawn(move || {
+                    let result = slot
+                        .lock()
+                        .map_err(|_| std::io::Error::other("recovery lock poisoned"))
+                        .and_then(|slot| {
+                            if let Some(recovery) = &*slot {
+                                recovery.write(&snapshot)
+                            } else {
+                                Ok(())
+                            }
+                        });
+                    let _ = send.send((revision, result));
+                });
+            } else if let Ok(slot) = slot.lock() {
+                if let Some(recovery) = &*slot {
+                    recovery.write(&self.buf)?;
+                }
+                self.recovered_revision = Some(self.buf.revision);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What the panel's one-line prompt means right now, if any.
@@ -124,7 +277,27 @@ pub struct Tab {
 pub enum Prompt {
     None,
     GotoLine,
-    SaveAs,
+    SaveAs(u64),
+    OpenEncoded(Encoding),
+}
+
+pub struct CloseRequest {
+    pub tabs: Vec<u64>,
+    pub discarded: Vec<u64>,
+    pub quit: bool,
+}
+
+pub struct SaveConflict {
+    pub tab: u64,
+    pub path: PathBuf,
+    pub observed: Option<FileStamp>,
+    pub same_file: bool,
+}
+
+pub struct Saving {
+    pub tab: u64,
+    pub path: PathBuf,
+    pub result: std::sync::mpsc::Receiver<std::io::Result<crate::buffer::SaveResult>>,
 }
 
 /// One row of the side bar's folder listing.
@@ -147,6 +320,7 @@ pub struct Reg {
     pub side: Rect,
     pub panel: Rect,
     pub status: Rect,
+    pub palette: Rect,
 }
 
 impl Default for Reg {
@@ -158,6 +332,7 @@ impl Default for Reg {
             side: Rect::NOTHING,
             panel: Rect::NOTHING,
             status: Rect::NOTHING,
+            palette: Rect::NOTHING,
         }
     }
 }
@@ -179,22 +354,34 @@ pub struct App {
     pub panel: PanelKind,
     pub prompt: Prompt,
     pub prompt_text: String,
+    pub close_request: Option<CloseRequest>,
+    pub save_conflict: Option<SaveConflict>,
+    pub saving: Option<Saving>,
+    pub save_queue: std::collections::VecDeque<u64>,
+    pub queued_quit: bool,
+    pub format_dialog: bool,
+    pub reload_request: Option<(u64, Option<Encoding>)>,
+    pub exit_approved: bool,
+    close_on_frame: Option<usize>,
+    pub last_disk_check: f64,
+    pub loads: Vec<crate::loading::Load>,
+    startup_files: Vec<PathBuf>,
+    last_recovery: f64,
     pub overlay: Option<Overlay>,
-    pub overlay_all: Vec<Item>,
-    pub overlay_rows: usize,
-    pub overlay_scroll: usize,
     pub find_text: String,
     pub replace_text: String,
     pub find_case: bool,
     pub find_word: bool,
+    pub find_regex: bool,
     pub preserve_case: bool,
-    pub results: Vec<Region>,
-    pub result_index: usize,
+    pub search: crate::search::Search,
     pub console_lines: Vec<String>,
     pub console_text: String,
     pub chord: Option<egui::Key>,
     pub drag_base: Option<Pt>,
     pub dragging: bool,
+    drag_rectangular: bool,
+    drag_press: Pos2,
     pub glyph_w: f32,
     pub row_h: f32,
     pub font_id: FontId,
@@ -214,13 +401,14 @@ pub struct App {
     pub wrap_width: f32,
     pub last_save: f64,
     pub intents: Vec<Intent>,
-    pub cmds: Vec<Cmd>,
     click_time: f64,
     click_count: u8,
     click_line: usize,
     blink_last: usize,
     shot_at: Option<usize>,
     pub edit_focus: bool,
+    /// Text the OS input method is still composing (underlined at the caret).
+    pub preedit: String,
 }
 
 impl App {
@@ -232,23 +420,29 @@ impl App {
     ) -> Self {
         let pal = Palette::new(scheme_for(&settings));
         let mut tabs: Vec<Tab> = Vec::new();
+        let mut startup_files = Vec::new();
         for f in files {
             if f.is_dir() {
                 continue;
             }
+            if std::fs::metadata(f)
+                .is_ok_and(|metadata| metadata.len() >= crate::loading::BACKGROUND_BYTES)
+            {
+                startup_files.push(f.clone());
+                continue;
+            }
             match Buffer::from_file(f, &settings) {
-                Ok(buf) => tabs.push(Tab {
-                    buf,
-                    doc: paint::new_doc(),
-                }),
+                Ok(buf) => tabs.push(Tab::new(buf)),
                 Err(e) => eprintln!("could not open {}: {e}", f.display()),
             }
         }
         if tabs.is_empty() {
-            tabs.push(Tab {
-                buf: Buffer::from_text(SAMPLE, &settings),
-                doc: paint::new_doc(),
-            });
+            let buffer = if startup_files.is_empty() {
+                Buffer::from_text(SAMPLE, &settings)
+            } else {
+                Buffer::untitled(&settings)
+            };
+            tabs.push(Tab::new(buffer));
         }
         let recent: Vec<PathBuf> = tabs.iter().filter_map(|t| t.buf.path.clone()).collect();
         let side_open = folder.is_some() || settings.side_bar_visible;
@@ -271,17 +465,27 @@ impl App {
             panel: PanelKind::Find,
             prompt: Prompt::None,
             prompt_text: String::new(),
+            close_request: None,
+            save_conflict: None,
+            saving: None,
+            save_queue: Default::default(),
+            queued_quit: false,
+            format_dialog: false,
+            reload_request: None,
+            exit_approved: false,
+            close_on_frame: None,
+            last_disk_check: 0.0,
+            loads: Vec::new(),
+            startup_files,
+            last_recovery: 0.0,
             overlay: None,
-            overlay_all: Vec::new(),
-            overlay_rows: OVERLAY_ROWS,
-            overlay_scroll: 0,
             find_text: String::new(),
             replace_text: String::new(),
             find_case: false,
             find_word: false,
-            preserve_case: true,
-            results: Vec::new(),
-            result_index: 0,
+            find_regex: false,
+            preserve_case: false,
+            search: crate::search::Search::default(),
             console_lines: vec![
                 "axtext — ⌘⇧P lists every command this build implements".to_string(),
                 "⌘P goes to a file, ⌘R to a symbol, ⌃G to a line, ⌃` to here".to_string(),
@@ -290,6 +494,8 @@ impl App {
             chord: None,
             drag_base: None,
             dragging: false,
+            drag_rectangular: false,
+            drag_press: Pos2::ZERO,
             glyph_w: 7.2,
             row_h: 18.0,
             font_id,
@@ -309,13 +515,13 @@ impl App {
             wrap_width: 0.0,
             last_save: 0.0,
             intents: Vec::new(),
-            cmds: Vec::new(),
             click_time: 0.0,
             click_count: 0,
             click_line: 0,
             blink_last: 0,
             shot_at: None,
             edit_focus: true,
+            preedit: String::new(),
             started: false,
         };
         app.refresh_side();
@@ -331,18 +537,6 @@ impl App {
         self
     }
 
-    pub fn settings(&self) -> &Settings {
-        &self.settings
-    }
-
-    pub fn save(&mut self, _storage: &mut dyn eframe::Storage) {
-        self.save_state();
-    }
-
-    pub fn on_exit(&mut self) {
-        self.save_state();
-    }
-
     pub fn save_state(&mut self) {
         if let Some(path) = session::session_dir() {
             let folders: Vec<PathBuf> = self.folder.clone().into_iter().collect();
@@ -356,6 +550,40 @@ impl App {
         self.last_save = self.time;
     }
 
+    pub fn restore_drafts(&mut self) {
+        let Some(directory) = session::recovery_dir() else {
+            return;
+        };
+        for (recovery, draft) in session::recover(&directory) {
+            let mut tab = Tab::new(Buffer::from_draft(draft, &self.settings));
+            tab.recovered_revision = Some(tab.buf.revision);
+            tab.recovery = Some(Arc::new(Mutex::new(Some(recovery))));
+            let existing = self
+                .tabs
+                .iter()
+                .position(|original| !original.buf.dirty && original.buf.path == tab.buf.path);
+            if let Some(index) = existing {
+                self.tabs[index] = tab;
+                self.cur = index;
+            } else {
+                self.tabs.push(tab);
+                self.cur = self.tabs.len() - 1;
+            }
+            self.set_status("Recovered unsaved document. Review it before saving.");
+        }
+        self.refresh_side();
+    }
+
+    fn checkpoint(&mut self) {
+        if let Some(directory) = session::recovery_dir() {
+            for tab in &mut self.tabs {
+                if let Err(error) = tab.checkpoint(&directory) {
+                    eprintln!("could not checkpoint {}: {error}", tab.buf.name());
+                }
+            }
+        }
+    }
+
     pub fn measure(&mut self, ctx: &egui::Context) {
         self.font_id = FontId::new(self.settings.font_size, egui::FontFamily::Monospace);
         self.glyph_w = paint::glyph_width(ctx, &self.font_id);
@@ -365,6 +593,9 @@ impl App {
         let h = paint::text_row_height(ctx, &self.font_id) + extra;
         self.row_h = if h > 1.0 { h } else { self.settings.font_size * 1.4 };
         self.layout_dirty = true;
+        // Honest report: does the monospace family actually cover Han glyphs?
+        let ok = ctx.fonts_mut(|f| f.has_glyph(&self.font_id, '中'));
+        eprintln!("ime: cjk glyphs {}", if ok { "covered" } else { "MISSING" });
     }
 
     // ------------------------------------------------------------- accessors
@@ -394,6 +625,7 @@ impl App {
     }
 
     pub fn focus(&mut self, ctx: &egui::Context, id: Id) {
+        self.preedit.clear();
         if id == edit_id() {
             self.edit_focus = true;
             // The text area is a plain focusable region, not a widget: drop the
@@ -418,15 +650,12 @@ impl App {
     /// Which of our text fields owns the keyboard right now (`None` = the text
     /// area, which is not an egui widget).
     pub fn focused_field(&self, ctx: &egui::Context) -> Option<Id> {
-        ctx.memory(|m| {
-            let f = m.focused();
-            for id in [overlay_id(), prompt_id(), console_id(), find_id(), replace_id()] {
-                if f == Some(id) {
-                    return Some(id);
-                }
-            }
-            None
-        })
+        let focused = ctx.memory(|memory| memory.focused());
+        if focused.is_some_and(|id| field_ids().contains(&id)) {
+            return focused;
+        }
+        // The palette already owns input while egui is sizing its new area.
+        (self.overlay.is_some() && !self.edit_focus).then(overlay_id)
     }
 
     pub fn caret_color(&self) -> Color32 {
@@ -439,12 +668,16 @@ impl App {
 
     // ------------------------------------------------------------------ input
 
-    /// Turn everything egui reported since the last frame into commands.
-    pub fn collect(&mut self, ctx: &egui::Context) {
+    /// Apply each raw event before routing the next one, since commands can
+    /// change the focused field, active document, or modal state.
+    fn process_input(&mut self, ctx: &egui::Context) {
         self.intents.clear();
-        self.cmds.clear();
         let (events, time) = ctx.input(|i| (i.raw.events.clone(), i.time));
         self.time = time;
+        if self.shot.is_some() || self.file_modal_visible() || egui::Popup::is_any_open(ctx) {
+            self.dragging = false;
+            return;
+        }
 
         // The caret fades over about a second, then returns (caret_style "smooth").
         let phase = (time % BLINK_PERIOD) / BLINK_PERIOD;
@@ -456,6 +689,9 @@ impl App {
         }
 
         for ev in events {
+            if self.file_modal_visible() || self.exit_approved {
+                break;
+            }
             match ev {
                 egui::Event::Key {
                     key,
@@ -470,59 +706,116 @@ impl App {
                 }
                 egui::Event::Text(t) => {
                     if self.focused_field(ctx).is_none() {
-                        for ch in t.chars() {
-                            if ch == '\t' {
-                                self.cmds.push(Cmd::Indent);
-                            } else if ch == '\n' || ch == '\r' {
-                                self.cmds.push(Cmd::AddLineBelow);
-                            } else if !ch.is_control() {
-                                self.intents.push(Intent::Insert(ch.to_string()));
-                            }
+                        let text: String = t
+                            .chars()
+                            .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+                            .collect();
+                        if !text.is_empty() {
+                            self.intents.push(Intent::Insert(text));
                         }
                     }
                 }
-                egui::Event::Copy => self.cmds.push(Cmd::Copy),
-                egui::Event::Cut => self.cmds.push(Cmd::Cut),
+                egui::Event::Ime(ime) => {
+                    // The text area is not an egui `TextEdit`, so egui's own
+                    // IME handling never runs. Take the input method's events
+                    // ourselves: `Preedit` is the composition in progress,
+                    // `Commit` is the finished text (one undo group).
+                    if self.focused_field(ctx).is_none() {
+                        match ime {
+                            egui::ImeEvent::Preedit { text, .. } => {
+                                self.preedit = text;
+                                ctx.request_repaint();
+                            }
+                            egui::ImeEvent::Commit(text) => {
+                                if !text.is_empty() {
+                                    self.intents.push(Intent::CommitIme(text));
+                                }
+                                self.preedit.clear();
+                                ctx.request_repaint();
+                            }
+                            egui::ImeEvent::DeleteSurrounding {
+                                before_chars,
+                                after_chars,
+                            } => {
+                                self.intents.push(Intent::DeleteIme {
+                                    before: before_chars,
+                                    after: after_chars,
+                                });
+                                self.preedit.clear();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                egui::Event::Copy if self.focused_field(ctx).is_none() => {
+                    self.intents.push(Intent::Cmd(Cmd::Copy))
+                }
+                egui::Event::Cut if self.focused_field(ctx).is_none() => {
+                    self.intents.push(Intent::Cmd(Cmd::Cut))
+                }
                 egui::Event::Paste(t) => {
                     if self.focused_field(ctx).is_none() {
-                        self.cmds.push(Cmd::Paste(t));
+                        self.intents.push(Intent::Cmd(Cmd::Paste(t)));
                     }
                 }
                 egui::Event::PointerButton {
                     pos,
                     pressed,
                     button,
-                    ..
-                } => self.on_pointer_button(pos, pressed, button, time),
-                egui::Event::PointerMoved(pos) => {
-                    if self.dragging && self.reg.text.contains(pos) {
-                        if let Some(p) = self.pt_at(pos) {
-                            self.intents.push(Intent::DragTo(p));
-                        }
-                    }
+                    modifiers,
+                } => {
+                    self.on_pointer_button(pos, pressed, button, time, modifiers);
                 }
+                egui::Event::PointerMoved(pos) => self.update_drag(pos),
                 egui::Event::MouseWheel { unit, delta, .. } => {
-                    if self.reg.text.height() < 1.0 {
+                    let over_document = ctx.input(|input| {
+                        input.pointer.hover_pos().is_some_and(|pos| {
+                            (self.reg.text.contains(pos) || self.reg.minimap.contains(pos))
+                                && (self.overlay.is_none() || !self.reg.palette.contains(pos))
+                        })
+                    });
+                    if !over_document || self.reg.text.height() < 1.0 {
                         continue;
                     }
                     let scale = match unit {
-                        egui::MouseWheelUnit::Point => 1.0,
-                        egui::MouseWheelUnit::Line => 3.0,
-                        egui::MouseWheelUnit::Page => PAGE_ROWS as f32,
+                        egui::MouseWheelUnit::Point => egui::Vec2::splat(1.0),
+                        egui::MouseWheelUnit::Line => {
+                            egui::vec2(self.glyph_w * 3.0, self.row_h * 3.0)
+                        }
+                        egui::MouseWheelUnit::Page => self.reg.text.size(),
                     };
                     let speed = if self.settings.scroll_speed > 0.0 {
                         self.settings.scroll_speed
                     } else {
                         1.0
                     };
-                    self.intents
-                        .push(Intent::Wheel(delta.y * scale * self.row_h * speed));
-                    self.intents
-                        .push(Intent::WheelH(delta.x * scale * self.glyph_w * 3.0));
+                    self.intents.push(Intent::Wheel(delta.y * scale.y * speed));
+                    if !self.settings.wrap_enabled()
+                        || self.buf().is_some_and(|buffer| buffer.fast_layout)
+                    {
+                        self.intents.push(Intent::WheelH(delta.x * scale.x * speed));
+                    }
+                }
+                egui::Event::WindowFocused(false) => {
+                    self.preedit.clear();
+                    self.dragging = false;
                 }
                 _ => {}
             }
+            let mut actions = std::mem::take(&mut self.intents);
+            for action in actions.drain(..) {
+                if let Intent::Cmd(cmd) = action {
+                    self.run(cmd, ctx);
+                } else {
+                    self.apply_intents(std::slice::from_ref(&action));
+                }
+            }
+            self.intents = actions;
         }
+        if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
+            self.run_find(ctx);
+        }
+        self.search.poll();
     }
 
     /// Clicks and drags inside the text area. A second click selects the word,
@@ -533,56 +826,98 @@ impl App {
         pressed: bool,
         button: egui::PointerButton,
         time: f64,
+        modifiers: Modifiers,
     ) {
-        if self.reg.minimap.contains(pos) {
-            if pressed {
-                let frac = (pos.y - self.reg.minimap.min.y) / self.reg.minimap.height().max(1.0);
-                self.intents.push(Intent::MinimapClick(frac));
-            }
-            return;
-        }
-        if button != egui::PointerButton::Primary || !self.reg.text.contains(pos) {
-            return;
-        }
         if !pressed {
-            if self.dragging {
+            if button == egui::PointerButton::Primary && self.dragging {
+                self.update_drag(pos);
                 self.dragging = false;
-                if let Some(p) = self.pt_at(pos) {
-                    self.intents.push(Intent::DragTo(p));
-                }
             }
             return;
         }
-        let Some(p) = self.pt_at(pos) else {
+        if self.overlay.is_some() && self.reg.palette.contains(pos) {
             return;
-        };
-        self.dragging = true;
-        self.drag_base = Some(p);
-        self.intents.push(Intent::BeginDrag(p));
-        let again = (time - self.click_time) < theme::CLICK_SPACING as f64 / 20.0 * 0.45
-            && p.line == self.click_line;
-        self.click_count = if again { self.click_count % 3 + 1 } else { 1 };
-        self.click_time = time;
-        self.click_line = p.line;
-        match self.click_count {
-            2 => {
-                if let Some(w) = self.buf().and_then(|b| b.word_at(p)) {
-                    self.drag_base = Some(w.start);
-                    self.intents.push(Intent::MoveCaret(w.end, true));
-                }
+        }
+        if self.reg.minimap.contains(pos) && button == egui::PointerButton::Primary {
+            let fraction = (pos.y - self.reg.minimap.top()) / self.reg.minimap.height().max(1.0);
+            self.intents.push(Intent::MinimapClick(fraction));
+            return;
+        }
+        if !self.reg.text.contains(pos) || pos.x < self.reg.text.left() + 16.0 {
+            return;
+        }
+        let Some(point) = self.pt_at(pos) else { return };
+        if button == egui::PointerButton::Secondary {
+            if self
+                .buf()
+                .is_some_and(|buffer| !buffer.regions.iter().any(|r| r.range().contains(&point)))
+            {
+                self.intents.push(Intent::MoveCaret(point, false));
             }
-            3 => {
-                let start = Pt::new(p.line, 0);
-                let stop = self
-                    .buf()
-                    .map(|b| Pt::new(p.line, b.line_len(p.line)))
-                    .unwrap_or(start);
-                self.drag_base = Some(start);
-                self.intents.push(Intent::MoveCaret(stop, true));
-            }
-            _ => {}
+            return;
+        }
+        if button != egui::PointerButton::Primary {
+            return;
         }
         self.edit_focus = true;
+        if modifiers.alt && !modifiers.shift {
+            self.intents.push(Intent::AddCaret(point));
+            return;
+        }
+        self.drag_rectangular = modifiers.alt && modifiers.shift;
+        self.dragging = true;
+        let same_click = time - self.click_time < 0.45
+            && self.drag_press.distance(pos) <= theme::CLICK_SPACING
+            && point.line == self.click_line;
+        self.drag_press = pos;
+        self.drag_base = Some(point);
+        if self.drag_rectangular {
+            self.intents.push(Intent::RectSelect(point, point));
+            return;
+        }
+        if modifiers.shift {
+            self.intents.push(Intent::MoveCaret(point, true));
+            return;
+        }
+        self.click_count = if same_click {
+            self.click_count % 3 + 1
+        } else {
+            1
+        };
+        self.click_time = time;
+        self.click_line = point.line;
+        let range = match self.click_count {
+            2 => self.buf().and_then(|buffer| buffer.word_at(point)),
+            3 => self.buf().map(|buffer| {
+                Pt::new(point.line, 0)..Pt::new(point.line, buffer.line_len(point.line))
+            }),
+            _ => None,
+        };
+        if let Some(range) = range {
+            self.drag_base = Some(range.start);
+            self.intents.push(Intent::BeginDrag(range.start));
+            self.intents.push(Intent::MoveCaret(range.end, true));
+        } else {
+            self.intents.push(Intent::BeginDrag(point));
+        }
+    }
+
+    fn update_drag(&mut self, position: Pos2) {
+        if !self.dragging
+            || position.distance(self.drag_press) < 1.0
+            || !self.reg.text.contains(position)
+        {
+            return;
+        }
+        if let Some(point) = self.pt_at(position) {
+            if self.drag_rectangular {
+                if let Some(anchor) = self.drag_base {
+                    self.intents.push(Intent::RectSelect(anchor, point));
+                }
+            } else {
+                self.intents.push(Intent::DragTo(point));
+            }
+        }
     }
 
     /// A pixel position inside the text area as a buffer position.
@@ -592,63 +927,98 @@ impl App {
         let y = pos.y - self.reg.text.min.y + b.scroll_y;
         let line = t.doc.line_at_y(y);
         let g = t.doc.galley(line)?;
-        let dx = pos.x - self.reg.text.min.x + b.scroll_x;
+        let column = t.doc.column_offset(line);
+        let scroll_x = if self.settings.wrap_enabled() && !b.fast_layout {
+            0.0
+        } else {
+            b.scroll_x
+        };
+        let dx = pos.x - self.reg.text.min.x + scroll_x - column as f32 * self.glyph_w;
         let dy = (y - t.doc.y_of(line)).max(0.0);
-        Some(paint::pt_in_line(g, dx, dy, line))
+        let gutter = crate::view::gutter_width(self.glyph_w, b.lines().len());
+        let mut point = paint::pt_in_line(g, dx - gutter - TEXT_PAD, dy, line);
+        point.col = t.doc.buffer_column(line, point.col);
+        Some(b.snap_grapheme(point))
     }
 
     fn on_key(&mut self, key: egui::Key, m: &Modifiers, ctx: &egui::Context) {
         use Cmd::*;
         let field = self.focused_field(ctx);
+        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        if key == egui::Key::Tab && m.ctrl && !m.alt {
+            self.intents
+                .push(Intent::Cmd(if m.shift { PrevFile } else { NextFile }));
+            return;
+        }
 
-        // 1. The goto / command overlay: arrows, Enter, Escape.
+        // The focused palette consumes its own navigation and submit keys.
         if self.overlay.is_some() && field == Some(overlay_id()) {
-            match key {
-                egui::Key::ArrowDown => self.overlay_move(1),
-                egui::Key::ArrowUp => self.overlay_move(-1),
-                egui::Key::Enter => self.overlay_activate(ctx),
-                egui::Key::Escape => self.close_overlay(ctx),
-                egui::Key::Tab if m.shift => self.overlay_move(-1),
-                egui::Key::Tab => self.overlay_move(1),
-                egui::Key::PageDown => self.overlay_move(self.overlay_rows as i32),
-                egui::Key::PageUp => self.overlay_move(-(self.overlay_rows as i32)),
-                _ => {}
-            }
-            ctx.request_repaint();
             return;
         }
 
-        // 2. A one-line prompt in the panel (go to line, save as, console).
-        if field == Some(prompt_id()) {
-            match key {
-                egui::Key::Enter => self.prompt_submit(ctx),
-                egui::Key::Escape => self.cmds.push(HidePanel),
-                _ => {}
-            }
-            return;
-        }
-        if field == Some(console_id()) {
-            match key {
-                egui::Key::Enter => self.console_submit(ctx),
-                egui::Key::Escape => self.cmds.push(HidePanel),
-                _ => {}
-            }
+        if matches!(field, Some(id) if id == prompt_id() || id == console_id()) {
             return;
         }
 
         // 3. The find / replace fields. Enter finds forward, ⇧Enter back.
         if self.panel_open && (field == Some(find_id()) || field == Some(replace_id())) {
             match (m.command, m.shift, m.alt, key) {
-                (false, false, _, egui::Key::Enter) => self.cmds.push(FindNext),
-                (false, true, _, egui::Key::Enter) => self.cmds.push(FindPrev),
-                (false, false, _, egui::Key::Escape) => self.cmds.push(HidePanel),
-                (true, false, _, egui::Key::G) => self.cmds.push(FindNext),
-                (true, true, _, egui::Key::G) => self.cmds.push(FindPrev),
-                (true, false, _, egui::Key::E) => self.cmds.push(FindAll),
-                (true, false, true, egui::Key::Enter) => self.cmds.push(ReplaceAll),
-                (true, true, false, egui::Key::Enter) => self.cmds.push(ReplaceCurrent),
+                (false, false, _, egui::Key::Enter) => self.intents.push(Intent::Cmd(FindNext)),
+                (false, true, _, egui::Key::Enter) => self.intents.push(Intent::Cmd(FindPrev)),
+                (false, false, _, egui::Key::Escape) => self.intents.push(Intent::Cmd(HidePanel)),
+                (true, false, _, egui::Key::G) => self.intents.push(Intent::Cmd(FindNext)),
+                (true, true, _, egui::Key::G) => self.intents.push(Intent::Cmd(FindPrev)),
+                (true, false, _, egui::Key::E) => self.intents.push(Intent::Cmd(FindAll)),
+                (true, false, true, egui::Key::Enter) => self.intents.push(Intent::Cmd(ReplaceAll)),
+                (true, true, false, egui::Key::Enter) => {
+                    self.intents.push(Intent::Cmd(ReplaceCurrent))
+                }
                 _ => {}
             }
+            return;
+        }
+
+        let platform_command = if mac {
+            match (m.ctrl, m.mac_cmd, m.alt, m.shift, key) {
+                (true, false, false, false, egui::Key::G) => Some(GotoLine),
+                (false, true, false, false, egui::Key::ArrowLeft) => Some(Home),
+                (false, true, false, false, egui::Key::ArrowRight) => Some(End),
+                (false, true, false, true, egui::Key::ArrowLeft) => Some(HomeSelect),
+                (false, true, false, true, egui::Key::ArrowRight) => Some(EndSelect),
+                (false, true, false, _, egui::Key::ArrowUp) => {
+                    self.select_document_edge(false, m.shift);
+                    return;
+                }
+                (false, true, false, _, egui::Key::ArrowDown) => {
+                    self.select_document_edge(true, m.shift);
+                    return;
+                }
+                _ => Option::None,
+            }
+        } else {
+            match (m.ctrl, m.alt, m.shift, key) {
+                (true, false, false, egui::Key::Y) => Some(Redo),
+                (true, false, false, egui::Key::H) => Some(Replace),
+                (true, false, false, egui::Key::G) => Some(GotoLine),
+                (true, false, _, egui::Key::Home) => {
+                    self.select_document_edge(false, m.shift);
+                    return;
+                }
+                (true, false, _, egui::Key::End) => {
+                    self.select_document_edge(true, m.shift);
+                    return;
+                }
+                (false, false, false, egui::Key::Home) => Some(Home),
+                (false, false, false, egui::Key::End) => Some(End),
+                (false, false, true, egui::Key::Home) => Some(HomeSelect),
+                (false, false, true, egui::Key::End) => Some(EndSelect),
+                (false, false, false, egui::Key::F3) => Some(FindNext),
+                (false, false, true, egui::Key::F3) => Some(FindPrev),
+                _ => Option::None,
+            }
+        };
+        if let Some(cmd) = platform_command {
+            self.intents.push(Intent::Cmd(cmd));
             return;
         }
 
@@ -666,7 +1036,7 @@ impl App {
                 _ => Option::None,
             };
             match cmd {
-                Some(c) => self.cmds.push(c),
+                Some(c) => self.intents.push(Intent::Cmd(c)),
                 Option::None => self.set_status("that ⌘K chord is not bound in this build"),
             }
             ctx.request_repaint();
@@ -710,13 +1080,7 @@ impl App {
             (true, false, true, egui::Key::Z) => Redo,
             (true, false, _, egui::Key::X) => Cut,
             (true, false, _, egui::Key::C) => Copy,
-            (true, false, _, egui::Key::V) => {
-                // The clipboard belongs to the windowing layer: ask for it, and
-                // the text arrives as Event::Paste on a later frame.
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                ctx.request_repaint();
-                return;
-            }
+            (true, false, _, egui::Key::V) => RequestPaste,
             (true, false, _, egui::Key::A) => SelectAll,
             (true, false, true, egui::Key::L) => SplitSelectionIntoLines,
             (true, false, false, egui::Key::L) => SelectLine,
@@ -811,7 +1175,7 @@ impl App {
                 return;
             }
         };
-        self.cmds.push(cmd);
+        self.intents.push(Intent::Cmd(cmd));
     }
 
     /// Move every caret by rows / columns (⇧ extends the selection).
@@ -832,17 +1196,20 @@ impl App {
             } else {
                 r.head
             };
-            if dcol != 0 {
-                let col = p.col.saturating_add_signed(dcol as isize);
-                p = Pt::new(p.line, col.min(t.buf.line_len(p.line)));
+            if dcol != 0 && (extend || r.is_empty()) {
+                p = t.buf.step_grapheme(p, dcol > 0);
             }
             if dline != 0 {
                 let want = r.head.col;
                 let last = t.buf.lines().len().saturating_sub(1);
-                let line = (p.line as i64 + dline as i64).clamp(0, last as i64) as usize;
+                let line = if t.doc.line_count() == t.buf.lines().len() {
+                    t.doc.next_visible(p.line, dline)
+                } else {
+                    p.line.saturating_add_signed(dline as isize).min(last)
+                };
                 p = Pt::new(line, want.min(t.buf.line_len(line)));
             }
-            let p = t.buf.clamp(p);
+            let p = t.buf.snap_grapheme(p);
             out.push(if extend {
                 Region::sel(r.anchor, p)
             } else {
@@ -863,7 +1230,7 @@ impl App {
         let Some(shot) = self.shot.clone() else {
             return;
         };
-        if !self.shot_sent && self.frames >= shot.frames {
+        if !self.shot_sent && self.frames >= shot.frames && self.loads.is_empty() {
             self.shot_sent = true;
             self.shot_at = Some(self.frames);
             let done = shot.done.clone();
@@ -884,11 +1251,20 @@ impl App {
             .map(|g| g.is_some())
             .unwrap_or(false);
         if have {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.approve_exit(ctx);
         } else if self.shot_at.map(|f| self.frames > f + 40).unwrap_or(false) {
             // The callback never fired (no windowing, for instance): give up.
             eprintln!("screenshot: the window never returned a frame");
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.approve_exit(ctx);
+        }
+    }
+
+    pub fn approve_exit(&mut self, ctx: &egui::Context) {
+        if !self.exit_approved {
+            self.exit_approved = true;
+            self.close_on_frame = Some(self.frames + 2);
+            self.preedit.clear();
+            ctx.request_repaint();
         }
     }
 }
@@ -899,33 +1275,93 @@ impl eframe::App for App {
         // (One-time font measuring happens in `ui`, which only runs inside a
         // real pass — egui may call `logic` before any pass exists, when the
         // font atlas isn't built yet.)
-        self.collect(ctx);
-        let cmds = std::mem::take(&mut self.cmds);
-        for cmd in cmds {
-            self.run(cmd, ctx);
+        self.process_input(ctx);
+        if let Some(close_on) = self.close_on_frame {
+            if self.frames >= close_on {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                if ctx.input(|input| input.viewport().close_requested()) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+                ctx.request_repaint();
+            }
+            self.frames += 1;
+            return;
         }
-        let intents = std::mem::take(&mut self.intents);
-        self.apply_intents(&intents);
+        for path in std::mem::take(&mut self.startup_files) {
+            self.start_load(path, None, None, None, ctx);
+        }
+        self.finish_loads(ctx);
+        self.finish_save(ctx);
+        if self.shot.is_none() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.request_quit(ctx);
+        }
         self.frames += 1;
         self.maybe_screenshot(ctx);
-        if self.time - self.last_save > 30.0 {
+        if self.shot.is_none() && self.time - self.last_disk_check >= 1.0 {
+            self.last_disk_check = self.time;
+            self.check_current_file(ctx);
+        }
+        if self.shot.is_none()
+            && !self.exit_approved
+            && self.settings.hot_exit
+            && self.time - self.last_recovery >= 2.0
+        {
+            self.last_recovery = self.time;
+            self.checkpoint();
+        }
+        if self.shot.is_none() && self.time - self.last_save > 30.0 {
             self.save_state();
         }
     }
 
     /// During the frame: lay out the panels and paint.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx();
+        let ctx = ui.ctx().clone();
         if !self.started {
             // We are inside a real pass: only now do fonts exist, so only now
             // can we measure glyph widths and hand focus to the text area.
             self.started = true;
-            self.measure(ctx);
-            self.focus(ctx, edit_id());
+            self.measure(&ctx);
+            self.focus(&ctx, edit_id());
         }
         // A slow tick keeps the caret blinking and status messages alive.
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
         view::paint(self, ui);
+        if let Some(shot) = &self.shot {
+            if self.frames == 1 {
+                eprintln!(
+                    "first UI frame: {:.3} s",
+                    shot.launched.elapsed().as_secs_f64()
+                );
+            }
+        }
+
+        // Claim the input method for this pass: an integration only lets the
+        // OS compose text for whatever set `output.ime`, and our text area
+        // paints itself instead of using egui's `TextEdit`. Without this
+        // claim ⌘-space Pinyin never reaches us: macOS keeps the letters in
+        // its own buffer and we only ever see the raw keystrokes.
+        if self.shot.is_none()
+            && !self.exit_approved
+            && self.edit_focus
+            && self.focused_field(&ctx).is_none()
+            && !self.file_modal_visible()
+            && !self.tabs[self.cur].is_read_only()
+        {
+            if let Some(caret) = view::caret_rect(self) {
+                let area = self.reg.text;
+                ctx.output_mut(|o| {
+                    o.ime = Some(egui::output::IMEOutput {
+                        purpose: egui::IMEPurpose::Normal,
+                        rect: area,
+                        cursor_rect: caret,
+                        should_interrupt_composition: false,
+                    })
+                });
+            }
+        }
     }
 }
 
@@ -984,17 +1420,81 @@ fn install_fonts(ctx: &egui::Context) {
         eprintln!("font: monospace from {}", path.display());
         break;
     }
+    // A face with Han glyphs, so Chinese / Japanese / Korean text is drawn
+    // instead of empty boxes. Appended after the mono face, so Latin letters
+    // keep using it and only missing glyphs fall through to this one.
+    const CJK: &[&str] = &[
+        "pingfang",
+        "hiragino sans gb",
+        "noto sans cjk",
+        "notosanssc",
+        "sourcehansans",
+        "source han sans",
+        "stheiti",
+        "heiti",
+        "songti",
+        "msyh",
+        "simhei",
+        "wqy",
+        "dengxian",
+    ];
+    for dir in [
+        "/System/Library/Fonts",
+        "/System/Library/Fonts/Supplemental",
+        "/Library/Fonts",
+        "/usr/share/fonts",
+    ] {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        let mut found: Option<PathBuf> = None;
+        for e in rd.flatten() {
+            let p = e.path();
+            let n = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if !(n.ends_with(".ttf") || n.ends_with(".otf") || n.ends_with(".ttc")) {
+                continue;
+            }
+            if CJK.iter().any(|k| n.contains(k)) {
+                found = Some(p);
+                break;
+            }
+        }
+        if let Some(path) = found {
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.len() < 1024 {
+                continue;
+            }
+            let name = "axtext-cjk".to_string();
+            defs.font_data
+                .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+            for fam in [
+                egui::FontFamily::Monospace,
+                egui::FontFamily::Proportional,
+            ] {
+                let f = defs.families.entry(fam).or_default();
+                if !f.iter().any(|x| x == &name) {
+                    f.push(name.clone());
+                }
+            }
+            eprintln!("font: cjk from {}", path.display());
+            break;
+        }
+    }
     ctx.set_fonts(defs);
 }
 
 /// What a fresh window shows. Written for this program; it exercises the
 /// highlighter, the wrap cache, the gutter and the minimap at once.
 pub const SAMPLE: &str = r#"// axtext — a small editor, painted by hand
+// 中文：用输入法打字可以显示汉字
 //
 // Every colour, size and shortcut in this build is listed in MECHANICS.md.
 
 use std::sync::Arc;
 
+// 中文与 Japanese 仮名: 这些字形需要系统里的中日韩字体。
+// Typing with an input method lands here, one undo group per word.
 pub struct Doc {
     pub rows: Vec<Row>,
     pub widest: usize,
@@ -1013,3 +1513,308 @@ fn main() {
     // ⌘P goto anything · ⌘⇧P command palette · ⌘D add next occurrence
 }
 "#;
+
+#[cfg(test)]
+mod component_tests {
+    use super::*;
+    use egui::{Context, Event, Key, PointerButton, RawInput};
+
+    fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            app.process_input(ctx);
+            view::paint(app, ui);
+        })
+        .drop_without_applying_deltas();
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn command_palette_executes_once_and_returns_editing_focus() {
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        frame(&mut app, &ctx, vec![]);
+        app.run(Cmd::SelectAll, &ctx);
+        let original_text = app.buf().unwrap().lines().clone();
+        frame(
+            &mut app,
+            &ctx,
+            vec![key(Key::P, Modifiers::SHIFT | Modifiers::COMMAND)],
+        );
+        assert!(app.overlay.is_some());
+        frame(&mut app, &ctx, vec![Event::Cut]);
+        assert_eq!(app.buf().unwrap().lines(), &original_text);
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::Text("New File".to_owned()),
+                key(Key::Enter, Modifiers::NONE),
+            ],
+        );
+        assert!(app.overlay.is_none());
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.edit_focus);
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::Text("typed in editor".to_owned())],
+        );
+        assert_eq!(app.buf().unwrap().line_text(0), "typed in editor");
+    }
+
+    #[test]
+    fn closing_an_inactive_tab_keeps_the_active_buffer() {
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let inactive_id = app.tabs[0].id;
+        let active_id = app.tabs[1].id;
+        frame(&mut app, &ctx, vec![]);
+        let pos = ctx
+            .read_response(
+                Id::unique("axtext.tabs")
+                    .with(("tab", inactive_id))
+                    .with("close"),
+            )
+            .expect("inactive tab close control")
+            .rect
+            .center();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                &ctx,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[app.cur].id, active_id);
+    }
+
+    #[test]
+    fn dirty_close_waits_for_a_successful_save_or_discard() {
+        let ctx = Context::default();
+        let paths = tempfile::tempdir().unwrap();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let tab = app.tabs[app.cur].id;
+        app.tabs[app.cur].buf.insert("unsaved", 0.0);
+        app.run(Cmd::Close, &ctx);
+        assert_eq!(app.close_request.as_ref().unwrap().tabs, [tab]);
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+        assert!(app.close_request.is_none());
+        assert!(app.buf().unwrap().dirty);
+        app.run(Cmd::Close, &ctx);
+        app.finish_close(false, &ctx);
+        app.submit_file_path(paths.path().join("missing/file.txt"), &ctx);
+        assert!(app.close_request.is_some());
+        assert!(app.buf().unwrap().path.is_none());
+        assert_eq!(app.buf().unwrap().line_text(0), "unsaved");
+
+        app.finish_close(false, &ctx);
+        let saved = paths.path().join("saved.txt");
+        app.submit_file_path(saved.clone(), &ctx);
+        assert!(app.close_request.is_none());
+        assert!(app.tabs.iter().all(|item| item.id != tab));
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "unsaved");
+
+        app.run(Cmd::New, &ctx);
+        app.tabs[app.cur].buf.insert("discard", 0.0);
+        app.run(Cmd::Close, &ctx);
+        app.finish_close(true, &ctx);
+        assert_eq!(app.tabs.len(), 1);
+    }
+
+    #[test]
+    fn external_content_requires_confirmation_before_overwrite() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.txt");
+        std::fs::write(&path, "original").unwrap();
+        let mut app = App::new(Settings::default(), &[path.clone()], None, None);
+        app.tabs[0].buf.insert("edit ", 10.0);
+        std::fs::write(&path, "externally modified").unwrap();
+        app.check_current_file(&ctx);
+        assert!(app.tabs[0].external_change);
+        app.run(Cmd::Save, &ctx);
+        assert!(app.save_conflict.is_some());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "externally modified"
+        );
+        std::fs::write(&path, "a second external version").unwrap();
+        app.confirm_write(&ctx);
+        assert!(app.buf().unwrap().dirty);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "a second external version"
+        );
+        app.run(Cmd::Save, &ctx);
+        app.confirm_write(&ctx);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edit original");
+    }
+
+    #[test]
+    fn search_validates_the_document_and_groups_replacements() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.tabs[0].buf = Buffer::from_text("head\none one one", &settings);
+        app.tabs[0].buf.set_single_caret(Pt::new(1, 4));
+        app.find_text = "one".into();
+        app.replace_text = "two".into();
+        app.run(Cmd::FindPrev, &ctx);
+        assert_eq!(app.buf().unwrap().regions[0].range().start, Pt::new(1, 0));
+        assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 3);
+        app.run(Cmd::ReplaceAll, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(1), "two two two");
+        app.run(Cmd::Undo, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(1), "one one one");
+
+        app.run_find(&ctx);
+        app.run(Cmd::New, &ctx);
+        app.tabs[app.cur].buf.insert("unchanged", 0.0);
+        app.run(Cmd::ReplaceCurrent, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(0), "unchanged");
+    }
+
+    #[test]
+    fn platform_shortcuts_and_ime_commit_use_the_editor() {
+        let ctx = Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Windows);
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        frame(&mut app, &ctx, vec![Event::Text("first\nlast".to_owned())]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![key(Key::Home, Modifiers::CTRL | Modifiers::COMMAND)],
+        );
+        assert_eq!(app.buf().unwrap().head(), Pt::default());
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::Ime(egui::ImeEvent::Preedit {
+                text: "han".to_owned(),
+                active_range_chars: None,
+            })],
+        );
+        assert_eq!(app.preedit, "han");
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::Ime(egui::ImeEvent::Commit("汉字".to_owned()))],
+        );
+        assert_eq!(app.buf().unwrap().line_text(0), "汉字first");
+        assert!(app.preedit.is_empty());
+        app.run(Cmd::Undo, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(0), "first");
+    }
+
+    #[test]
+    fn text_before_new_tab_in_the_same_frame_stays_in_the_old_tab() {
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let index = app.cur;
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::Text("original tab".to_owned()),
+                key(Key::N, Modifiers::COMMAND),
+            ],
+        );
+        assert_eq!(app.tabs[index].buf.line_text(0), "original tab");
+        assert!(app.buf().unwrap().is_empty_file());
+    }
+
+    #[test]
+    fn find_and_path_fields_receive_text_without_editing_the_document() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("save.txt");
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.tabs[0].buf = Buffer::from_text("one\nneedle\n", &settings);
+        frame(&mut app, &ctx, vec![key(Key::F, Modifiers::COMMAND)]);
+        frame(&mut app, &ctx, vec![Event::Text("needle".to_owned())]);
+        assert_eq!(app.find_text, "needle");
+        assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 1);
+        assert_eq!(app.buf().unwrap().line_text(0), "one");
+        app.run(Cmd::HidePanel, &ctx);
+        app.run(Cmd::SaveAs, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::Text(path.to_string_lossy().into_owned())],
+        );
+        frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "one\nneedle\n");
+    }
+
+    #[test]
+    fn a_search_hit_inside_a_fold_reveals_its_document_line() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.tabs[0].buf = Buffer::from_text("fn main() {\n    marker();\n}\nnext();\n", &settings);
+        app.tabs[0].buf.lang = crate::syntax::Lang::Rust;
+        app.run(Cmd::FoldAt(0), &ctx);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.tabs[0].folds, [1..3]);
+        assert_eq!(app.tabs[0].doc.next_visible(0, 1), 3);
+        app.find_text = "marker".to_owned();
+        app.run(Cmd::FindNext, &ctx);
+        assert_eq!(app.buf().unwrap().head().line, 1);
+        assert!(app.tabs[0].folds.is_empty());
+    }
+
+    #[test]
+    fn background_save_commits_the_tab_that_started_it() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("first.txt");
+        std::fs::write(&path, "first").unwrap();
+        let mut app = App::new(settings, &[path.clone()], None, None);
+        app.tabs[0].buf.background_save = true;
+        app.tabs[0].buf.insert("new ", 0.0);
+        app.run(Cmd::Save, &ctx);
+        assert!(app.tabs[0].saving && app.tabs[0].buf.dirty);
+        app.run(Cmd::New, &ctx);
+        app.tabs[app.cur].buf.insert("second", 0.0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.saving.is_some() && std::time::Instant::now() < deadline {
+            app.finish_save(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(app.saving.is_none());
+        assert!(!app.tabs[0].buf.dirty);
+        assert_eq!(app.buf().unwrap().line_text(0), "second");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "new first");
+    }
+}

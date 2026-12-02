@@ -4,9 +4,14 @@
 //! for its `vote`/`selection` commands (`MECHANICS.md` §4). Undo groups edits by
 //! time, like the original's transactional undo.
 
+use crate::file_io::{self, Encoding, FileStamp, Format, LineEnding};
 use crate::prefs::Settings;
-use crate::syntax::{Lang, Scope, Tok};
+use crate::syntax::{Lang, Scope};
 use std::ops::Range;
+use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
+
+pub type Lines = imbl::Vector<Arc<str>>;
 
 pub const TRANSACTION_GROUP_MS: f64 = 350.0; // estimated: the original groups undo by an idle timeout
 pub const UNDO_LIMIT: usize = 500;
@@ -51,17 +56,25 @@ impl Region {
 
 #[derive(Clone, Debug)]
 pub struct Snapshot {
-    pub lines: Vec<String>,
+    pub lines: Lines,
     pub regions: Vec<Region>,
     pub scroll: f32,
     pub scroll_x: f32,
-    pub dirty: bool,
+    format: Format,
+    version: u64,
+}
+
+pub struct SaveResult {
+    stamp: FileStamp,
+    lines: Option<Lines>,
+    format: Format,
+    rules: crate::editorconfig::Rules,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Buffer {
     pub path: Option<std::path::PathBuf>,
-    pub lines: Vec<String>,
+    pub lines: Lines,
     /// Carets and selections, head-first for drawing. Always non-empty.
     pub regions: Vec<Region>,
     pub scroll_y: f32,
@@ -69,9 +82,14 @@ pub struct Buffer {
     pub dirty: bool,
     pub lang: Lang,
     pub tab_size: usize,
+    indent_size: usize,
     pub translate_tabs_to_spaces: bool,
-    pub line_end: String,
-    pub encoding: String,
+    pub format: Format,
+    pub read_only: bool,
+    pub disk_stamp: Option<FileStamp>,
+    #[cfg(test)]
+    pub background_save: bool,
+    pub fast_layout: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_edit_ms: f64,
@@ -79,12 +97,15 @@ pub struct Buffer {
     pub reveal: Option<Pt>,
     /// Bumped by every text change so the wrap cache knows to re-measure.
     pub revision: u64,
+    version: u64,
+    saved_version: u64,
+    estimated_bytes: usize,
 }
 
 impl Buffer {
     pub fn empty() -> Self {
         Buffer {
-            lines: vec![String::new()],
+            lines: std::iter::once(Arc::from("")).collect(),
             regions: vec![Region::caret(Pt::new(0, 0))],
             lang: Lang::Plain,
             ..Default::default()
@@ -98,14 +119,31 @@ impl Buffer {
     pub fn untitled(settings: &Settings) -> Self {
         let mut b = Buffer::empty();
         b.apply_settings(settings);
+        b.format.ending = LineEnding::from_setting(&settings.default_line_ending);
+        b.format.encoding = Encoding::from_setting(&settings.fallback_encoding);
+        b.format.bom = b.format.encoding.has_default_bom();
         b
     }
 
     pub fn from_text(text: &str, settings: &Settings) -> Self {
-        let (lines, line_end) = split_lines(text);
+        let (lines, endings) = split_lines(text);
+        let first = endings
+            .first()
+            .copied()
+            .unwrap_or_else(|| LineEnding::from_setting(&settings.default_line_ending));
+        let mixed_endings = endings.iter().any(|end| *end != first).then_some(endings);
+        let fast_layout = text.len() >= crate::loading::BACKGROUND_BYTES as usize
+            || lines.len() > 100_000
+            || lines.iter().any(|line| line.len() > 4096);
         let mut b = Buffer {
             lines,
-            line_end,
+            fast_layout,
+            estimated_bytes: text.len(),
+            format: Format {
+                ending: first,
+                mixed_endings,
+                ..Format::default()
+            },
             regions: vec![Region::caret(Pt::new(0, 0))],
             ..Default::default()
         };
@@ -114,15 +152,97 @@ impl Buffer {
     }
 
     pub fn from_file(path: &std::path::Path, settings: &Settings) -> std::io::Result<Self> {
-        let bytes = std::fs::read(path)?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        Self::open(path, settings, None)
+    }
+
+    pub fn open(
+        path: &std::path::Path,
+        settings: &Settings,
+        requested: Option<Encoding>,
+    ) -> std::io::Result<Self> {
+        Self::open_inner(path, settings, requested, None)
+    }
+
+    pub fn open_cancellable(
+        path: &std::path::Path,
+        settings: &Settings,
+        requested: Option<Encoding>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> std::io::Result<Self> {
+        Self::open_inner(path, settings, requested, Some(cancel))
+    }
+
+    fn open_inner(
+        path: &std::path::Path,
+        settings: &Settings,
+        requested: Option<Encoding>,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> std::io::Result<Self> {
+        let (bytes, stamp, read_only) = if let Some(cancel) = cancel {
+            file_io::read_file_cancellable(path, cancel)?
+        } else {
+            file_io::read_file(path)?
+        };
+        let rules = crate::editorconfig::Rules::for_path(path);
+        let fallback = rules
+            .encoding
+            .unwrap_or_else(|| Encoding::from_setting(&settings.fallback_encoding));
+        let (text, encoding, bom) = file_io::decode(&bytes, requested, fallback)?;
         let mut b = Buffer::from_text(&text, settings);
+        if let Some(cancel) = cancel {
+            file_io::check_cancel(cancel)?;
+        }
+        b.format.encoding = encoding;
+        b.format.bom = bom;
         b.path = Some(path.to_path_buf());
+        b.disk_stamp = Some(stamp);
+        b.read_only = read_only;
         b.lang = Lang::from_path(&path.to_string_lossy());
         if settings.detect_indentation {
             b.detect_indent();
         }
+        b.apply_file_rules(&rules);
         Ok(b)
+    }
+
+    pub fn from_page(
+        text: &str,
+        path: &std::path::Path,
+        format: Format,
+        stamp: FileStamp,
+        settings: &Settings,
+    ) -> Self {
+        let mut buffer = Self::from_text(text, settings);
+        buffer.path = Some(path.to_owned());
+        buffer.disk_stamp = Some(stamp);
+        buffer.format.encoding = format.encoding;
+        buffer.format.bom = format.bom;
+        buffer.read_only = true;
+        buffer.fast_layout = true;
+        buffer
+    }
+
+    pub fn from_draft(draft: crate::session::Draft, settings: &Settings) -> Self {
+        let mut buffer = Self::from_text(&draft.text, settings);
+        buffer.format = draft.format;
+        if buffer
+            .format
+            .mixed_endings
+            .as_ref()
+            .is_some_and(|endings| endings.len() != buffer.lines.len().saturating_sub(1))
+        {
+            buffer.format.mixed_endings = None;
+        }
+        buffer.path = draft.path;
+        buffer.disk_stamp = draft.disk_stamp;
+        if let Some(path) = &buffer.path {
+            buffer.lang = Lang::from_path(&path.to_string_lossy());
+            buffer.read_only =
+                std::fs::metadata(path).is_ok_and(|file| file.permissions().readonly());
+        }
+        buffer.begin_edit(0.0, true);
+        buffer.undo.clear();
+        buffer
     }
 
     pub fn name(&self) -> String {
@@ -134,15 +254,54 @@ impl Buffer {
     }
 
     pub fn apply_settings(&mut self, s: &Settings) {
-        self.tab_size = s.tab_size;
+        self.tab_size = s.tab_size.max(1);
+        self.indent_size = self.tab_size;
         self.translate_tabs_to_spaces = s.translate_tabs_to_spaces;
-        self.line_end = match s.default_line_ending.as_str() {
-            "windows" => "\r\n".into(),
-            "dos" => "\r\n".into(),
-            "carriage_return" => "\r".into(),
-            _ => "\n".into(),
-        };
-        self.encoding = s.fallback_encoding.clone();
+    }
+
+    fn apply_file_rules(&mut self, rules: &crate::editorconfig::Rules) {
+        if let Some(spaces) = rules.spaces {
+            self.translate_tabs_to_spaces = spaces;
+        }
+        if let Some(width) = rules.tab_width {
+            self.tab_size = width;
+        }
+        if let Some(indent) = rules.indent.or(rules.tab_width) {
+            self.indent_size = indent;
+        }
+    }
+
+    pub fn set_encoding(&mut self, encoding: Encoding, now_ms: f64) {
+        let bom = encoding.has_default_bom();
+        if self.format.encoding != encoding
+            || self.format.bom != bom
+            || !self.format.encoding_override
+        {
+            self.begin_edit(now_ms, true);
+            self.format.encoding = encoding;
+            self.format.bom = bom;
+            self.format.encoding_override = true;
+        }
+    }
+
+    pub fn set_line_ending(&mut self, ending: LineEnding, now_ms: f64) {
+        if self.format.ending != ending
+            || self.format.mixed_endings.is_some()
+            || !self.format.ending_override
+        {
+            self.begin_edit(now_ms, true);
+            self.format.ending = ending;
+            self.format.mixed_endings = None;
+            self.format.ending_override = true;
+        }
+    }
+
+    pub fn line_ending_label(&self) -> &'static str {
+        if self.format.mixed_endings.is_some() {
+            "Mixed"
+        } else {
+            self.format.ending.label()
+        }
     }
 
     /// `detect_indentation: true` — look at the first indented line.
@@ -150,9 +309,10 @@ impl Buffer {
         let mut best: std::collections::BTreeMap<usize, usize> = Default::default(); // width -> count
         for l in self.lines.iter().take(200) {
             let w = l.len() - l.trim_start_matches(' ').len();
-            if w > 0 && l.trim_start().starts_with('\t') {
+            if l.trim_start_matches(' ').starts_with('\t') {
                 self.translate_tabs_to_spaces = false;
                 self.tab_size = 4;
+                self.indent_size = 4;
                 return;
             }
             if w > 0 {
@@ -165,17 +325,19 @@ impl Buffer {
         }
         if let Some((cand, _)) = best.iter().max_by_key(|(_, n)| *n) {
             self.tab_size = *cand;
+            self.indent_size = *cand;
+            self.translate_tabs_to_spaces = true;
         }
     }
 
     // ---------------------------------------------------------------- text ---
 
     pub fn line_text(&self, line: usize) -> &str {
-        self.lines.get(line).map(|s| s.as_str()).unwrap_or("")
+        self.lines.get(line).map_or("", Arc::as_ref)
     }
 
     /// All lines of the buffer.
-    pub fn lines(&self) -> &[String] {
+    pub fn lines(&self) -> &Lines {
         &self.lines
     }
 
@@ -206,60 +368,36 @@ impl Buffer {
         line.chars().nth(p.col)
     }
 
-    pub fn word_at(&self, p: Pt) -> Option<Range<Pt>> {
-        let line: Vec<char> = self.line_text(p.line).chars().collect();
-        if line.is_empty() {
-            return None;
-        }
-        let i = p.col.min(line.len().saturating_sub(1));
-        let f = |c: char| c.is_alphanumeric() || c == '_';
-        if !f(line[i]) {
-            return None;
-        }
-        let mut a = i;
-        while a > 0 && f(line[a - 1]) {
-            a -= 1;
-        }
-        let mut b = i + 1;
-        while b < line.len() && f(line[b]) {
-            b += 1;
-        }
-        Some(Pt::new(p.line, a)..Pt::new(p.line, b))
+    pub fn word_at(&self, point: Pt) -> Option<Range<Pt>> {
+        let col = point.col.min(self.line_len(point.line).saturating_sub(1));
+        self.word_ranges(point.line)
+            .find(|range| range.start.col <= col && col < range.end.col)
     }
 
-    pub fn word_after(&self, p: Pt) -> Option<Range<Pt>> {
-        let line: Vec<char> = self.line_text(p.line).chars().collect();
-        let f = |c: char| c.is_alphanumeric() || c == '_';
-        let mut a = p.col;
-        while a < line.len() && !f(line[a]) {
-            a += 1;
-        }
-        if a >= line.len() {
-            return None;
-        }
-        let mut b = a;
-        while b < line.len() && f(line[b]) {
-            b += 1;
-        }
-        Some(Pt::new(p.line, a)..Pt::new(p.line, b))
+    pub fn word_after(&self, point: Pt) -> Option<Range<Pt>> {
+        self.word_ranges(point.line)
+            .find(|range| range.end.col > point.col)
+            .map(|range| range.start.max(point)..range.end)
     }
 
-    pub fn word_before(&self, p: Pt) -> Option<Range<Pt>> {
-        let line: Vec<char> = self.line_text(p.line).chars().collect();
-        let f = |c: char| c.is_alphanumeric() || c == '_';
-        let mut b = p.col.min(line.len());
-        while b > 0 && !f(line[b - 1]) {
-            b -= 1;
-        }
-        let mut a = b;
-        while a > 0 && f(line[a - 1]) {
-            a -= 1;
-        }
-        if a == b {
-            None
-        } else {
-            Some(Pt::new(p.line, a)..Pt::new(p.line, b))
-        }
+    pub fn word_before(&self, point: Pt) -> Option<Range<Pt>> {
+        self.word_ranges(point.line)
+            .take_while(|range| range.start.col < point.col)
+            .last()
+            .map(|range| range.start..range.end.min(point))
+    }
+
+    fn word_ranges(&self, line: usize) -> impl Iterator<Item = Range<Pt>> + '_ {
+        let mut col = 0;
+        self.line_text(line)
+            .split_word_bounds()
+            .filter_map(move |word| {
+                let start = col;
+                col += word.chars().count();
+                word.chars()
+                    .any(|c| c.is_alphanumeric() || c == '_')
+                    .then(|| Pt::new(line, start)..Pt::new(line, col))
+            })
     }
 
     fn text_in(&self, r: Range<Pt>) -> String {
@@ -305,73 +443,30 @@ impl Buffer {
 
     /// Public replacement of a position range with `with` (may contain newlines).
     pub fn replace_range(&mut self, r: Range<Pt>, with: &str, now_ms: f64) {
-        let r = Pt::new(r.start.line, r.start.col)..Pt::new(r.end.line, r.end.col);
-        let start = Pt::new(r.start.line, r.start.col + with.matches('\n').count().max(0) * 0);
-        self.begin_edit(now_ms, true);
-        let (nl, last_line) = {
-            let mut nl = 0usize;
-            for c in with.chars() {
-                if c == '\n' {
-                    nl += 1;
-                }
-            }
-            let tail: usize = with
-                .rsplit('\n')
-                .next()
-                .map(|s| s.chars().count())
-                .unwrap_or(0);
-            (nl, tail)
-        };
-        let _ = start;
-        self.replace(r.clone(), with);
-        let head = Pt::new(
-            r.start.line + nl,
-            if nl == 0 {
-                r.start.col + with.chars().count()
-            } else {
-                last_line
-            },
-        );
-        let moved: Vec<(Pt, Pt)> = self
-            .regions
-            .iter()
-            .map(|reg| {
-                (
-                    self.clamp_after_edit(&r, reg.anchor, nl, last_line),
-                    self.clamp_after_edit(&r, reg.head, nl, last_line),
-                )
-            })
-            .collect();
-        for (reg, (a, h)) in self.regions.iter_mut().zip(moved) {
-            reg.anchor = a;
-            reg.head = h;
-        }
-        self.reveal = Some(head);
-        self.normalize();
+        self.replace_ranges([(r, with)], now_ms);
     }
 
-    fn clamp_after_edit(
-        &self,
-        r: &Range<Pt>,
-        p: Pt,
-        added_lines: usize,
-        last_len: usize,
-    ) -> Pt {
-        let _ = last_len;
-        if p < r.start {
-            p
-        } else if p <= r.end {
-            Pt::new(r.start.line + added_lines, if added_lines == 0 { r.start.col } else { 0 })
-        } else {
-            Pt::new(
-                p.line + (r.end.line - r.start.line),
-                if p.line == r.end.line {
-                    r.start.col + (p.col.saturating_sub(r.end.col))
-                } else {
-                    p.col
-                },
-            )
+    /// Ranges must be non-overlapping and in descending document order.
+    pub fn replace_ranges<T: AsRef<str>>(
+        &mut self,
+        replacements: impl IntoIterator<Item = (Range<Pt>, T)>,
+        now_ms: f64,
+    ) {
+        let mut replacements = replacements.into_iter().peekable();
+        if replacements.peek().is_none() {
+            return;
         }
+        self.begin_edit(now_ms, true);
+        for (range, text) in replacements {
+            let text = normalize_newlines(text.as_ref());
+            let end = self.replace(range.clone(), &text);
+            for region in &mut self.regions {
+                region.anchor = move_after_replace(region.anchor, &range, end);
+                region.head = move_after_replace(region.head, &range, end);
+            }
+            self.reveal = Some(end);
+        }
+        self.normalize();
     }
 
     /// Delete every selection, leaving the carets.
@@ -386,15 +481,7 @@ impl Buffer {
             return;
         }
         ranges.sort_by(|a, b| b.start.cmp(&a.start));
-        for rg in ranges.iter() {
-            self.replace_range(rg.clone(), "", now_ms);
-        }
-        let mut regs: Vec<Region> = Vec::new();
-        for rg in ranges.iter() {
-            regs.push(Region::caret(Pt::new(rg.start.line, rg.start.col)));
-        }
-        self.regions = regs;
-        self.normalize();
+        self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
     }
 
     /// Delete the word ahead of every caret (alt+delete).
@@ -408,10 +495,7 @@ impl Buffer {
             }
         }
         ranges.sort_by(|a, b| b.start.cmp(&a.start));
-        for rg in ranges {
-            self.replace_range(rg, "", now_ms);
-        }
-        self.normalize();
+        self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
     }
 
     /// Number of characters in the buffer (status bar / stats).
@@ -420,35 +504,62 @@ impl Buffer {
             + self.lines.iter().map(|l| l.chars().count()).sum::<usize>()
     }
 
-    fn replace(&mut self, r: Range<Pt>, with: &str) {
-        let with = with.replace('\r', "");
+    fn remove_line(&mut self, line: usize, separator: usize) -> Arc<str> {
+        if let Some(endings) = &mut self.format.mixed_endings {
+            endings.remove(separator);
+        }
+        self.lines.remove(line)
+    }
+
+    fn splice_lines(&mut self, range: Range<usize>, lines: impl IntoIterator<Item = Arc<str>>) {
+        let tail = self.lines.split_off(range.end);
+        self.lines.truncate(range.start);
+        self.lines.extend(lines);
+        self.lines.append(tail);
+    }
+
+    fn replace(&mut self, r: Range<Pt>, with: &str) -> Pt {
         let pieces: Vec<&str> = with.split('\n').collect();
-        let tail: String = self
-            .line_text(r.end.line)
-            .chars()
-            .skip(r.end.col)
-            .collect();
-        let head: String = self
-            .line_text(r.start.line)
-            .chars()
-            .take(r.start.col)
-            .collect();
+        self.estimated_bytes = self.estimated_bytes.saturating_add(with.len());
+        if pieces.len() - 1 != r.end.line - r.start.line {
+            if let Some(endings) = &mut self.format.mixed_endings {
+                endings.splice(
+                    r.start.line..r.end.line,
+                    std::iter::repeat_n(self.format.ending, pieces.len() - 1),
+                );
+            }
+        }
+        let start = self.line_text(r.start.line);
+        let end = self.line_text(r.end.line);
+        let head = &start[..byte_at_col(start, r.start.col)];
+        let tail = &end[byte_at_col(end, r.end.col)..];
         if pieces.len() == 1 {
-            let mut line = head;
+            let mut line = String::with_capacity(head.len() + pieces[0].len() + tail.len());
+            line.push_str(head);
             line.push_str(pieces[0]);
-            line.push_str(&tail);
-            self.lines[r.start.line] = line;
-            self.lines.drain(r.start.line + 1..=r.end.line);
+            line.push_str(tail);
+            self.fast_layout |= line.len() > 4096;
+            if r.start.line == r.end.line {
+                self.lines.set(r.start.line, Arc::from(line));
+            } else {
+                self.splice_lines(r.start.line..r.end.line + 1, [Arc::from(line)]);
+            }
+            Pt::new(r.start.line, r.start.col + with.chars().count())
         } else {
             let mut new_lines = Vec::with_capacity(pieces.len());
-            let first = head + pieces[0];
-            new_lines.push(first);
+            let first = format!("{head}{}", pieces[0]);
+            new_lines.push(Arc::from(first));
             for p in &pieces[1..pieces.len() - 1] {
-                new_lines.push((*p).to_string());
+                new_lines.push(Arc::from(*p));
             }
-            let last = pieces[pieces.len() - 1].to_string() + &tail;
-            new_lines.push(last);
-            self.lines.splice(r.start.line..=r.end.line, new_lines);
+            let last = format!("{}{tail}", pieces[pieces.len() - 1]);
+            new_lines.push(Arc::from(last));
+            self.fast_layout |= new_lines.iter().any(|text: &Arc<str>| text.len() > 4096);
+            self.splice_lines(r.start.line..r.end.line + 1, new_lines);
+            Pt::new(
+                r.start.line + pieces.len() - 1,
+                pieces[pieces.len() - 1].chars().count(),
+            )
         }
     }
 
@@ -460,7 +571,8 @@ impl Buffer {
             regions: self.regions.clone(),
             scroll: self.scroll_y,
             scroll_x: self.scroll_x,
-            dirty: self.dirty,
+            format: self.format.clone(),
+            version: self.version,
         }
     }
 
@@ -468,22 +580,21 @@ impl Buffer {
     /// step while the user keeps typing.
     pub fn begin_edit(&mut self, now_ms: f64, force_new: bool) {
         // Any edit invalidates the cached wrap geometry (see `paint::Doc`).
-        self.revision = self.revision.wrapping_add(1);
         let group = !force_new
             && (now_ms - self.last_edit_ms) < TRANSACTION_GROUP_MS
-            && !self.undo.is_empty();
+            && !self.undo.is_empty()
+            && self.version != self.saved_version
+            && self.redo.is_empty();
         self.last_edit_ms = now_ms;
-        if group {
-            // keep the open transaction
-            if self.redo.is_empty() {
-                return;
+        if !group {
+            self.redo.clear();
+            self.undo.push(self.snapshot());
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
             }
         }
-        self.redo.clear();
-        self.undo.push(self.snapshot());
-        if self.undo.len() > UNDO_LIMIT {
-            self.undo.remove(0);
-        }
+        self.revision = self.revision.wrapping_add(1);
+        self.version = self.revision;
         self.dirty = true;
     }
 
@@ -518,9 +629,11 @@ impl Buffer {
         self.regions = s.regions;
         self.scroll_y = s.scroll;
         self.scroll_x = s.scroll_x;
-        self.dirty = s.dirty;
+        self.format = s.format;
+        self.version = s.version;
+        self.dirty = self.version != self.saved_version;
         if self.lines.is_empty() {
-            self.lines.push(String::new());
+            self.lines.push_back(Arc::from(""));
         }
         let clamped: Vec<(Pt, Pt)> = self
             .regions
@@ -535,16 +648,30 @@ impl Buffer {
 
     /// Normalize: sort by head, drop duplicates, clamp.
     pub fn normalize(&mut self) {
-        let mut v: Vec<Region> = self
+        let mut regions: Vec<_> = self
             .regions
             .iter()
-            .map(|r| Region {
-                anchor: self.clamp(r.anchor),
-                head: self.clamp(r.head),
-            })
+            .map(|r| Region::sel(self.clamp(r.anchor), self.clamp(r.head)))
             .collect();
-        v.sort_by_key(|r| (r.head.line, r.head.col, r.anchor.line, r.anchor.col));
-        v.dedup();
+        regions.sort_unstable_by_key(|r| (r.range().start, r.range().end));
+        let mut v: Vec<Region> = Vec::with_capacity(regions.len());
+        for region in regions {
+            let range = region.range();
+            if let Some(last) = v.last_mut().filter(|last| {
+                let prior = last.range();
+                range.start < prior.end || range == prior
+            }) {
+                let prior = last.range();
+                let end = range.end.max(prior.end);
+                *last = if last.anchor > last.head {
+                    Region::sel(end, prior.start)
+                } else {
+                    Region::sel(prior.start, end)
+                };
+            } else {
+                v.push(region);
+            }
+        }
         if v.is_empty() {
             v.push(Region::caret(Pt::new(0, 0)));
         }
@@ -559,174 +686,306 @@ impl Buffer {
     /// Insert `text` at every caret, replacing selections (back to front so
     /// earlier offsets stay valid).
     pub fn insert(&mut self, text: &str, now_ms: f64) {
-        self.begin_edit(now_ms, false);
+        self.insert_inner(text, now_ms, false);
+    }
+
+    pub fn insert_transaction(&mut self, text: &str, now_ms: f64) {
+        self.insert_inner(text, now_ms, true);
+    }
+
+    pub fn type_text(&mut self, text: &str, now_ms: f64) {
+        let mut chars = text.chars();
+        let Some(ch) = chars.next() else { return };
+        if chars.next().is_some() || self.lang == Lang::Plain || self.fast_layout {
+            self.insert(text, now_ms);
+            return;
+        }
+        let closing = crate::code::closing(ch).or_else(|| matches!(ch, '\'' | '"').then_some(ch));
+        if closing.is_none() && !matches!(ch, ')' | ']' | '}') {
+            self.insert(text, now_ms);
+            return;
+        }
+        let regions = self.regions.clone();
+        let mut operations = Vec::with_capacity(regions.len());
+        for region in regions.iter().rev() {
+            let range = region.range();
+            let next = self.char_at(range.start);
+            let skip =
+                range.is_empty() && matches!(ch, ')' | ']' | '}' | '\'' | '"') && next == Some(ch);
+            let pair = closing
+                .filter(|_| crate::code::in_code(self, range.start))
+                .filter(|_| {
+                    !range.is_empty()
+                        || next.is_none_or(|next| next.is_whitespace() || ")]},:;".contains(next))
+                });
+            let value = if skip {
+                None
+            } else if let Some(close) = pair {
+                Some(format!("{ch}{}{close}", self.text_in(range.clone())))
+            } else {
+                Some(text.to_owned())
+            };
+            operations.push((range, value, pair.is_some()));
+        }
+        if operations.iter().any(|(_, value, _)| value.is_some()) {
+            self.begin_edit(now_ms, true);
+        }
+        let mut output: Vec<Region> = Vec::with_capacity(regions.len());
+        for (range, value, pair) in operations {
+            let mut caret = Pt::new(range.start.line, range.start.col + 1);
+            if let Some(value) = value {
+                let end = self.replace(range.clone(), &value);
+                for region in &mut output {
+                    region.anchor = move_after_replace(region.anchor, &range, end);
+                    region.head = move_after_replace(region.head, &range, end);
+                }
+                if !pair {
+                    caret = end;
+                }
+            }
+            output.push(Region::caret(caret));
+        }
+        self.regions = output;
+        self.normalize();
+    }
+
+    fn insert_inner(&mut self, text: &str, now_ms: f64, separate: bool) {
+        let text = normalize_newlines(text);
+        let text = text.as_ref();
+        self.begin_edit(now_ms, separate);
         let mut regs: Vec<Region> = Vec::with_capacity(self.regions.len());
         let current: Vec<Region> = self.regions.clone();
         for r in current.iter().rev() {
             let range = r.range();
-            self.replace(range.clone(), text);
-            let (line, col) = if text.is_empty() {
-                (range.start.line, range.start.col)
-            } else if text.contains('\n') {
-                let extra = text.matches('\n').count();
-                let tail = text.rsplit('\n').next().unwrap_or("");
-                let chars = tail.chars().count();
-                (range.start.line + extra, chars)
-            } else {
-                (range.start.line, range.start.col + text.chars().count())
-            };
-            regs.push(Region::caret(Pt::new(line, col)));
+            let end = self.replace(range.clone(), text);
+            for region in &mut regs {
+                *region = Region::caret(move_after_replace(region.head, &range, end));
+            }
+            regs.push(Region::caret(end));
         }
         regs.reverse();
         self.regions = regs;
         self.normalize();
+    }
+
+    pub fn delete_ime(&mut self, before: usize, after: usize, now_ms: f64) {
+        let head = self.head();
+        let start = Pt::new(head.line, head.col.saturating_sub(before));
+        let end = Pt::new(
+            head.line,
+            head.col.saturating_add(after).min(self.line_len(head.line)),
+        );
+        if start != end {
+            self.replace_range(start..end, "", now_ms);
+        }
     }
 
     pub fn insert_newline(&mut self, now_ms: f64, above: bool) {
         self.begin_edit(now_ms, true);
-        let mut regs: Vec<Region> = Vec::with_capacity(self.regions.len());
-        let current: Vec<Region> = self.regions.clone();
-        for r in current.iter().rev() {
-            let range = r.range();
-            self.replace(range.clone(), "");
-            let indent: usize = self
-                .line_text(range.start.line)
-                .chars()
-                .take(range.start.col)
-                .filter(|c| *c == ' ')
-                .count();
-            let cur_indent = leading_width(self.line_text(range.start.line), self.tab_size);
-            let mut extra = 0usize;
-            let last_char = self
-                .line_text(range.start.line)
-                .chars()
-                .take(range.start.col)
-                .last()
-                .unwrap_or(' ');
-            let open = matches!(last_char, '{' | '(' | '[' | ':');
-            if above {
-                let pad = " ".repeat(cur_indent);
-                self.replace(
-                    Pt::new(range.start.line, 0)..Pt::new(range.start.line, 0),
-                    &format!("{pad}\n"),
-                );
-                regs.push(Region::caret(Pt::new(range.start.line, 0)));
+        let mut regions: Vec<Region> = Vec::with_capacity(self.regions.len());
+        for region in self.regions.clone().into_iter().rev() {
+            let range = region.range();
+            let line = self.line_text(range.start.line);
+            let prefix = &line[..byte_at_col(line, range.start.col)];
+            let indentation_source = if above { line } else { prefix };
+            let indentation = &indentation_source[..indentation_source.len()
+                - indentation_source.trim_start_matches([' ', '\t']).len()];
+            let add_indent = !above
+                && match self.lang {
+                    Lang::Python => {
+                        prefix.trim_end().ends_with(':')
+                            || prefix.trim_end().ends_with(['(', '[', '{'])
+                    }
+                    Lang::Shell => {
+                        prefix.trim_end().ends_with(['(', '{'])
+                            || matches!(prefix.split_whitespace().last(), Some("then" | "do"))
+                    }
+                    _ => prefix.trim_end().ends_with(['(', '[', '{']),
+                };
+            let unit = if !add_indent {
+                String::new()
+            } else if self.translate_tabs_to_spaces {
+                " ".repeat(self.indent_size)
             } else {
-                if open {
-                    extra = self.tab_size;
-                }
-                let pad = " ".repeat(cur_indent + extra);
-                self.replace(
-                    Pt::new(range.start.line, range.start.col)..Pt::new(range.start.line, range.start.col),
-                    &format!("{}\n", pad),
-                );
-                let line = range.start.line + 1;
-                regs.push(Region::caret(Pt::new(line, cur_indent + extra)));
-                let _ = indent;
+                "\t".to_owned()
+            };
+            let (range, text, target) = if above {
+                let start = Pt::new(range.start.line, 0);
+                (
+                    start..start,
+                    format!("{indentation}\n"),
+                    Some(Pt::new(start.line, indentation.len())),
+                )
+            } else {
+                (range, format!("\n{indentation}{unit}"), None)
+            };
+            let end = self.replace(range.clone(), &text);
+            for updated in &mut regions {
+                updated.head = move_after_replace(updated.head, &range, end);
+                updated.anchor = updated.head;
             }
+            regions.push(Region::caret(target.unwrap_or(end)));
         }
-        regs.reverse();
-        self.regions = regs;
+        self.regions = regions;
         self.normalize();
     }
 
     pub fn backspace(&mut self, now_ms: f64) {
-        self.begin_edit(now_ms, true);
-        let mut regs: Vec<Region> = Vec::with_capacity(self.regions.len());
-        let current: Vec<Region> = self.regions.clone();
-        for r in current.iter().rev() {
-            if !r.is_empty() {
-                let range = r.range();
-                self.replace(range.clone(), "");
-                regs.push(Region::caret(range.start));
-            } else {
-                let mut p = r.head;
-                if p.col == 0 {
-                    if p.line == 0 {
-                        regs.push(Region::caret(p));
-                        continue;
-                    }
-                    let prev_len = self.line_len(p.line - 1);
-                    let joined = format!("{}{}", self.line_text(p.line - 1), self.line_text(p.line));
-                    self.lines[p.line - 1] = joined;
-                    self.lines.remove(p.line);
-                    p = Pt::new(p.line - 1, prev_len);
-                } else {
-                    let mut chars: Vec<char> = self.lines[p.line].chars().collect();
-                    chars.remove(p.col - 1);
-                    self.lines[p.line] = chars.into_iter().collect();
-                    p.col -= 1;
-                }
-                regs.push(Region::caret(p));
-            }
-        }
-        regs.reverse();
-        self.regions = regs;
-        self.normalize();
+        self.delete_clusters(false, now_ms);
     }
 
     pub fn delete_forward(&mut self, now_ms: f64) {
-        self.begin_edit(now_ms, true);
-        let mut regs: Vec<Region> = Vec::with_capacity(self.regions.len());
-        let current: Vec<Region> = self.regions.clone();
-        for r in current.iter().rev() {
-            if !r.is_empty() {
-                let range = r.range();
-                self.replace(range.clone(), "");
-                regs.push(Region::caret(range.start));
-            } else {
-                let mut p = r.head;
-                let len = self.line_len(p.line);
-                if p.col < len {
-                    let mut chars: Vec<char> = self.lines[p.line].chars().collect();
-                    chars.remove(p.col);
-                    self.lines[p.line] = chars.into_iter().collect();
-                } else if p.line + 1 < self.lines.len() {
-                    let next = self.lines[p.line + 1].clone();
-                    self.lines[p.line].push_str(&next);
-                    self.lines.remove(p.line + 1);
+        self.delete_clusters(true, now_ms);
+    }
+
+    fn delete_clusters(&mut self, forward: bool, now_ms: f64) {
+        let ranges: Vec<_> = self
+            .regions
+            .iter()
+            .map(|region| {
+                if region.is_empty() {
+                    let other = self.step_grapheme(region.head, forward);
+                    other.min(region.head)..other.max(region.head)
+                } else {
+                    region.range()
                 }
-                regs.push(Region::caret(p));
-            }
+            })
+            .filter(|range| !range.is_empty())
+            .collect();
+        self.replace_ranges(
+            merge_ranges(ranges)
+                .into_iter()
+                .rev()
+                .map(|range| (range, "")),
+            now_ms,
+        );
+    }
+
+    pub fn step_grapheme(&self, point: Pt, forward: bool) -> Pt {
+        let text = self.line_text(point.line);
+        if forward && point.col == self.line_len(point.line) {
+            return if point.line + 1 < self.lines.len() {
+                Pt::new(point.line + 1, 0)
+            } else {
+                point
+            };
         }
-        regs.reverse();
-        self.regions = regs;
+        if !forward && point.col == 0 {
+            return if point.line > 0 {
+                Pt::new(point.line - 1, self.line_len(point.line - 1))
+            } else {
+                point
+            };
+        }
+        if text.is_ascii() {
+            return Pt::new(
+                point.line,
+                if forward {
+                    point.col + 1
+                } else {
+                    point.col - 1
+                },
+            );
+        }
+        let byte = byte_at_col(text, point.col);
+        let mut cursor = unicode_segmentation::GraphemeCursor::new(byte, text.len(), true);
+        let boundary = if forward {
+            cursor.next_boundary(text, 0)
+        } else {
+            cursor.prev_boundary(text, 0)
+        };
+        Pt::new(
+            point.line,
+            text[..boundary.ok().flatten().unwrap_or(byte)]
+                .chars()
+                .count(),
+        )
+    }
+
+    pub fn snap_grapheme(&self, point: Pt) -> Pt {
+        let point = self.clamp(point);
+        let text = self.line_text(point.line);
+        if text.is_ascii() || point.col == 0 || point.col == self.line_len(point.line) {
+            return point;
+        }
+        let byte = byte_at_col(text, point.col);
+        let mut cursor = unicode_segmentation::GraphemeCursor::new(byte, text.len(), true);
+        if cursor.is_boundary(text, 0).ok() == Some(false) {
+            self.step_grapheme(point, false)
+        } else {
+            point
+        }
+    }
+
+    pub fn rectangular_select(&mut self, anchor: Pt, head: Pt) {
+        let width = self.tab_size.max(1);
+        let visual = |point: Pt| {
+            self.line_text(point.line)
+                .chars()
+                .take(point.col)
+                .fold(0, |col, ch| if ch == '\t' { col + width } else { col + 1 })
+        };
+        let left = visual(anchor);
+        let right = visual(head);
+        let column = |line, target| {
+            let mut offset = 0;
+            let mut col = 0;
+            for ch in self.line_text(line).chars() {
+                if offset >= target {
+                    break;
+                }
+                let next = if ch == '\t' {
+                    offset + width
+                } else {
+                    offset + 1
+                };
+                if next > target && target - offset < next - target {
+                    break;
+                }
+                offset = next;
+                col += 1;
+            }
+            self.snap_grapheme(Pt::new(line, col))
+        };
+        self.regions = (anchor.line.min(head.line)..=anchor.line.max(head.line))
+            .map(|line| Region::sel(column(line, left), column(line, right)))
+            .collect();
         self.normalize();
     }
 
     pub fn delete_word_back(&mut self, now_ms: f64) {
-        self.begin_edit(now_ms, true);
-        let mut regs: Vec<Region> = Vec::with_capacity(self.regions.len());
-        let current: Vec<Region> = self.regions.clone();
-        for r in current.iter().rev() {
-            if !r.is_empty() {
-                let range = r.range();
-                self.replace(range.clone(), "");
-                regs.push(Region::caret(range.start));
-                continue;
-            }
-            let target = if let Some(w) = self.word_before(r.head) {
-                w
-            } else {
-                let mut p = r.head;
-                while p.col == 0 && p.line > 0 {
-                    p = Pt::new(p.line - 1, self.line_len(p.line - 1));
+        let ranges = self
+            .regions
+            .iter()
+            .map(|region| {
+                if !region.is_empty() {
+                    return region.range();
                 }
-                let mut q = p;
-                let line: Vec<char> = self.line_text(p.line).chars().collect();
-                let mut i = p.col;
-                while i > 0 && (line[i - 1] == ' ' || line[i - 1] == '\t') {
-                    i -= 1;
-                }
-                q.col = i;
-                q..p
-            };
-            self.replace(target.clone(), "");
-            regs.push(Region::caret(target.start));
-        }
-        regs.reverse();
-        self.regions = regs;
-        self.normalize();
+                let p = region.head;
+                let start = self.word_before(p).map_or_else(
+                    || {
+                        let line = self.line_text(p.line);
+                        let prefix = &line[..byte_at_col(line, p.col)];
+                        let col = prefix.trim_end_matches(char::is_whitespace).chars().count();
+                        if col < p.col {
+                            Pt::new(p.line, col)
+                        } else {
+                            self.step_grapheme(p, false)
+                        }
+                    },
+                    |word| word.start,
+                );
+                start..p
+            })
+            .filter(|range| !range.is_empty())
+            .collect();
+        self.replace_ranges(
+            merge_ranges(ranges)
+                .into_iter()
+                .rev()
+                .map(|range| (range, "")),
+            now_ms,
+        );
     }
 
     /// `super+shift+k` — delete the lines that hold a caret.
@@ -744,9 +1003,9 @@ impl Buffer {
         lines.sort_unstable();
         for &l in lines.iter().rev() {
             if self.lines.len() == 1 {
-                self.lines[0].clear();
+                self.lines.set(0, Arc::from(""));
             } else {
-                self.lines.remove(l);
+                self.remove_line(l, l.min(self.lines.len() - 2));
             }
         }
         let keep = lines.last().map(|l| *l).unwrap_or(0).min(self.lines.len() - 1);
@@ -769,8 +1028,14 @@ impl Buffer {
         set.sort_unstable();
         let last = *set.last().unwrap();
         let first = set[0];
-        let block: Vec<String> = set.iter().map(|&l| self.lines[l].clone()).collect();
-        self.lines.splice(last + 1..last + 1, block);
+        let block: Vec<_> = set.iter().map(|&l| self.lines[l].clone()).collect();
+        if let Some(endings) = &mut self.format.mixed_endings {
+            endings.splice(
+                last..last,
+                std::iter::repeat_n(self.format.ending, block.len()),
+            );
+        }
+        self.splice_lines(last + 1..last + 1, block);
         let shift = (last + 1 - first) as i64;
         self.regions = self
             .regions
@@ -798,14 +1063,14 @@ impl Buffer {
                 continue;
             }
             let cur_len = self.line_len(l);
-            let next = self.lines.remove(l + 1);
+            let next = self.remove_line(l + 1, l);
             let add = next.trim_start();
             let need_space = !add.is_empty()
                 && !self.line_text(l).ends_with(' ')
                 && !self.line_text(l).chars().last().map(|c| matches!(c, '-' | '(' | ',' | '[')).unwrap_or(true);
             let sep = if need_space { " " } else { "" };
-            let merged = self.lines[l].clone() + sep + add;
-            self.lines[l] = merged;
+            self.lines
+                .set(l, Arc::from(format!("{}{sep}{add}", self.lines[l])));
             moved.push((l, -1));
             let _ = cur_len;
         }
@@ -835,16 +1100,14 @@ impl Buffer {
             if a == 0 {
                 return;
             }
-            let block: Vec<String> = self.lines[a..=b].to_vec();
-            self.lines.splice(a..=b, vec![]);
-            self.lines.splice(a - 1..a - 1, block);
+            let prior = self.lines.remove(a - 1);
+            self.lines.insert(b, prior);
         } else {
             if b + 1 >= self.lines.len() {
                 return;
             }
-            let block: Vec<String> = self.lines[a..=b].to_vec();
-            self.lines.splice(a..=b, vec![]);
-            self.lines.splice(b..b, block);
+            let next = self.lines.remove(b + 1);
+            self.lines.insert(a, next);
         }
         let d = if up { -1 } else { 1 };
         self.regions = self
@@ -887,62 +1150,46 @@ impl Buffer {
 
     /// `super+[` / `super+]` on the lines under the carets.
     pub fn indent(&mut self, now_ms: f64, right: bool) {
-        self.begin_edit(now_ms, true);
-        let mut set: Vec<usize> = Vec::new();
-        for r in &self.regions {
-            let rng = r.range();
-            for l in rng.start.line..=rng.end.line {
-                if !set.contains(&l) {
-                    set.push(l);
-                }
-            }
-        }
-        set.sort_unstable();
-        let unit = if self.translate_tabs_to_spaces {
-            " ".repeat(self.tab_size)
-        } else {
-            "\t".to_string()
-        };
-        let mut delta: Vec<i64> = Vec::new();
-        if right {
-            for &l in &set {
-                if !self.lines[l].is_empty() {
-                    self.lines[l] = unit.clone() + &self.lines[l];
-                }
-            }
-            delta = vec![unit.chars().count() as i64];
-        } else {
-            for &l in &set {
-                let chars: Vec<char> = self.lines[l].chars().collect();
-                if chars.is_empty() {
-                    continue;
-                }
-                let mut n = 0usize;
-                if chars[0] == '\t' {
-                    n = 1;
+        let lines: std::collections::BTreeSet<_> = self
+            .regions
+            .iter()
+            .flat_map(|region| {
+                let range = region.range();
+                let end = if range.end.line > range.start.line && range.end.col == 0 {
+                    range.end.line - 1
                 } else {
-                    while n < chars.len() && chars[n] == ' ' && n < self.tab_size {
-                        n += 1;
-                    }
+                    range.end.line
+                };
+                range.start.line..=end
+            })
+            .collect();
+        let unit = if self.translate_tabs_to_spaces {
+            " ".repeat(self.indent_size)
+        } else {
+            "\t".into()
+        };
+        let edits: Vec<_> = lines
+            .into_iter()
+            .rev()
+            .filter_map(|line| {
+                let start = Pt::new(line, 0);
+                if right {
+                    Some((start..start, unit.as_str()))
+                } else {
+                    let text = self.line_text(line);
+                    let width = if text.starts_with('\t') {
+                        1
+                    } else {
+                        text.bytes()
+                            .take(self.indent_size)
+                            .take_while(|&c| c == b' ')
+                            .count()
+                    };
+                    (width > 0).then_some((start..Pt::new(line, width), ""))
                 }
-                if n > 0 {
-                    self.lines[l] = chars[n..].iter().collect();
-                }
-                delta.push(-(n as i64));
-            }
-        }
-        let shift = if right { unit.chars().count() as i64 } else { -(self.tab_size as i64) };
-        let _ = delta;
-        for r in &mut self.regions {
-            let in_set = |l: usize| set.contains(&l);
-            if in_set(r.head.line) {
-                r.head.col = (r.head.col as i64 + shift).max(0) as usize;
-            }
-            if in_set(r.anchor.line) {
-                r.anchor.col = (r.anchor.col as i64 + shift).max(0) as usize;
-            }
-        }
-        self.normalize();
+            })
+            .collect();
+        self.replace_ranges(edits, now_ms);
     }
 
     /// `super+/` — toggle a `//` or `#` comment on the caret's lines.
@@ -963,17 +1210,27 @@ impl Buffer {
             let text = self.lines[l].clone();
             if all_commented {
                 let t = text.trim_start();
-                let rest = t.strip_prefix(marker).unwrap_or(t).strip_prefix(' ').unwrap_or(t);
-                self.lines[l] = text[..text.len() - t.len()].to_string() + rest;
+                let rest = t
+                    .strip_prefix(marker)
+                    .unwrap_or(t)
+                    .strip_prefix(' ')
+                    .unwrap_or(t);
+                self.lines.set(
+                    l,
+                    Arc::from(format!("{}{rest}", &text[..text.len() - t.len()])),
+                );
             } else if t_is_blank(&text) {
                 // leave blank lines alone
             } else {
                 let indent_len = text.len() - text.trim_start().len();
-                self.lines[l] = format!(
-                    "{}{} {}",
-                    &text[..indent_len],
-                    marker,
-                    &text[indent_len..]
+                self.lines.set(
+                    l,
+                    Arc::from(format!(
+                        "{}{} {}",
+                        &text[..indent_len],
+                        marker,
+                        &text[indent_len..]
+                    )),
                 );
             }
         }
@@ -1016,8 +1273,10 @@ impl Buffer {
         } else {
             (Pt::new(rng.start.line.saturating_sub(1), 0), Pt::new(rng.start.line, 0))
         };
-        b.line = b.line.min(self.lines.len() - 1);
-        b.col = b.col.min(self.line_len(b.line));
+        if b.line >= self.lines.len() {
+            b.line = self.lines.len() - 1;
+            b.col = self.line_len(b.line);
+        }
         a.line = a.line.min(self.lines.len() - 1);
         a.col = a.col.min(self.line_len(a.line));
         self.regions = vec![Region::sel(a, b)];
@@ -1034,160 +1293,184 @@ impl Buffer {
 
     /// `super+d` — add the next occurrence of the current word/selection.
     pub fn find_under_expand(&mut self, skip: bool) -> Option<usize> {
-        let needle = if self.regions[0].is_empty() {
-            let w = self.word_at(self.regions[0].head)?;
-            self.text_in(w)
-        } else {
-            self.selection_text()
-        };
-        if needle.is_empty() {
-            return None;
+        let first = self.regions[0];
+        if first.is_empty() {
+            let range = self.word_at(first.head)?;
+            self.regions = vec![Region::sel(range.start, range.end)];
+            return Some(range.start.line);
         }
-        let start = if self.regions[0].is_empty() {
-            self.word_at(self.regions[0].head)?.start
-        } else {
-            self.regions[0].range().end
+        let needle = self.text_in(first.range());
+        let query = crate::search::Query {
+            text: needle,
+            regex: false,
+            case: true,
+            word: false,
         };
-        let found = self.find_from(&needle, start, true, false, false)?;
-        if !skip {
-            // Sublime keeps the earlier selections; re-add them if still present.
-            let keep: Vec<Region> = self
-                .regions
-                .iter()
-                .filter(|r| {
-                    if r.is_empty() {
-                        false
-                    } else {
-                        self.text_in(r.range()) == needle
-                    }
-                })
-                .cloned()
-                .collect();
-            self.regions = keep;
-            if self.regions.is_empty() {
-                self.regions.push(Region::caret(start));
+        let regex = query.compile().ok()?;
+        let last = self.regions.last()?.range().end;
+        let mut found = self.find_from(&regex, last, true)?;
+        let mut visited = 0;
+        while self.regions.iter().any(|r| r.range() == found.range()) {
+            visited += 1;
+            if visited > self.regions.len() {
+                return None;
             }
+            found = self.find_from(&regex, found.range().end, true)?;
+        }
+        if skip {
+            self.regions.pop();
         }
         self.regions.push(found);
         self.normalize();
         Some(found.range().start.line)
     }
 
-    pub fn find_from(
-        &self,
-        needle: &str,
-        from: Pt,
-        wrap: bool,
-        case: bool,
-        whole: bool,
-    ) -> Option<Region> {
-        if needle.is_empty() {
-            return None;
-        }
-        let hay = |l: usize| -> String {
-            if case {
-                self.line_text(l).to_string()
-            } else {
-                self.line_text(l).to_lowercase()
-            }
-        };
-        let nd = if case {
-            needle.to_string()
+    fn find_from(&self, regex: &regex::Regex, from: Pt, wrap: bool) -> Option<Region> {
+        let tail = from.line..self.lines.len();
+        let head = if wrap {
+            0..from.line.saturating_add(1).min(self.lines.len())
         } else {
-            needle.to_lowercase()
+            0..0
         };
-        let nc = nd.chars().count();
-        let nlines = self.lines.len();
-        let start_line = from.line.min(nlines - 1);
-        for step in 0..=nlines {
-            let li = (start_line + step) % nlines;
-            let text = hay(li);
-            let chars: Vec<char> = text.chars().collect();
-            let nchars: Vec<char> = nd.chars().collect();
-            let min_col = if step == 0 { from.col } else { 0 };
-            let mut i = min_col;
-            while i + nchars.len() <= chars.len() {
-                if chars[i..i + nchars.len()] == nchars[..] {
-                    if whole && (!edge_ok(&chars, i, true) || !edge_ok(&chars, i + nchars.len(), false)) {
-                        i += 1;
-                        continue;
-                    }
+        for (segment, lines) in [tail, head].into_iter().enumerate() {
+            for index in lines {
+                let line = self.line_text(index);
+                let start = if segment == 0 && index == from.line {
+                    byte_at_col(line, from.col)
+                } else {
+                    0
+                };
+                if let Some(hit) = regex.find_at(line, start) {
                     return Some(Region::sel(
-                        Pt::new(li, i),
-                        Pt::new(li, i + nchars.len()),
+                        Pt::new(index, line[..hit.start()].chars().count()),
+                        Pt::new(index, line[..hit.end()].chars().count()),
                     ));
                 }
-                i += 1;
-            }
-            if !wrap {
-                break;
             }
         }
         None
     }
 
-    pub fn find_all(&self, needle: &str, case: bool, whole: bool) -> Vec<Region> {
-        let mut out = Vec::new();
-        if needle.is_empty() {
-            return out;
-        }
-        let mut from = Pt::new(0, 0);
-        while let Some(r) = self.find_from(needle, from, false, case, whole) {
-            let next = if r.range().end.col >= self.line_len(r.range().end.line) {
-                Pt::new(r.range().end.line + 1, 0)
-            } else {
-                r.range().end
-            };
-            if next >= from {
-                from = next;
-            } else {
-                break;
-            }
-            out.push(r);
-            if out.len() > 20000 {
-                break;
-            }
-        }
-        out
+    pub fn as_text(&self, settings: &Settings) -> String {
+        self.render_text(
+            &self.format,
+            settings.trim_trailing_white_space_on_save,
+            settings.ensure_newline_at_eof_on_save,
+        )
     }
 
-    /// `super+alt+s` needs to know what the file will look like.
-    pub fn as_text(&self, settings: &Settings) -> String {
+    pub fn draft_snapshot(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            lines: self.lines.clone(),
+            format: self.format.clone(),
+            disk_stamp: self.disk_stamp.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub fn should_save_in_background(&self) -> bool {
+        #[cfg(test)]
+        if self.background_save {
+            return true;
+        }
+        self.estimated_bytes >= crate::loading::BACKGROUND_BYTES as usize
+            || self.lines.len() > 100_000
+    }
+
+    fn render_text(&self, format: &Format, trim: bool, final_newline: bool) -> String {
         let mut s = String::new();
         for (i, l) in self.lines.iter().enumerate() {
             if i > 0 {
-                s.push_str(&self.line_end);
+                let ending = format
+                    .mixed_endings
+                    .as_ref()
+                    .map_or(format.ending, |endings| endings[i - 1]);
+                s.push_str(ending.text());
             }
-            s.push_str(l);
+            s.push_str(if trim {
+                l.trim_end_matches([' ', '\t'])
+            } else {
+                l
+            });
         }
-        if settings.trim_trailing_white_space_on_save {
-            let mut fixed = Vec::with_capacity(self.lines.len());
-            for l in s.lines() {
-                fixed.push(l.trim_end().to_string());
-            }
-            s = fixed.join(&self.line_end);
-        }
-        if settings.ensure_newline_at_eof_on_save && !s.ends_with('\n') {
-            s.push_str(&self.line_end);
+        if final_newline && !s.ends_with(['\r', '\n']) {
+            s.push_str(format.ending.text());
         }
         s
     }
 
-    pub fn write_to(&mut self, path: &std::path::Path, settings: &Settings) -> std::io::Result<()> {
-        let text = self.as_text(settings);
-        std::fs::write(path, text.as_bytes())?;
-        self.path = Some(path.to_path_buf());
-        self.dirty = false;
-        self.lang = Lang::from_path(&path.to_string_lossy());
-        Ok(())
+    pub fn prepare_save(
+        &self,
+        path: &std::path::Path,
+        settings: &Settings,
+        expected: Option<&FileStamp>,
+    ) -> std::io::Result<SaveResult> {
+        let rules = crate::editorconfig::Rules::for_path(path);
+        let trim = rules
+            .trim
+            .unwrap_or(settings.trim_trailing_white_space_on_save);
+        let final_newline = rules
+            .final_newline
+            .unwrap_or(settings.ensure_newline_at_eof_on_save);
+        let mut format = self.format.clone();
+        if let Some(encoding) = rules.encoding.filter(|_| !format.encoding_override) {
+            format.encoding = encoding;
+            format.bom = encoding.has_default_bom();
+        }
+        if let Some(ending) = rules.ending.filter(|_| !format.ending_override) {
+            format.ending = ending;
+            format.mixed_endings = None;
+        }
+        let text = self.render_text(&format, trim, final_newline);
+        let transformed = (trim || final_newline)
+            .then(|| split_lines(&text))
+            .filter(|(lines, _)| *lines != self.lines);
+        let lines = transformed.map(|(lines, endings)| {
+            if format.mixed_endings.is_some() {
+                format.mixed_endings = Some(endings);
+            }
+            lines
+        });
+        let stamp = file_io::atomic_write(path, expected, |writer| {
+            file_io::encode(&text, &format, writer)
+        })?;
+        Ok(SaveResult {
+            stamp,
+            lines,
+            format,
+            rules,
+        })
     }
 
-    /// Highlighted slices of one line for the painter.
-    pub fn tokens(&self, line: usize, state: &mut Lang) -> Vec<Tok> {
-        let mut st = self.lang;
-        let t = crate::syntax::tokenize(self.line_text(line), self.lang, &mut st);
-        *state = st;
-        t
+    pub fn commit_save(&mut self, path: &std::path::Path, result: SaveResult, now_ms: f64) {
+        if result.lines.is_some() || result.format != self.format {
+            self.begin_edit(now_ms, true);
+            if let Some(lines) = result.lines {
+                self.lines = lines;
+                self.normalize();
+            }
+            self.format = result.format;
+        }
+        self.apply_file_rules(&result.rules);
+        self.path = Some(path.to_path_buf());
+        self.disk_stamp = Some(result.stamp);
+        self.read_only = false;
+        self.saved_version = self.version;
+        self.dirty = false;
+        self.lang = Lang::from_path(&path.to_string_lossy());
+    }
+
+    pub fn write_to(
+        &mut self,
+        path: &std::path::Path,
+        settings: &Settings,
+        expected: Option<&FileStamp>,
+        now_ms: f64,
+    ) -> std::io::Result<()> {
+        let result = self.prepare_save(path, settings, expected)?;
+        self.commit_save(path, result, now_ms);
+        Ok(())
     }
 
     pub fn scope_color(&self, palette: &crate::theme::Palette, scope: Scope) -> egui::Color32 {
@@ -1218,13 +1501,28 @@ fn shift_pt(p: Pt, delta: i64, first: usize, last: usize) -> Pt {
     }
 }
 
-fn edge_ok(chars: &[char], i: usize, before: bool) -> bool {
-    let f = |c: char| c.is_alphanumeric() || c == '_';
-    if before {
-        i == 0 || !f(chars[i - 1])
+fn byte_at_col(text: &str, col: usize) -> usize {
+    let prefix = col.min(text.len());
+    if text.as_bytes()[..prefix].is_ascii() {
+        prefix
     } else {
-        i >= chars.len() || !f(chars[i])
+        text.char_indices()
+            .nth(col)
+            .map_or(text.len(), |(byte, _)| byte)
     }
+}
+
+fn merge_ranges(mut ranges: Vec<Range<Pt>>) -> Vec<Range<Pt>> {
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut merged: Vec<Range<Pt>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(last) = merged.last_mut().filter(|last| range.start < last.end) {
+            last.end = last.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
 }
 
 fn t_is_blank(s: &str) -> bool {
@@ -1243,20 +1541,44 @@ pub fn leading_width(line: &str, tab_size: usize) -> usize {
     w
 }
 
-fn split_lines(text: &str) -> (Vec<String>, String) {
-    let line_end = if text.contains("\r\n") {
-        "\r\n"
-    } else if text.contains('\r') {
-        "\r"
+fn move_after_replace(p: Pt, old: &Range<Pt>, end: Pt) -> Pt {
+    if p < old.start {
+        p
+    } else if p <= old.end {
+        end
+    } else if p.line == old.end.line {
+        Pt::new(end.line, end.col + p.col - old.end.col)
     } else {
-        "\n"
-    };
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut lines: Vec<String> = normalized.split('\n').map(|s| s.to_string()).collect();
-    if lines.is_empty() {
-        lines.push(String::new());
+        Pt::new(end.line + p.line - old.end.line, p.col)
     }
-    (lines, line_end.to_string())
+}
+
+fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+fn split_lines(text: &str) -> (Lines, Vec<LineEnding>) {
+    let mut lines = Lines::new();
+    let mut endings = Vec::new();
+    let mut start = 0;
+    let mut bytes = text.bytes().enumerate().peekable();
+    while let Some((i, byte)) = bytes.next() {
+        let (ending, width) = match byte {
+            b'\r' if bytes.next_if(|(_, next)| *next == b'\n').is_some() => (LineEnding::CrLf, 2),
+            b'\r' => (LineEnding::Cr, 1),
+            b'\n' => (LineEnding::Lf, 1),
+            _ => continue,
+        };
+        lines.push_back(Arc::from(&text[start..i]));
+        endings.push(ending);
+        start = i + width;
+    }
+    lines.push_back(Arc::from(&text[start..]));
+    (lines, endings)
 }
 
 #[cfg(test)]
@@ -1300,7 +1622,7 @@ mod tests {
         // caret sits on the duplicate: deleting removes exactly it again
         b.delete_lines(1.0);
         assert_eq!(b.line_text(1), "two");
-        assert!(!b.lines().iter().any(|l| *l == "two" && false));
+        assert!(!b.lines().iter().any(|l| l.as_ref() == "two" && false));
     }
 
     #[test]
@@ -1318,10 +1640,151 @@ mod tests {
     }
 
     #[test]
-    fn find_all_counts() {
-        let b = buf("x ax bx cx");
-        assert_eq!(b.find_all("ax", true, false).len(), 1);
-        assert_eq!(b.find_all("x", true, false).len(), 4);
+    fn preserves_encoding_and_original_line_endings() {
+        let settings = Settings::default();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.txt");
+        let target = directory.path().join("target.txt");
+        let samples = ["含字\r\nsecond\rthird\nend", "only\r", "without newline"];
+        for encoding in Encoding::ALL.into_iter().filter(|&e| e != Encoding::Latin1) {
+            for sample in samples {
+                let format = Format {
+                    encoding,
+                    bom: encoding.has_default_bom(),
+                    ..Format::default()
+                };
+                let mut bytes = Vec::new();
+                file_io::encode(sample, &format, &mut bytes).unwrap();
+                std::fs::write(&source, &bytes).unwrap();
+                let explicit = (encoding == Encoding::Gbk).then_some(encoding);
+                let mut buffer = Buffer::open(&source, &settings, explicit).unwrap();
+                let expected = FileStamp::at(&target).unwrap();
+                buffer
+                    .write_to(&target, &settings, expected.as_ref(), 0.0)
+                    .unwrap();
+                assert_eq!(
+                    std::fs::read(&target).unwrap(),
+                    bytes,
+                    "{encoding:?} {sample:?}"
+                );
+            }
+        }
+        std::fs::write(&source, [0xff, 0x80]).unwrap();
+        assert_eq!(
+            Buffer::from_file(&source, &settings).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn saving_records_a_version_and_retains_failed_edits() {
+        let settings = Settings::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("version.txt");
+        let mut buffer = buf("before");
+        buffer.insert("after ", 1.0);
+        buffer.write_to(&path, &settings, None, 2.0).unwrap();
+        buffer.undo(3.0);
+        assert!(buffer.dirty);
+        buffer.redo(4.0);
+        assert!(!buffer.dirty);
+        let stamp = buffer.disk_stamp.clone();
+        buffer.set_encoding(Encoding::Gbk, 5.0);
+        buffer.insert("🧪", 6.0);
+        assert!(buffer
+            .write_to(&path, &settings, stamp.as_ref(), 7.0)
+            .is_err());
+        assert!(buffer.dirty);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "after before");
+    }
+
+    #[test]
+    fn indent_and_delete_respect_styles_and_graphemes() {
+        let mut buffer = buf("\tif ready:");
+        buffer.lang = Lang::Python;
+        buffer.set_single_caret(Pt::new(0, 10));
+        buffer.insert_newline(0.0, false);
+        assert_eq!(buffer.line_text(0), "\tif ready:");
+        assert_eq!(buffer.line_text(1), "\t\t");
+        let mut buffer = buf("e\u{301}👩‍🔬");
+        buffer.set_single_caret(Pt::new(0, 5));
+        buffer.backspace(10.0);
+        assert_eq!(buffer.line_text(0), "e\u{301}");
+        buffer.backspace(20.0);
+        assert_eq!(buffer.line_text(0), "");
+    }
+
+    #[test]
+    fn editorconfig_applies_globs_root_and_save_rules() {
+        use std::fs;
+        let settings = Settings::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let nested = root.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(
+            dir.path().join(".editorconfig"),
+            "[*]\ncharset = utf-16be\n",
+        )
+        .unwrap();
+        fs::write(root.join(".editorconfig"),
+            "root = true\n[*]\nindent_style = space\nindent_size = 4\nend_of_line = crlf\ninsert_final_newline = true\ntrim_trailing_whitespace = true\n[*.{yaml,yml}]\nindent_size = 2\n").unwrap();
+        fs::write(
+            nested.join(".editorconfig"),
+            "[*.md]\ntrim_trailing_whitespace = false\n",
+        )
+        .unwrap();
+        let yaml = nested.join("test.yml");
+        fs::write(&yaml, "value:  \nkey:  ").unwrap();
+        let mut b = Buffer::from_file(&yaml, &settings).unwrap();
+        assert!(b.translate_tabs_to_spaces);
+        assert_eq!(b.indent_size, 2);
+        assert_eq!(b.format.ending, LineEnding::Lf);
+        let stamp = b.disk_stamp.clone();
+        b.write_to(&yaml, &settings, stamp.as_ref(), 1.0).unwrap();
+        assert_eq!(fs::read(&yaml).unwrap(), b"value:\r\nkey:\r\n");
+        b.undo(2.0);
+        assert_eq!(b.as_text(&settings), "value:  \nkey:  ");
+        assert!(b.dirty);
+
+        let md = nested.join("test.md");
+        fs::write(&md, "markdown  ").unwrap();
+        let mut b = Buffer::from_file(&md, &settings).unwrap();
+        let stamp = b.disk_stamp.clone();
+        b.write_to(&md, &settings, stamp.as_ref(), 1.0).unwrap();
+        assert_eq!(fs::read(&md).unwrap(), b"markdown  \r\n");
+    }
+
+    #[test]
+    fn rectangle_clamps_short_lines_and_respects_tab_columns() {
+        let mut b = buf("\talpha\nx\n123456");
+        b.rectangular_select(Pt::new(0, 1), Pt::new(2, 6));
+        assert_eq!(b.regions[0].range(), Pt::new(0, 1)..Pt::new(0, 3));
+        assert_eq!(b.regions[1], Region::caret(Pt::new(1, 1)));
+        assert_eq!(b.regions[2].range(), Pt::new(2, 4)..Pt::new(2, 6));
+        b.insert_transaction("!", 1.0);
+        assert_eq!(b.line_text(0), "\t!pha");
+        assert_eq!(b.line_text(1), "x!");
+        assert_eq!(b.line_text(2), "1234!");
+    }
+
+    #[test]
+    fn typed_pairs_skip_existing_closers_and_respect_comments() {
+        let mut b = buf("fn main");
+        b.lang = Lang::Rust;
+        b.set_single_caret(Pt::new(0, 7));
+        b.type_text("(", 0.0);
+        assert_eq!(b.line_text(0), "fn main()");
+        assert_eq!(b.head(), Pt::new(0, 8));
+        b.type_text(")", 1.0);
+        assert_eq!(b.head(), Pt::new(0, 9));
+        b.undo(2.0);
+        assert_eq!(b.line_text(0), "fn main");
+        let mut comment = buf("// ignored");
+        comment.lang = Lang::Rust;
+        comment.set_single_caret(Pt::new(0, 10));
+        comment.type_text("{", 0.0);
+        assert_eq!(comment.line_text(0), "// ignored{");
     }
 
     #[test]
@@ -1344,7 +1807,6 @@ mod tests {
     #[test]
     fn wrap_positions_monotonic() {
         use crate::{paint, theme};
-        let settings = Settings::default();
         let mut b = buf(&"word ".repeat(400));
         b.set_single_caret(Pt::new(0, 3));
         // no display context here: just check the buffer stays consistent

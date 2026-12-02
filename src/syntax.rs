@@ -93,8 +93,8 @@ impl Lang {
 
     fn line_comment(self) -> Option<&'static str> {
         match self {
-            Lang::Rust | Lang::JavaScript | Lang::C | Lang::Json | Lang::Shell => Some("//"),
-            Lang::Python | Lang::Yaml => Some("#"),
+            Lang::Rust | Lang::JavaScript | Lang::C | Lang::Json => Some("//"),
+            Lang::Python | Lang::Yaml | Lang::Shell => Some("#"),
             _ => None,
         }
     }
@@ -178,8 +178,30 @@ fn types(l: Lang) -> &'static [&'static str] {
 }
 
 /// Tokenise one logical line (no `\n` inside).
-pub fn tokenize(line: &str, lang: Lang, state: &mut Lang) -> Vec<Tok> {
-    let _ = state;
+#[derive(Clone, Default)]
+pub enum LexState {
+    #[default]
+    Code,
+    Block {
+        closing: &'static str,
+        depth: usize,
+    },
+    Quoted {
+        closing: String,
+        escape: bool,
+        multiline: bool,
+    },
+    HereDoc {
+        delimiter: String,
+        strip_tabs: bool,
+    },
+}
+
+pub fn advance_state(line: &str, lang: Lang, state: &mut LexState) {
+    let _ = tokenize(line, lang, state);
+}
+
+pub fn tokenize(line: &str, lang: Lang, state: &mut LexState) -> Vec<Tok> {
     let b: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -196,91 +218,136 @@ pub fn tokenize(line: &str, lang: Lang, state: &mut Lang) -> Vec<Tok> {
         return tokenize_yaml(&b);
     }
 
+    if let LexState::HereDoc {
+        delimiter,
+        strip_tabs,
+    } = state
+    {
+        let line = if *strip_tabs {
+            line.trim_start_matches('\t')
+        } else {
+            line
+        };
+        if line == delimiter {
+            *state = LexState::Code;
+        }
+        push(&mut out, 0, b.len(), Scope::String);
+        return out;
+    }
     let lc = lang.line_comment().unwrap_or("");
     while i < b.len() {
-        let c = b[i];
-        // whitespace
-        if c == ' ' || c == '\t' {
-            let s = i;
-            while i < b.len() && (b[i] == ' ' || b[i] == '\t') {
-                i += 1;
+        let start = i;
+        if let LexState::Block { closing, depth } = state {
+            i = scan_block(&b, i, closing, depth, lang == Lang::Rust);
+            if *depth == 0 {
+                *state = LexState::Code;
             }
+            push(&mut out, start, i, Scope::Comment);
             continue;
         }
-        // line comment
+        if let LexState::Quoted {
+            closing,
+            escape,
+            multiline,
+        } = state
+        {
+            let (end, closed) = scan_quote(&b, i, closing, *escape);
+            if closed || !*multiline {
+                *state = LexState::Code;
+            }
+            i = end;
+            push(&mut out, start, i, Scope::String);
+            continue;
+        }
+        let c = b[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
         if !lc.is_empty() && line_at(&b, i, lc) {
             push(&mut out, i, b.len(), Scope::Comment);
-            i = b.len();
-            continue;
+            break;
         }
-        // block comment (rust/py/doc)
-        if lang == Lang::Rust && line_at(&b, i, "/*") {
-            let s = i;
-            i += 2;
+        let block = if lang == Lang::Html && line_at(&b, i, "<!--") {
+            Some(("-->", 4))
+        } else if matches!(lang, Lang::Rust | Lang::C | Lang::JavaScript) && line_at(&b, i, "/*") {
+            Some(("*/", 2))
+        } else {
+            None
+        };
+        if let Some((closing, width)) = block {
             let mut depth = 1;
-            while i < b.len() && depth > 0 {
-                if line_at(&b, i, "/*") {
-                    depth += 1;
-                    i += 2;
-                } else if line_at(&b, i, "*/") {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
+            i = scan_block(&b, i + width, closing, &mut depth, lang == Lang::Rust);
+            if depth > 0 {
+                *state = LexState::Block { closing, depth };
             }
-            push(&mut out, s, i, Scope::Comment);
+            push(&mut out, start, i, Scope::Comment);
             continue;
         }
-        if (lang == Lang::C || lang == Lang::JavaScript || lang == Lang::Html)
-            && (line_at(&b, i, "/*") || line_at(&b, i, "<!--"))
-        {
-            let close = if line_at(&b, i, "<!--") { "-->" } else { "*/" };
-            let s = i;
-            i += if close == "-->" { 4 } else { 2 };
-            while i < b.len() && !line_at(&b, i, close) {
-                i += 1;
-            }
-            i = (i + close.len()).min(b.len());
-            push(&mut out, s, i, Scope::Comment);
-            continue;
-        }
-        // strings
-        if matches!(c, '"' | '\'' | '`') {
-            let s = i;
-            let quote = c;
-            let triple = lang == Lang::Python && line_at(&b, i, "\"\"\"") || lang == Lang::Python && line_at(&b, i, "'''");
-            if triple {
-                let q3: String = line[s..s + 3].chars().collect();
-                i += 3;
-                while i < b.len() && !line_at(&b, i, &q3) {
-                    i += 1;
-                }
-                i = (i + 3).min(b.len());
-                push(&mut out, s, i, Scope::String);
-                continue;
-            }
-            // rust raw strings r"..."
-            let raw = lang == Lang::Rust && c == '"' && i > 0 && b[i - 1] == 'r';
-            i += 1;
-            let mut closed = false;
-            while i < b.len() {
-                if b[i] == '\\' && !raw {
-                    i += 2;
-                    continue;
-                }
-                if b[i] == quote {
-                    closed = true;
-                    i += 1;
+        if lang == Lang::Shell && line_at(&b, i, "<<") && !line_at(&b, i, "<<<") {
+            let strip_tabs = b.get(i + 2) == Some(&'-');
+            let tail: String = b[i + 2 + usize::from(strip_tabs)..].iter().collect();
+            if let Some(word) = tail.split_whitespace().next() {
+                let delimiter = word.trim_matches(['\'', '"', '\\']);
+                if !delimiter.is_empty()
+                    && delimiter.chars().all(|c| c.is_alphanumeric() || c == '_')
+                {
+                    *state = LexState::HereDoc {
+                        delimiter: delimiter.into(),
+                        strip_tabs,
+                    };
+                    let end = i + 2 + usize::from(strip_tabs) + tail.len()
+                        - tail.trim_start().len()
+                        + word.chars().count();
+                    push(&mut out, start, end.min(b.len()), Scope::String);
                     break;
                 }
+            }
+        }
+        if lang == Lang::Rust && c == 'r' {
+            let mut quote = i + 1;
+            while b.get(quote) == Some(&'#') {
+                quote += 1;
+            }
+            if b.get(quote) == Some(&'"') {
+                let closing = format!("\"{}", "#".repeat(quote - i - 1));
+                let (end, closed) = scan_quote(&b, quote + 1, &closing, false);
+                if !closed {
+                    *state = LexState::Quoted {
+                        closing,
+                        escape: false,
+                        multiline: true,
+                    };
+                }
+                i = end;
+                push(&mut out, start, i, Scope::String);
+                continue;
+            }
+        }
+        if matches!(c, '"' | '\'' | '`') {
+            let triple = lang == Lang::Python && b.get(i + 1..i + 3) == Some(&[c, c]);
+            let width = if triple { 3 } else { 1 };
+            let closing: String = std::iter::repeat_n(c, width).collect();
+            let escape = lang != Lang::Shell || c != '\'';
+            let multiline = triple
+                || lang == Lang::Shell
+                || (lang == Lang::Rust && c == '"')
+                || (lang == Lang::JavaScript && c == '`');
+            let (end, closed) = scan_quote(&b, i + width, &closing, escape);
+            if lang == Lang::Rust && c == '\'' && (!closed || end > i + 8) {
                 i += 1;
+                push(&mut out, start, i, Scope::Punct);
+                continue;
             }
-            if closed || lang == Lang::Json || i >= b.len() {
-                push(&mut out, s, i, Scope::String);
-            } else {
-                push(&mut out, s, i, Scope::Invalid);
+            if !closed && multiline {
+                *state = LexState::Quoted {
+                    closing,
+                    escape,
+                    multiline,
+                };
             }
+            i = end;
+            push(&mut out, start, i, Scope::String);
             continue;
         }
         // numbers
@@ -353,6 +420,47 @@ pub fn tokenize(line: &str, lang: Lang, state: &mut Lang) -> Vec<Tok> {
         push(&mut out, s, i, Scope::Punct);
     }
     out
+}
+
+fn scan_block(
+    chars: &[char],
+    mut offset: usize,
+    closing: &str,
+    depth: &mut usize,
+    nested: bool,
+) -> usize {
+    while offset < chars.len() && *depth > 0 {
+        if line_at(chars, offset, closing) {
+            *depth -= 1;
+            offset += closing.len();
+        } else if nested && line_at(chars, offset, "/*") {
+            *depth += 1;
+            offset += 2;
+        } else {
+            offset += 1;
+        }
+    }
+    offset
+}
+
+fn scan_quote(chars: &[char], mut offset: usize, closing: &str, escape: bool) -> (usize, bool) {
+    while offset < chars.len() {
+        if escape && chars[offset] == '\\' {
+            offset += 2;
+        } else if line_at(chars, offset, closing) {
+            return (offset + closing.chars().count(), true);
+        } else {
+            offset += 1;
+        }
+    }
+    (chars.len(), false)
+}
+
+pub fn protected(tokens: &[Tok], column: usize) -> bool {
+    let first = tokens.partition_point(|token| token.end <= column);
+    tokens.get(first).is_some_and(|token| {
+        token.start <= column && matches!(token.scope, Scope::String | Scope::Comment)
+    })
 }
 
 fn tokenize_md(b: &[char]) -> Vec<Tok> {

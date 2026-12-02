@@ -5,12 +5,20 @@ edition = "2021"
 description = "An independent multi-tab code editor in the spirit of the studied target"
 
 [dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "__screenshot"] }
+axeguiponent = { path = "../axeguiponent" }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "default_fonts", "wayland", "x11", "__screenshot"] }
+editorconfig-core = "0.1"
 egui = "0.37.0"
+encoding_rs = "0.8"
 epaint = "0.37.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
+imbl = "7"
+regex = "1"
+rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
+unicode-segmentation = "1.13"
 
 [profile.dev]
 opt-level = 1

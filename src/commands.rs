@@ -5,9 +5,10 @@
 //! the behaviour is written from scratch.
 
 use crate::buffer::{Buffer, Pt, Region};
-use crate::cmd::{fuzzy_score, Cmd, Intent, Item, Overlay, OverlayMode, PanelKind};
+use crate::cmd::{Cmd, Intent, Item, Overlay, OverlayMode, PanelKind};
+use crate::file_io::{Encoding, FileStamp, LineEnding};
 use crate::syntax::Lang;
-use crate::ui::{App, Prompt, SideRow, Tab, edit_id, PAGE_ROWS};
+use crate::ui::{App, CloseRequest, Prompt, SaveConflict, Saving, SideRow, Tab, PAGE_ROWS};
 use std::path::{Path, PathBuf};
 
 /// The commands the palette offers, in the order they are listed.
@@ -20,12 +21,17 @@ fn command_list() -> Vec<Cmd> {
         Save,
         SaveAs,
         SaveAll,
+        FileFormat,
+        Reload,
+        CancelOpen,
+        ToggleReadOnly,
         Close,
         CopyPath,
         Undo,
         Redo,
         Cut,
         Copy,
+        RequestPaste,
         SelectAll,
         SplitSelectionIntoLines,
         AddNextOccurrence,
@@ -55,6 +61,7 @@ fn command_list() -> Vec<Cmd> {
         ReplaceAll,
         ToggleCaseSensitive,
         ToggleWholeWord,
+        ToggleRegex,
         TogglePreserveCase,
         NextResult,
         HidePanel,
@@ -77,6 +84,7 @@ fn command_list() -> Vec<Cmd> {
         ToggleCentered,
         ToggleWhitespace,
         ToggleIndentGuides,
+        ToggleFold,
         ToggleTheme,
         PageUp,
         PageDown,
@@ -112,10 +120,38 @@ impl App {
             return;
         };
         let doc_h = t.doc.total_height();
+        let read_only = t.is_read_only();
+        let mut follow_edit = false;
         for it in intents {
+            if read_only
+                && matches!(
+                    it,
+                    Intent::Insert(_)
+                        | Intent::CommitIme(_)
+                        | Intent::DeleteIme { .. }
+                        | Intent::Backspace
+                        | Intent::Delete
+                        | Intent::Enter
+                )
+            {
+                self.status = "Document is read-only".to_owned();
+                self.status_until = self.time + 3.0;
+                continue;
+            }
+            follow_edit |= matches!(
+                it,
+                Intent::Insert(_)
+                    | Intent::CommitIme(_)
+                    | Intent::DeleteIme { .. }
+                    | Intent::Backspace
+                    | Intent::Delete
+                    | Intent::Enter
+            );
             match it {
-                Intent::Cmd(c) => self.cmds.push(c.clone()),
-                Intent::Insert(s) => t.buf.insert(s, now),
+                Intent::Cmd(_) => unreachable!("command routed through process_input"),
+                Intent::Insert(s) => t.buf.type_text(s, now),
+                Intent::CommitIme(s) => t.buf.insert_transaction(s, now),
+                Intent::DeleteIme { before, after } => t.buf.delete_ime(*before, *after, now),
                 Intent::Backspace => t.buf.backspace(now),
                 Intent::Delete => t.buf.delete_forward(now),
                 Intent::Enter => t.buf.insert_newline(now, false),
@@ -148,6 +184,22 @@ impl App {
                         r.anchor = p;
                     }
                 }
+                Intent::AddCaret(p) => {
+                    if let Some(index) = t
+                        .buf
+                        .regions
+                        .iter()
+                        .position(|r| r.is_empty() && r.head == *p)
+                    {
+                        if t.buf.regions.len() > 1 {
+                            t.buf.regions.remove(index);
+                        }
+                    } else {
+                        t.buf.regions.push(Region::caret(*p));
+                    }
+                    t.buf.normalize();
+                }
+                Intent::RectSelect(anchor, head) => t.buf.rectangular_select(*anchor, *head),
                 Intent::DragTo(p) => {
                     let p = t.buf.clamp(*p);
                     if let Some(r) = t.buf.regions.last_mut() {
@@ -172,6 +224,9 @@ impl App {
             }
         }
         self.layout_dirty = true;
+        if follow_edit {
+            self.scroll_to_caret();
+        }
     }
 
     /// Scroll so the caret is inside the viewport.
@@ -183,15 +238,36 @@ impl App {
             return;
         };
         let head = t.buf.head();
-        let row_h = t.doc.row_height();
-        let y = t.doc.y_of(head.line);
-        let max = (t.doc.total_height() - view_h).max(0.0);
+        t.show_line(head.line);
+        let row_h = self.row_h.max(1.0);
+        let y = t.doc.y_of(head.line)
+            + t.doc.galley(head.line).map_or(0.0, |galley| {
+                crate::paint::caret_rect(galley, t.doc.galley_column(head.line, head.col), row_h)
+                    .top()
+                    .max(0.0)
+            });
+        let max = (t.doc.total_height().max(y + row_h) - view_h).max(0.0);
         if y < t.buf.scroll_y + row_h * 0.5 {
             t.buf.scroll_y = (y - row_h).max(0.0);
         } else if y + row_h > t.buf.scroll_y + view_h - row_h * 0.5 {
             t.buf.scroll_y = (y + row_h - view_h).min(max);
         }
-        let x = head.col as f32 * glyph_w;
+        let x = t
+            .doc
+            .galley(head.line)
+            .filter(|_| {
+                (t.doc.visible_columns(head.line).start..=t.doc.visible_columns(head.line).end)
+                    .contains(&head.col)
+            })
+            .map_or(head.col as f32 * glyph_w, |galley| {
+                t.doc.column_offset(head.line) as f32 * glyph_w
+                    + crate::paint::caret_rect(
+                        galley,
+                        t.doc.galley_column(head.line, head.col),
+                        row_h,
+                    )
+                    .left()
+            });
         if x < t.buf.scroll_x {
             t.buf.scroll_x = x.max(0.0);
         } else if x > t.buf.scroll_x + text_w - glyph_w * 2.0 {
@@ -221,22 +297,44 @@ impl App {
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
         use Cmd::*;
         let now = self.time * 1000.0;
+        if self.saving.is_some() && matches!(cmd, Save | SaveAs | SaveAll) {
+            self.set_status("Another document is being saved.");
+            return;
+        }
+        if cmd.edits_document() && self.tabs.get(self.cur).is_some_and(Tab::is_read_only) {
+            self.set_status("Document is read-only");
+            return;
+        }
         match cmd {
             New => {
-                self.tabs.push(Tab {
-                    buf: Buffer::untitled(&self.settings),
-                    doc: crate::paint::new_doc(),
-                });
+                self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
                 self.cur = self.tabs.len() - 1;
                 self.after_edit(ctx);
                 self.set_status("new file");
             }
-            Open => self.open_overlay(OverlayMode::Files, ctx),
+            Open => {
+                let mut dialog = rfd::FileDialog::new();
+                if let Some(parent) = self
+                    .buf()
+                    .and_then(|buffer| buffer.path.as_deref())
+                    .and_then(Path::parent)
+                {
+                    dialog = dialog.set_directory(parent);
+                }
+                if let Some(path) = dialog.pick_file() {
+                    self.open_path(&path, ctx);
+                }
+            }
             OpenFolder(name) => {
                 if name.is_empty() {
-                    self.set_status("open a folder by typing its path in the goto list");
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.open_path(&path, ctx);
+                    }
                 } else {
-                    let p = PathBuf::from(&name);
+                    let p = self
+                        .folder
+                        .as_ref()
+                        .map_or_else(|| PathBuf::from(&name), |root| root.join(&name));
                     if p.is_dir() {
                         self.folder = Some(p);
                         self.side_open = true;
@@ -250,21 +348,32 @@ impl App {
             }
             OpenPath(name) => self.open_path(Path::new(&name), ctx),
             Save => self.save_current(ctx),
-            SaveAs => self.open_prompt(Prompt::SaveAs, ctx),
+            SaveAs => self.open_prompt(Prompt::SaveAs(self.tabs[self.cur].id), ctx),
             SaveAll => {
-                let n = self.tabs.len();
-                let mut ok = 0usize;
-                for i in 0..n {
-                    let keep = self.cur;
-                    self.cur = i;
-                    if self.write_current() {
-                        ok += 1;
-                    }
-                    self.cur = keep;
-                }
-                self.set_status(&format!("saved {ok} of {n} files"));
+                let mut pending: Vec<_> = self.tabs.iter().filter(|t| t.buf.dirty).collect();
+                pending.sort_by_key(|tab| tab.buf.path.is_none());
+                self.save_queue = pending.into_iter().map(|tab| tab.id).collect();
+                self.continue_save_all(ctx);
             }
-            Close => self.close_tab(ctx),
+            FileFormat => self.format_dialog = true,
+            Reload => self.request_reload(Option::None, ctx),
+            CancelOpen => {
+                self.loads.clear();
+                self.set_status("Open cancelled");
+            }
+            PreviousPage => self.change_page(false, ctx),
+            NextPage => self.change_page(true, ctx),
+            ToggleReadOnly => {
+                let tab = &mut self.tabs[self.cur];
+                tab.locked = !tab.locked;
+                let locked = tab.is_read_only();
+                self.set_status(if locked {
+                    "Document is read-only"
+                } else {
+                    "Editing enabled"
+                });
+            }
+            Close => self.close_tab(self.cur, ctx),
             Undo => {
                 if let Some(t) = self.tabs.get_mut(self.cur) {
                     t.buf.undo(now);
@@ -285,6 +394,7 @@ impl App {
                 self.after_edit(ctx);
             }
             Copy => self.copy_selection(ctx),
+            RequestPaste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Paste(text) => {
                 if let Some(t) = self.tabs.get_mut(self.cur) {
                     t.buf.insert(&text, now);
@@ -407,27 +517,23 @@ impl App {
             FindNext => self.find_step(true, ctx),
             FindPrev => self.find_step(false, ctx),
             FindAll => {
-                let n = self.results.len();
-                if n == 0 {
-                    self.run_find();
-                }
-                let m = self.results.len();
-                if m > 0 {
-                    if let Some(t) = self.tabs.get_mut(self.cur) {
-                        t.buf.regions = self.results.clone();
-                        t.buf.normalize();
+                self.run_find(ctx);
+                if let Some(results) = &self.search.matches {
+                    if results.limited {
+                        self.set_status("Narrow the search before selecting all matches");
+                    } else if !results.items.is_empty() {
+                        let tab = &mut self.tabs[self.cur];
+                        tab.buf.regions = results.items.iter().map(|hit| hit.region).collect();
+                        tab.buf.normalize();
+                        self.set_status(&format!("Selected {} occurrences", results.items.len()));
                     }
-                    self.set_status(&format!("selected {m} occurrences"));
-                } else {
-                    self.set_status("no matches to select");
                 }
-                let _ = n;
             }
             ReplaceCurrent => self.replace_current(false, ctx),
             ReplaceAll => self.replace_current(true, ctx),
             ToggleCaseSensitive => {
                 self.find_case = !self.find_case;
-                self.run_find();
+                self.run_find(ctx);
                 self.set_status(if self.find_case {
                     "match case on"
                 } else {
@@ -436,12 +542,16 @@ impl App {
             }
             ToggleWholeWord => {
                 self.find_word = !self.find_word;
-                self.run_find();
+                self.run_find(ctx);
                 self.set_status(if self.find_word {
                     "whole word on"
                 } else {
                     "whole word off"
                 });
+            }
+            ToggleRegex => {
+                self.find_regex = !self.find_regex;
+                self.run_find(ctx);
             }
             TogglePreserveCase => {
                 self.preserve_case = !self.preserve_case;
@@ -451,16 +561,15 @@ impl App {
                     "preserve case off"
                 });
             }
-            NextResult => self.step_result(1, ctx),
+            NextResult => self.find_step(true, ctx),
             HidePanel => {
                 if self.overlay.is_some() {
                     self.close_overlay(ctx);
                 } else if self.prompt != Prompt::None {
-                    self.prompt = Prompt::None;
-                    self.prompt_text.clear();
-                    self.focus_editor(ctx);
+                    self.cancel_file_prompt(ctx);
                 } else if self.panel_open {
                     self.panel_open = false;
+                    self.cancel_search();
                     self.settings.panel_visible = false;
                     self.focus_editor(ctx);
                 }
@@ -559,6 +668,11 @@ impl App {
                         Vec::new()
                     };
             }
+            ToggleFold => {
+                let line = self.tabs[self.cur].buf.head().line;
+                self.tabs[self.cur].toggle_fold(line);
+            }
+            FoldAt(line) => self.tabs[self.cur].toggle_fold(line),
             ToggleTheme => {
                 self.pal = self.pal.other();
                 self.settings.theme = match self.pal.appearance {
@@ -605,12 +719,9 @@ impl App {
             WordRight => self.caret_word(1, false),
             WordLeftSelect => self.caret_word(-1, true),
             WordRightSelect => self.caret_word(1, true),
-            SelectToStart => self.select_document_edge(false),
-            SelectToEnd => self.select_document_edge(true),
-            Quit => {
-                self.save_state();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            SelectToStart => self.select_document_edge(false, true),
+            SelectToEnd => self.select_document_edge(true, true),
+            Quit => self.request_quit(ctx),
             None => {}
         }
         ctx.request_repaint();
@@ -665,6 +776,7 @@ impl App {
         };
         let last = t.buf.lines().len().saturating_sub(1);
         let line = line.min(last);
+        t.show_line(line);
         let y = t.doc.y_of(line);
         t.buf.set_single_caret(Pt::new(line, 0));
         t.buf.scroll_y = (y - 300.0).max(0.0);
@@ -674,6 +786,10 @@ impl App {
     // ------------------------------------------------------------- files/tabs
 
     fn open_path(&mut self, path: &Path, ctx: &egui::Context) {
+        self.open_path_encoded(path, None, ctx);
+    }
+
+    fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
         if path.is_dir() {
             self.folder = Some(path.to_path_buf());
             self.side_open = true;
@@ -689,18 +805,24 @@ impl App {
             .position(|t| t.buf.path.as_deref() == Some(path))
         {
             self.cur = i;
+            if encoding.is_some() {
+                self.request_reload(encoding, ctx);
+            }
             self.after_edit(ctx);
             self.set_status(&format!("switched to {}", t_name(path)));
             return;
         }
-        match Buffer::from_file(path, &self.settings) {
+        if std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.len() >= crate::loading::BACKGROUND_BYTES)
+        {
+            self.start_load(path.to_owned(), encoding, None, None, ctx);
+            return;
+        }
+        match Buffer::open(path, &self.settings, encoding) {
             Ok(buf) => {
                 self.remember(path);
                 let reveal = buf.reveal;
-                self.tabs.push(Tab {
-                    buf,
-                    doc: crate::paint::new_doc(),
-                });
+                self.tabs.push(Tab::new(buf));
                 self.cur = self.tabs.len() - 1;
                 if let Some(p) = reveal {
                     self.goto_line(p.line);
@@ -712,8 +834,129 @@ impl App {
                 self.log_line(&format!("could not open {}: {e}", path.display()));
                 self.panel_open = true;
                 self.panel = PanelKind::Console;
-                self.set_status("could not open that file — see the panel");
+                self.set_status(&e.to_string());
             }
+        }
+    }
+
+    pub fn start_load(
+        &mut self,
+        path: PathBuf,
+        encoding: Option<Encoding>,
+        offset: Option<u64>,
+        replace: Option<(u64, u64)>,
+        ctx: &egui::Context,
+    ) {
+        self.loads
+            .retain(|load| load.path != path || load.replace != replace);
+        let expected_page = if offset.is_some() && offset != Some(0) {
+            replace
+                .and_then(|(id, _)| self.tabs.iter().find(|tab| tab.id == id))
+                .and_then(|tab| tab.buf.disk_stamp.clone())
+        } else {
+            None
+        };
+        self.loads.push(crate::loading::Load::start(
+            path,
+            self.settings.clone(),
+            encoding,
+            offset,
+            replace,
+            expected_page,
+            self.tabs[self.cur].id,
+            ctx,
+        ));
+        ctx.request_repaint();
+    }
+
+    pub fn finish_loads(&mut self, ctx: &egui::Context) {
+        let mut index = 0;
+        while index < self.loads.len() {
+            let Some(result) = self.loads[index].poll() else {
+                index += 1;
+                continue;
+            };
+            let load = self.loads.remove(index);
+            match result {
+                Ok(loaded) => {
+                    if load
+                        .expected_page
+                        .as_ref()
+                        .is_some_and(|stamp| loaded.buffer.disk_stamp.as_ref() != Some(stamp))
+                    {
+                        self.set_status(
+                            "The preview source has changed. Reload before changing pages.",
+                        );
+                        continue;
+                    }
+                    if let Some((id, revision)) = load.replace {
+                        let Some(tab) = self
+                            .tabs
+                            .iter_mut()
+                            .find(|t| t.id == id && t.buf.revision == revision)
+                        else {
+                            self.set_status("Reload skipped because the document changed");
+                            continue;
+                        };
+                        tab.clear_recovery();
+                        tab.buf = loaded.buffer;
+                        tab.page = loaded.page;
+                        tab.doc = crate::paint::new_doc();
+                        tab.folds.clear();
+                        tab.external_change = false;
+                        self.search.key = None;
+                    } else if !self
+                        .tabs
+                        .iter()
+                        .any(|tab| tab.buf.path.as_ref() == Some(&load.path))
+                    {
+                        let mut tab = Tab::new(loaded.buffer);
+                        tab.page = loaded.page;
+                        if self.tabs.len() == 1
+                            && !self.tabs[0].buf.dirty
+                            && self.tabs[0].buf.path.is_none()
+                            && self.tabs[0].buf.is_empty_file()
+                        {
+                            self.tabs[0] = tab;
+                        } else {
+                            self.tabs.push(tab);
+                            if self.tabs[self.cur].id == load.activate_from {
+                                self.cur = self.tabs.len() - 1;
+                            }
+                        }
+                        self.remember(&load.path);
+                    }
+                    self.set_status(&format!("Opened {}", t_name(&load.path)));
+                    self.after_edit(ctx);
+                }
+                Err(error) => {
+                    self.report_file_error(&format!(
+                        "Could not open {}: {error}",
+                        t_name(&load.path)
+                    ));
+                }
+            }
+        }
+    }
+
+    fn change_page(&mut self, forward: bool, ctx: &egui::Context) {
+        let tab = &self.tabs[self.cur];
+        let (Some(page), Some(path)) = (tab.page, tab.buf.path.clone()) else {
+            return;
+        };
+        let offset = if forward {
+            page.offset + crate::file_io::PAGE_BYTES
+        } else {
+            page.offset.saturating_sub(crate::file_io::PAGE_BYTES)
+        };
+        if offset != page.offset && offset < page.len {
+            self.start_load(
+                path,
+                Some(tab.buf.format.encoding),
+                Some(offset),
+                Some((tab.id, tab.buf.revision)),
+                ctx,
+            );
         }
     }
 
@@ -775,22 +1018,31 @@ impl App {
             } else {
                 r.head
             };
-            let word = if dir < 0 {
-                t.buf.word_before(from)
+            let p = if dir < 0 {
+                t.buf
+                    .word_before(from)
+                    .map(|word| word.start)
+                    .unwrap_or_else(|| {
+                        if from.col == 0 && from.line > 0 {
+                            Pt::new(from.line - 1, t.buf.line_len(from.line - 1))
+                        } else {
+                            Pt::new(from.line, 0)
+                        }
+                    })
             } else {
-                t.buf.word_after(from)
+                let line_end = t.buf.line_len(from.line);
+                t.buf
+                    .word_after(from)
+                    .map(|word| word.end)
+                    .unwrap_or_else(|| {
+                        if from.col == line_end && from.line + 1 < t.buf.lines().len() {
+                            Pt::new(from.line + 1, 0)
+                        } else {
+                            Pt::new(from.line, line_end)
+                        }
+                    })
             };
-            let p = match word {
-                Some(w) => {
-                    if dir < 0 {
-                        w.start
-                    } else {
-                        w.end
-                    }
-                }
-                None => from,
-            };
-            let p = t.buf.clamp(p);
+            let p = t.buf.snap_grapheme(p);
             out.push(if extend {
                 Region::sel(r.anchor, p)
             } else {
@@ -803,7 +1055,7 @@ impl App {
         self.scroll_to_caret();
     }
 
-    fn select_document_edge(&mut self, to_end: bool) {
+    pub fn select_document_edge(&mut self, to_end: bool, extend: bool) {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
@@ -811,25 +1063,118 @@ impl App {
         let last = t.buf.lines().len().saturating_sub(1);
         let end = Pt::new(last, t.buf.line_len(last));
         let target = if to_end { end } else { Pt::new(0, 0) };
-        t.buf.regions = vec![Region::sel(anchor, target)];
+        t.buf.regions = vec![if extend {
+            Region::sel(anchor, target)
+        } else {
+            Region::caret(target)
+        }];
         t.buf.normalize();
         self.scroll_to_caret();
     }
 
-    fn close_tab(&mut self, ctx: &egui::Context) {
-        if self.tabs.is_empty() {
+    pub(crate) fn close_tab(&mut self, index: usize, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if tab.saving {
+            self.set_status("Wait for the document to finish saving.");
             return;
         }
-        self.tabs.remove(self.cur);
-        if self.tabs.is_empty() {
-            self.tabs.push(Tab {
-                buf: Buffer::untitled(&self.settings),
-                doc: crate::paint::new_doc(),
+        if tab.buf.dirty {
+            self.close_request = Some(CloseRequest {
+                tabs: vec![tab.id],
+                discarded: Vec::new(),
+                quit: false,
             });
+            ctx.request_repaint();
+        } else {
+            self.remove_tab(index, ctx);
+        }
+    }
+
+    fn remove_tab(&mut self, index: usize, ctx: &egui::Context) {
+        self.tabs[index].clear_recovery();
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
+        }
+        if index < self.cur {
+            self.cur -= 1;
         }
         self.cur = self.cur.min(self.tabs.len() - 1);
+        self.refresh_side();
         self.after_edit(ctx);
         self.focus_editor(ctx);
+    }
+
+    pub fn request_quit(&mut self, ctx: &egui::Context) {
+        if self.saving.is_some() {
+            self.queued_quit = true;
+            self.set_status("Finishing the save before closing.");
+            return;
+        }
+        if self.close_request.is_some() || self.save_conflict.is_some() || self.exit_approved {
+            return;
+        }
+        let tabs = self
+            .tabs
+            .iter()
+            .filter(|t| t.buf.dirty)
+            .map(|t| t.id)
+            .collect();
+        self.close_request = Some(CloseRequest {
+            tabs,
+            discarded: Vec::new(),
+            quit: true,
+        });
+        self.advance_close(ctx);
+    }
+
+    pub fn finish_close(&mut self, discard: bool, ctx: &egui::Context) {
+        let Some(request) = &mut self.close_request else {
+            return;
+        };
+        let Some(id) = request.tabs.first().copied() else {
+            return;
+        };
+        if self.tabs.iter().any(|tab| tab.id == id && tab.saving) {
+            return;
+        }
+        if discard {
+            request.discarded.push(id);
+            self.advance_close(ctx);
+        } else if self.save_tab(id, ctx) {
+            self.finish_saved_close(id, ctx);
+        }
+    }
+
+    fn advance_close(&mut self, ctx: &egui::Context) {
+        let Some(mut request) = self.close_request.take() else {
+            return;
+        };
+        request.tabs.retain(|id| {
+            self.tabs
+                .iter()
+                .any(|t| t.id == *id && t.buf.dirty && !request.discarded.contains(id))
+        });
+        if !request.tabs.is_empty() {
+            self.close_request = Some(request);
+        } else if request.quit {
+            self.save_state();
+            for tab in &mut self.tabs {
+                if request.discarded.contains(&tab.id) {
+                    tab.clear_recovery();
+                }
+            }
+            self.approve_exit(ctx);
+        } else if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| request.discarded.contains(&t.id))
+        {
+            self.remove_tab(index, ctx);
+        }
+        ctx.request_repaint();
     }
 
     fn remember(&mut self, path: &Path) {
@@ -841,42 +1186,331 @@ impl App {
         self.refresh_side();
     }
 
-    fn write_current(&mut self) -> bool {
-        let Some(path) = self.buf().and_then(|b| b.path.clone()) else {
+    fn save_current(&mut self, ctx: &egui::Context) {
+        self.save_tab(self.tabs[self.cur].id, ctx);
+    }
+
+    fn save_tab(&mut self, id: u64, ctx: &egui::Context) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return false;
         };
-        let Some(t) = self.tabs.get_mut(self.cur) else {
-            return false;
-        };
-        match t.buf.write_to(&path, &self.settings) {
-            Ok(()) => {
-                self.remember(&path);
-                true
-            }
-            Err(e) => {
-                self.log_line(&format!("save failed: {e}"));
-                self.panel_open = true;
-                self.panel = PanelKind::Console;
-                self.set_status("save failed — see the panel");
-                false
+        if let Some(path) = tab.buf.path.clone() {
+            self.request_write(id, path, ctx)
+        } else {
+            self.open_prompt(Prompt::SaveAs(id), ctx);
+            false
+        }
+    }
+
+    fn continue_save_all(&mut self, ctx: &egui::Context) {
+        while let Some(id) = self.save_queue.pop_front() {
+            if !self.save_tab(id, ctx) {
+                if self.saving.is_none()
+                    && self.save_conflict.is_none()
+                    && self.prompt == Prompt::None
+                {
+                    self.save_queue.clear();
+                }
+                break;
             }
         }
     }
 
-    fn save_current(&mut self, ctx: &egui::Context) {
-        let unnamed = self.buf().map(|b| b.path.is_none()).unwrap_or(true);
-        if unnamed {
-            self.open_prompt(Prompt::SaveAs, ctx);
+    fn request_write(&mut self, id: u64, path: PathBuf, ctx: &egui::Context) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return false;
+        };
+        if self.saving.is_some() {
+            return self.report_file_error("Another document is being saved.");
+        }
+        if tab.page.is_some() {
+            return self.report_file_error(
+                "The paged preview is read-only. Copy a selection to a new document.",
+            );
+        }
+        let observed = match FileStamp::at(&path) {
+            Ok(observed) => observed,
+            Err(error) => return self.report_file_error(&error.to_string()),
+        };
+        let canonical = observed
+            .is_some()
+            .then(|| std::fs::canonicalize(&path).ok())
+            .flatten();
+        let aliases_target = |candidate: &Tab| {
+            candidate.buf.path.as_ref().is_some_and(|open| {
+                open == &path
+                    || canonical.as_ref().is_some_and(|canonical| {
+                        std::fs::canonicalize(open).is_ok_and(|open| &open == canonical)
+                    })
+                    || candidate
+                        .buf
+                        .disk_stamp
+                        .as_ref()
+                        .zip(observed.as_ref())
+                        .is_some_and(|(open, observed)| open.same_identity(observed))
+            })
+        };
+        let same_file = aliases_target(tab);
+        if same_file && tab.is_read_only() {
+            return self.report_file_error("Document is read-only. Use Save As to write a copy.");
+        }
+        let expected = if same_file {
+            tab.buf.disk_stamp.as_ref()
+        } else {
+            None
+        };
+        if self
+            .tabs
+            .iter()
+            .any(|other| other.id != id && aliases_target(other))
+        {
+            return self.report_file_error("This file is already open in another tab.");
+        }
+        if observed.as_ref() != expected {
+            self.save_conflict = Some(SaveConflict {
+                tab: id,
+                path,
+                observed,
+                same_file,
+            });
+            return false;
+        }
+        self.write_tab(id, &path, observed.as_ref(), ctx)
+    }
+
+    pub fn confirm_write(&mut self, ctx: &egui::Context) {
+        let Some(conflict) = self.save_conflict.take() else {
+            return;
+        };
+        if self.write_tab(
+            conflict.tab,
+            &conflict.path,
+            conflict.observed.as_ref(),
+            ctx,
+        ) {
+            self.finish_saved_close(conflict.tab, ctx);
+            self.continue_save_all(ctx);
+        } else if self.saving.is_none() {
+            self.save_queue.clear();
+        }
+    }
+
+    pub fn conflict_save_as(&mut self, ctx: &egui::Context) {
+        if let Some(conflict) = self.save_conflict.take() {
+            self.open_prompt(Prompt::SaveAs(conflict.tab), ctx);
+        }
+    }
+
+    fn finish_saved_close(&mut self, id: u64, ctx: &egui::Context) {
+        if !self
+            .close_request
+            .as_ref()
+            .is_some_and(|r| r.tabs.first() == Some(&id))
+        {
             return;
         }
-        if self.write_current() {
-            self.set_status("saved");
+        if self.close_request.as_ref().is_some_and(|r| !r.quit) {
+            self.close_request = None;
+            if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
+                self.remove_tab(index, ctx);
+            }
+        } else {
+            self.advance_close(ctx);
+        }
+    }
+
+    fn write_tab(
+        &mut self,
+        id: u64,
+        path: &Path,
+        expected: Option<&FileStamp>,
+        ctx: &egui::Context,
+    ) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        if tab.buf.should_save_in_background() {
+            let snapshot = tab.buf.draft_snapshot();
+            let settings = self.settings.clone();
+            let expected = expected.cloned();
+            let destination = path.to_owned();
+            let (send, result) = std::sync::mpsc::sync_channel(1);
+            let wake = ctx.clone();
+            tab.saving = true;
+            self.loads
+                .retain(|load| !load.replace.is_some_and(|(tab, _)| tab == id));
+            std::thread::spawn(move || {
+                let _ =
+                    send.send(snapshot.prepare_save(&destination, &settings, expected.as_ref()));
+                wake.request_repaint();
+            });
+            self.saving = Some(Saving {
+                tab: id,
+                path: path.to_owned(),
+                result,
+            });
+            self.set_status("Saving…");
+            return false;
+        }
+        match tab
+            .buf
+            .write_to(path, &self.settings, expected, self.time * 1000.0)
+        {
+            Ok(()) => {
+                tab.clear_recovery();
+                tab.external_change = false;
+                self.remember(path);
+                self.set_status(&format!("Saved {}", t_name(path)));
+                true
+            }
+            Err(error) => self.report_file_error(&format!("Save failed: {error}")),
+        }
+    }
+
+    pub fn finish_save(&mut self, ctx: &egui::Context) {
+        let Some(saving) = &self.saving else { return };
+        let result = match saving.result.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err(std::io::Error::other("save worker stopped"))
+            }
+        };
+        let Some(saving) = self.saving.take() else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == saving.tab) else {
+            return;
+        };
+        tab.saving = false;
+        match result {
+            Ok(result) => {
+                tab.buf
+                    .commit_save(&saving.path, result, self.time * 1000.0);
+                tab.clear_recovery();
+                tab.external_change = false;
+                self.remember(&saving.path);
+                self.set_status(&format!("Saved {}", t_name(&saving.path)));
+                self.finish_saved_close(saving.tab, ctx);
+                self.continue_save_all(ctx);
+            }
+            Err(error) => {
+                self.report_file_error(&format!("Save failed: {error}"));
+                self.save_queue.clear();
+            }
+        }
+        if std::mem::take(&mut self.queued_quit) {
+            self.request_quit(ctx);
+        }
+    }
+
+    pub fn cancel_file_prompt(&mut self, ctx: &egui::Context) {
+        if matches!(self.prompt, Prompt::SaveAs(_)) {
+            self.save_queue.clear();
+        }
+        self.prompt = Prompt::None;
+        self.prompt_text.clear();
+        self.focus_editor(ctx);
+    }
+
+    fn report_file_error(&mut self, text: &str) -> bool {
+        self.log_line(text);
+        self.set_status(text);
+        false
+    }
+
+    pub fn request_reload(&mut self, encoding: Option<Encoding>, ctx: &egui::Context) {
+        let tab = &self.tabs[self.cur];
+        if tab.saving {
+            self.set_status("Wait for the document to finish saving.");
+        } else if tab.buf.path.is_none() {
+            self.set_status("Save this document before reloading it.");
+        } else if tab.buf.dirty {
+            self.reload_request = Some((tab.id, encoding));
+        } else {
+            self.reload_tab(tab.id, encoding, ctx);
+        }
+    }
+
+    pub fn reload_tab(&mut self, id: u64, encoding: Option<Encoding>, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(path) = tab.buf.path.clone() else {
+            return;
+        };
+        let encoding = encoding.or(Some(tab.buf.format.encoding));
+        if tab.page.is_some()
+            || std::fs::metadata(&path).is_ok_and(|m| m.len() >= crate::loading::BACKGROUND_BYTES)
+        {
+            let offset = tab.page.map(|_| 0);
+            let revision = tab.buf.revision;
+            self.start_load(path, encoding, offset, Some((id, revision)), ctx);
+            return;
+        }
+        match Buffer::open(&path, &self.settings, encoding) {
+            Ok(mut buffer) => {
+                buffer.set_single_caret(tab.buf.head());
+                tab.clear_recovery();
+                tab.buf = buffer;
+                tab.doc = crate::paint::new_doc();
+                tab.folds.clear();
+                tab.external_change = false;
+                self.search.key = None;
+                self.set_status(&format!("Reloaded {}", t_name(&path)));
+                self.after_edit(ctx);
+            }
+            Err(error) => {
+                self.report_file_error(&format!("Reload failed: {error}"));
+            }
+        }
+    }
+
+    pub fn check_current_file(&mut self, ctx: &egui::Context) {
+        let tab = &mut self.tabs[self.cur];
+        let Some(path) = tab.buf.path.as_deref() else {
+            return;
+        };
+        let Ok(observed) = FileStamp::at(path) else {
+            return;
+        };
+        if let Ok(metadata) = std::fs::metadata(path) {
+            tab.buf.read_only = tab.page.is_some() || metadata.permissions().readonly();
+        }
+        let changed = observed != tab.buf.disk_stamp;
+        if changed && !tab.external_change {
+            tab.external_change = true;
+            self.set_status("File changed on disk. Reload or use Save As to keep your edits.");
+            ctx.request_repaint();
+        } else if !changed {
+            tab.external_change = false;
+        }
+    }
+
+    pub fn file_modal_visible(&self) -> bool {
+        self.format_dialog
+            || self.save_conflict.is_some()
+            || self.reload_request.is_some()
+            || (self.close_request.is_some() && !matches!(self.prompt, Prompt::SaveAs(_)))
+    }
+
+    pub fn convert_encoding(&mut self, encoding: Encoding) {
+        let tab = &mut self.tabs[self.cur];
+        if !tab.is_read_only() {
+            tab.buf.set_encoding(encoding, self.time * 1000.0);
+        }
+    }
+
+    pub fn convert_line_ending(&mut self, ending: LineEnding) {
+        let tab = &mut self.tabs[self.cur];
+        if !tab.is_read_only() {
+            tab.buf.set_line_ending(ending, self.time * 1000.0);
         }
     }
 
     // ----------------------------------------------------------------- panel
 
-    fn open_prompt(&mut self, which: Prompt, ctx: &egui::Context) {
+    pub fn open_prompt(&mut self, which: Prompt, ctx: &egui::Context) {
         self.prompt = which;
         self.panel_open = true;
         self.settings.panel_visible = true;
@@ -897,9 +1531,7 @@ impl App {
                 }
                 self.focus_editor(ctx);
             }
-            Prompt::SaveAs => {
-                self.prompt = Prompt::None;
-                self.prompt_text.clear();
+            Prompt::SaveAs(_) | Prompt::OpenEncoded(_) => {
                 if !text.is_empty() {
                     let path = if text.starts_with('~') {
                         home_dir()
@@ -912,18 +1544,29 @@ impl App {
                             .unwrap_or_default()
                             .join(text.trim_start_matches("./"))
                     };
-                    if let Some(t) = self.tabs.get_mut(self.cur) {
-                        t.buf.path = Some(path.clone());
-                        t.buf.lang = Lang::from_path(&path.to_string_lossy());
-                    }
-                    if self.write_current() {
-                        self.set_status(&format!("saved {}", path.display()));
-                    }
+                    self.submit_file_path(path, ctx);
                 }
-                self.focus_editor(ctx);
             }
             Prompt::None => {}
         }
+    }
+
+    pub fn submit_file_path(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let prompt = std::mem::replace(&mut self.prompt, Prompt::None);
+        self.prompt_text.clear();
+        match prompt {
+            Prompt::SaveAs(id) => {
+                if self.request_write(id, path, ctx) {
+                    self.finish_saved_close(id, ctx);
+                    self.continue_save_all(ctx);
+                } else if self.saving.is_none() && self.save_conflict.is_none() {
+                    self.save_queue.clear();
+                }
+            }
+            Prompt::OpenEncoded(encoding) => self.open_path_encoded(&path, Some(encoding), ctx),
+            _ => {}
+        }
+        self.focus_editor(ctx);
     }
 
     pub fn console_submit(&mut self, ctx: &egui::Context) {
@@ -971,28 +1614,32 @@ impl App {
                 }
             }
         }
-        self.run_find();
+        self.run_find(ctx);
         self.focus(ctx, crate::ui::find_id());
     }
 
-    /// Rebuild the match list for the current search text.
-    pub fn run_find(&mut self) {
-        let n = match self.buf() {
-            Some(b) if !self.find_text.is_empty() => {
-                self.results = b.find_all(&self.find_text, self.find_case, self.find_word);
-                self.results.len()
-            }
-            _ => {
-                self.results.clear();
-                0
-            }
+    pub fn run_find(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(self.cur) else {
+            return;
         };
-        self.result_index = 0;
-        if n > 0 {
-            self.set_status(&format!("{n} match{}", if n == 1 { "" } else { "es" }));
-        } else if !self.find_text.is_empty() {
-            self.set_status("no matches");
+        let key = crate::search::Key {
+            tab: tab.id,
+            revision: tab.buf.revision,
+            query: crate::search::Query {
+                text: self.find_text.clone(),
+                regex: self.find_regex,
+                case: self.find_case,
+                word: self.find_word,
+            },
+        };
+        if self.search.key.as_ref() != Some(&key) {
+            self.search.start(key, &tab.buf, ctx);
         }
+    }
+
+    pub fn cancel_search(&mut self) {
+        self.search.cancel();
+        self.search.key = None;
     }
 
     fn find_step(&mut self, forward: bool, ctx: &egui::Context) {
@@ -1000,98 +1647,118 @@ impl App {
             self.open_find(false, ctx);
             return;
         }
-        let found = {
-            let Some(b) = self.buf() else {
-                return;
-            };
-            let head = b.head();
-            b.find_from(
-                &self.find_text,
-                head,
-                true,
-                self.find_case,
-                self.find_word,
-            )
+        self.run_find(ctx);
+        if self.search.cancelled {
+            self.search.key = None;
+            self.run_find(ctx);
+        }
+        let Some(results) = &self.search.matches else {
+            return;
         };
-        match found {
-            Some(r) => {
-                let rg = r.range();
-                if let Some(t) = self.tabs.get_mut(self.cur) {
-                    t.buf.regions = vec![Region::sel(rg.start, rg.end)];
-                    t.buf.normalize();
-                }
-                self.result_index = self
-                    .results
-                    .iter()
-                    .position(|x| x.range() == rg)
-                    .unwrap_or(0);
-                self.scroll_to_caret();
-                ctx.request_repaint();
-            }
-            None => self.set_status("no more matches"),
-        }
-    }
-
-    fn step_result(&mut self, dir: i32, ctx: &egui::Context) {
-        if self.results.is_empty() {
-            self.run_find();
-        }
-        let n = self.results.len();
-        if n == 0 {
-            self.set_status("no results — type something to find first");
+        if results.items.is_empty() {
+            self.set_status("No matches");
             return;
         }
-        let cur = self.result_index.min(n - 1);
-        let next = if dir < 0 {
-            (cur + n - 1) % n
+        let tab = &mut self.tabs[self.cur];
+        let region = tab
+            .buf
+            .regions
+            .last()
+            .copied()
+            .unwrap_or_else(|| Region::caret(Pt::default()));
+        let len = results.items.len();
+        let here = self
+            .search
+            .index
+            .filter(|&i| results.items[i].region.range() == region.range())
+            .or_else(|| {
+                (!region.is_empty())
+                    .then(|| {
+                        let position = results
+                            .items
+                            .partition_point(|hit| hit.region.range().start < region.range().start);
+                        results
+                            .items
+                            .get(position)
+                            .filter(|hit| hit.region.range() == region.range())
+                            .map(|_| position)
+                    })
+                    .flatten()
+            });
+        let index = if let Some(here) = here {
+            if forward {
+                (here + 1) % len
+            } else {
+                (here + len - 1) % len
+            }
+        } else if forward {
+            results
+                .items
+                .partition_point(|hit| hit.region.range().start < region.head)
+                % len
         } else {
-            (cur + 1) % n
+            let before = results
+                .items
+                .partition_point(|hit| hit.region.range().end <= region.head);
+            (before + len - 1) % len
         };
-        self.result_index = next;
-        let r = self.results[next].clone();
-        if let Some(t) = self.tabs.get_mut(self.cur) {
-            t.buf.regions = vec![r];
-            t.buf.normalize();
-        }
+        tab.buf.regions = vec![results.items[index].region];
+        self.search.index = Some(index);
         self.scroll_to_caret();
-        self.set_status(&format!("result {} of {n}", next + 1));
-        let _ = ctx;
+        ctx.request_repaint();
     }
 
     fn replace_current(&mut self, all: bool, ctx: &egui::Context) {
-        if self.results.is_empty() {
-            self.run_find();
-        }
-        let reps = self.results.clone();
-        let idx = self.result_index.min(reps.len().saturating_sub(1));
-        let with = self.replace_text.clone();
-        let needle = self.find_text.clone();
-        let now = self.time * 1000.0;
-        let Some(t) = self.tabs.get_mut(self.cur) else {
+        self.run_find(ctx);
+        let Some(results) = &self.search.matches else {
             return;
         };
-        let mut did = 0usize;
-        if all {
-            let mut sorted: Vec<Region> = reps;
-            sorted.sort_by(|a, b| b.range().start.cmp(&a.range().start));
-            for r in sorted {
-                t.buf.replace_range(r.range(), &with, now);
-                did += 1;
-            }
-        } else if let Some(r) = reps.get(idx) {
-            t.buf.replace_range(r.range(), &with, now);
-            did = 1;
+        if results.items.is_empty() {
+            self.set_status("No matches");
+            return;
         }
-        if did > 0 {
-            self.log_line(&format!(
-                "replaced {did} occurrence(s) of {needle:?} with {with:?}"
-            ));
-            self.layout_dirty = true;
-            self.run_find();
-            self.find_step(true, ctx);
+        if all && results.limited {
+            self.set_status("Narrow the search before replacing all matches");
+            return;
+        }
+        let tab = &mut self.tabs[self.cur];
+        let head = tab.buf.head();
+        let index = self
+            .search
+            .index
+            .filter(|&i| {
+                tab.buf
+                    .regions
+                    .last()
+                    .is_some_and(|r| r.range() == results.items[i].region.range())
+            })
+            .unwrap_or_else(|| {
+                results
+                    .items
+                    .partition_point(|hit| hit.region.range().end <= head)
+                    % results.items.len()
+            });
+        let hits = if all {
+            &results.items[..]
         } else {
-            self.set_status("nothing to replace");
-        }
+            &results.items[index..=index]
+        };
+        let count = hits.len();
+        let replacements = hits.iter().rev().map(|hit| {
+            (
+                hit.region.range(),
+                results.replacement(
+                    hit,
+                    &self.replace_text,
+                    self.find_regex,
+                    self.preserve_case && !self.find_case,
+                ),
+            )
+        });
+        tab.buf.replace_ranges(replacements, self.time * 1000.0);
+        self.set_status(&format!("Replaced {count} occurrence(s)"));
+        self.after_edit(ctx);
+        self.run_find(ctx);
     }
 
     // --------------------------------------------------------------- overlay
@@ -1102,86 +1769,26 @@ impl App {
             OverlayMode::Commands => self.command_items(),
             OverlayMode::Symbols => self.symbol_items(),
         };
-        self.overlay_all = all.clone();
-        let mut ov = Overlay::new(mode);
-        ov.items = all;
-        self.overlay = Some(ov);
+        let mut overlay = Overlay::new(mode, all);
+        overlay.state.request_focus();
+        self.overlay = Some(overlay);
         self.focus(ctx, crate::ui::overlay_id());
     }
 
     pub fn close_overlay(&mut self, ctx: &egui::Context) {
         self.overlay = None;
-        self.overlay_all.clear();
         self.focus_editor(ctx);
     }
 
-    pub fn overlay_move(&mut self, dir: i32) {
-        let n = self.overlay.as_ref().map(|o| o.items.len()).unwrap_or(0);
-        if n == 0 {
+    pub fn overlay_activate(&mut self, selected: Option<usize>, ctx: &egui::Context) {
+        let Some(overlay) = self.overlay.take() else {
             return;
-        }
-        let cur = self.overlay.as_ref().map(|o| o.selected).unwrap_or(0);
-        let next = if dir < 0 {
-            (cur + n - 1) % n
-        } else {
-            (cur + 1) % n
         };
-        if let Some(o) = self.overlay.as_mut() {
-            o.selected = next;
-        }
-    }
-
-    /// Re-score the overlay list against what has been typed.
-    pub fn overlay_filter(&mut self) {
-        let q: String = self
-            .overlay
-            .as_ref()
-            .map(|o| o.query.clone())
-            .unwrap_or_default();
-        let all = self.overlay_all.clone();
-        let items: Vec<Item> = if q.trim().is_empty() {
-            all
-        } else {
-            let mut scored: Vec<Item> = Vec::new();
-            for it in all {
-                let label = fuzzy_score(&q, &it.label).map(|s| s + 40);
-                let detail = fuzzy_score(&q, &it.detail);
-                let best = match (label, detail) {
-                    (Some(a), Some(b)) => Some(a.max(b / 2)),
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b / 2),
-                    (None, None) => None,
-                };
-                if let Some(s) = best {
-                    scored.push(Item {
-                        score: s,
-                        label: it.label,
-                        detail: it.detail,
-                        cmd: it.cmd,
-                    });
-                }
-            }
-            scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.label.cmp(&b.label)));
-            scored.truncate(400);
-            scored
-        };
-        if let Some(o) = self.overlay.as_mut() {
-            o.items = items;
-            o.selected = 0;
-        }
-    }
-
-    pub fn overlay_activate(&mut self, ctx: &egui::Context) {
-        let mode = self.overlay.as_ref().map(|o| o.mode);
-        let query = self
-            .overlay
-            .as_ref()
-            .map(|o| o.query.trim().to_string())
-            .unwrap_or_default();
-        if mode == Some(OverlayMode::Files) {
+        self.focus_editor(ctx);
+        let query = overlay.state.query().trim();
+        if overlay.mode == OverlayMode::Files {
             if let Some(rest) = query.strip_prefix(':') {
                 if let Ok(n) = rest.trim().parse::<usize>() {
-                    self.close_overlay(ctx);
                     if n > 0 {
                         self.goto_line(n - 1);
                     }
@@ -1189,21 +1796,14 @@ impl App {
                 }
             }
             // A plain path that exists opens directly.
-            let p = PathBuf::from(&query);
+            let p = PathBuf::from(query);
             if query.contains('/') && (p.is_file() || p.is_dir()) {
-                self.close_overlay(ctx);
                 self.open_path(&p, ctx);
                 return;
             }
         }
-        let picked = self
-            .overlay
-            .as_ref()
-            .and_then(|o| o.items.get(o.selected).cloned());
-        self.close_overlay(ctx);
-        if let Some(item) = picked {
-            let cmd = item.cmd.clone();
-            self.run(cmd, ctx);
+        if let Some(item) = selected.and_then(|id| overlay.candidates.get(id)) {
+            self.run(item.cmd.clone(), ctx);
         }
     }
 
@@ -1220,7 +1820,6 @@ impl App {
                         format!("{label}  ·  {group}")
                     },
                     detail: key.to_string(),
-                    score: 0,
                     cmd: c.clone(),
                 }
             })
@@ -1232,7 +1831,7 @@ impl App {
             return Vec::new();
         };
         let mut out = Vec::new();
-        let mut state = b.lang;
+        let mut state = crate::syntax::LexState::default();
         for (i, line) in b.lines().iter().enumerate() {
             let _ = crate::syntax::tokenize(line, b.lang, &mut state);
             let t = line.trim_end();
@@ -1269,7 +1868,6 @@ impl App {
                 out.push(Item {
                     label: t.to_string(),
                     detail: format!("line {}", i + 1),
-                    score: 0,
                     cmd: Cmd::GotoLineNum(i),
                 });
             }
@@ -1309,7 +1907,6 @@ impl App {
                         out.push(Item {
                             label: format!("{name}/"),
                             detail: rel.clone(),
-                            score: -2,
                             cmd: Cmd::OpenFolder(rel.clone()),
                         });
                         if depth < 2 {
@@ -1319,7 +1916,6 @@ impl App {
                         out.push(Item {
                             label: name,
                             detail: rel,
-                            score: 0,
                             cmd: Cmd::OpenPath(p.to_string_lossy().to_string()),
                         });
                     }
@@ -1336,7 +1932,6 @@ impl App {
             out.push(Item {
                 label: name,
                 detail: format!("recent {abs}"),
-                score: 1,
                 cmd: Cmd::OpenPath(abs),
             });
         }
@@ -1347,13 +1942,28 @@ impl App {
 
     /// Rebuild the flat side-bar listing: folders (expandable) then open files.
     pub fn refresh_side(&mut self) {
-        let open: Vec<bool> = self
-            .side_rows
-            .iter()
-            .filter(|r| r.dir && r.path.is_some())
-            .map(|r| r.open)
-            .collect();
         let mut rows: Vec<SideRow> = Vec::new();
+        let opened: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.buf.path.as_ref())
+            .collect();
+        if !opened.is_empty() {
+            rows.push(SideRow {
+                label: "OPEN FILES".to_owned(),
+                path: None,
+                depth: 0,
+                dir: false,
+                open: false,
+            });
+            rows.extend(opened.into_iter().map(|path| SideRow {
+                label: t_name(path),
+                path: Some(path.clone()),
+                depth: 1,
+                dir: false,
+                open: false,
+            }));
+        }
         if let Some(folder) = self.folder.clone() {
             let name = folder
                 .file_name()
@@ -1399,10 +2009,7 @@ impl App {
                         .file_name()
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    let is_open = open
-                        .get(rows.len() % open.len().max(1))
-                        .copied()
-                        .unwrap_or(depth == 0);
+                    let is_open = self.side_open_dirs.contains(&p);
                     rows.push(SideRow {
                         label: n,
                         path: Some(p.clone()),

@@ -16,52 +16,49 @@ use egui::text::{CCursor, LayoutJob, TextWrapping};
 use egui::{Color32, FontId, Galley, Pos2, Rect, TextFormat, Vec2};
 use std::sync::Arc;
 
-/// Lines laid out per frame beyond the visible ones.
-const MEASURE_BUDGET: usize = 512;
+const EXTRA_ROWS: usize = 24;
+const MAX_GLYPHS: usize = 4096;
 
-/// Everything that invalidates cached geometry.
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
     font_size: f32,
-    wrap_on: bool,
-    wrap_width: f32,
+    wrap: bool,
+    width: f32,
     tab_size: usize,
     lang: syntax::Lang,
     revision: u64,
     theme_dark: bool,
+    plain: bool,
 }
 
 struct Cell {
-    galley: Option<Arc<Galley>>,
-    rows: usize,
+    galley: Arc<Galley>,
+    column: usize,
+    columns: Option<Vec<usize>>,
+    len: usize,
 }
 
-/// Cached document geometry: one visual row of height `row_h` per wrapped row.
+struct WrapHeight {
+    rows: usize,
+    text: std::sync::Weak<str>,
+}
+
+/// The glyph cache is bounded by the viewport. Measured wrap heights are stored independently.
+#[derive(Default)]
 pub struct Doc {
-    key: Key,
+    key: Option<Key>,
     row_h: f32,
-    cells: Vec<Cell>,
-    /// Top y of each line, plus the total height at the end.
-    ys: Vec<f32>,
+    lines: usize,
+    cells: std::collections::BTreeMap<usize, Cell>,
+    extra_rows: std::collections::BTreeMap<usize, WrapHeight>,
+    row_offsets: Vec<(usize, usize)>,
     widest_col: usize,
+    hidden: Vec<std::ops::Range<usize>>,
+    lex_states: Vec<syntax::LexState>,
 }
 
 pub fn new_doc() -> Doc {
-    Doc {
-        key: Key {
-            font_size: -1.0,
-            wrap_on: false,
-            wrap_width: -1.0,
-            tab_size: 0,
-            lang: syntax::Lang::Plain,
-            revision: u64::MAX,
-            theme_dark: true,
-        },
-        row_h: 0.0,
-        cells: Vec::new(),
-        ys: Vec::new(),
-        widest_col: 0,
-    }
+    Doc::default()
 }
 
 impl Doc {
@@ -70,7 +67,7 @@ impl Doc {
     }
 
     pub fn total_height(&self) -> f32 {
-        self.ys.last().copied().unwrap_or(0.0).max(self.row_h)
+        self.y_of(self.lines).max(self.row_height())
     }
 
     pub fn widest_col(&self) -> usize {
@@ -78,130 +75,346 @@ impl Doc {
     }
 
     pub fn line_count(&self) -> usize {
-        self.cells.len()
+        self.lines
     }
 
-    /// Top y of a buffer line.
-    pub fn y_of(&self, line: usize) -> f32 {
-        self.ys.get(line).copied().unwrap_or_else(|| {
-            self.cells.len().min(line) as f32 * self.row_h
-        })
-    }
-
-    /// Last line whose top is above `y`.
-    pub fn line_at_y(&self, y: f32) -> usize {
-        match self.ys.binary_search_by(|v| v.partial_cmp(&y).unwrap_or(core::cmp::Ordering::Equal))
-        {
-            Ok(i) => i,
-            Err(0) => 0,
-            Err(i) => (i - 1).min(self.cells.len().saturating_sub(1)),
+    pub fn set_folds(&mut self, folds: &[std::ops::Range<usize>]) {
+        let mut hidden: Vec<std::ops::Range<usize>> = Vec::new();
+        for fold in folds {
+            if let Some(last) = hidden.last_mut().filter(|last| fold.start < last.end) {
+                last.end = last.end.max(fold.end);
+            } else {
+                hidden.push(fold.clone());
+            }
+        }
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.rebuild_offsets();
         }
     }
 
-    /// Rows of one line (1 when not laid out yet).
-    pub fn rows_of(&self, line: usize) -> usize {
-        self.cells
-            .get(line)
-            .map(|c| c.rows.max(1))
-            .unwrap_or(1)
+    pub fn y_of(&self, line: usize) -> f32 {
+        let hidden: usize = self
+            .hidden
+            .iter()
+            .take_while(|range| range.start < line)
+            .map(|range| range.end.min(line) - range.start)
+            .sum();
+        let index = self.row_offsets.partition_point(|&(at, _)| at < line);
+        let additional = self
+            .row_offsets
+            .get(index.wrapping_sub(1))
+            .map_or(0, |&(_, offset)| offset);
+        (line - hidden + additional) as f32 * self.row_height()
     }
 
-    /// Refresh the cache for this buffer and lay out the visible range.
+    pub fn line_at_y(&self, y: f32) -> usize {
+        if self.lines == 0 {
+            return (y.max(0.0) / self.row_height()) as usize;
+        }
+        let y = y.clamp(
+            0.0,
+            (self.total_height() - self.row_height() * 0.5).max(0.0),
+        );
+        let mut low = 0;
+        let mut high = self.lines;
+        while low + 1 < high {
+            let middle = (low + high) / 2;
+            if self.y_of(middle) <= y {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
+
+    fn hidden_at(&self, line: usize) -> Option<&std::ops::Range<usize>> {
+        let position = self.hidden.partition_point(|range| range.end <= line);
+        self.hidden
+            .get(position)
+            .filter(|range| range.contains(&line))
+    }
+
+    pub fn visible_lines(&self, y: f32, height: f32) -> Vec<usize> {
+        let mut lines = Vec::new();
+        let mut line = self.line_at_y(y);
+        let end = y + height;
+        while line < self.lines && (lines.is_empty() || self.y_of(line) < end) {
+            if let Some(hidden) = self.hidden_at(line) {
+                line = hidden.end;
+            } else {
+                lines.push(line);
+                line += 1;
+            }
+        }
+        lines
+    }
+
+    pub fn next_visible(&self, from: usize, dir: i32) -> usize {
+        let last = self.lines.saturating_sub(1);
+        let target = from.saturating_add_signed(dir as isize).min(last);
+        if let Some(hidden) = self.hidden_at(target) {
+            if dir < 0 {
+                hidden.start - 1
+            } else if hidden.end <= last {
+                hidden.end
+            } else {
+                from
+            }
+        } else {
+            target
+        }
+    }
+
+    pub fn rows_of(&self, line: usize) -> usize {
+        self.extra_rows
+            .get(&line)
+            .map_or(1, |height| height.rows + 1)
+    }
+
+    fn rebuild_offsets(&mut self) {
+        let mut total = 0;
+        self.row_offsets = self
+            .extra_rows
+            .iter()
+            .filter(|(line, _)| self.hidden_at(**line).is_none())
+            .map(|(&line, height)| {
+                total += height.rows;
+                (line, total)
+            })
+            .collect();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
         buf: &Buffer,
         ctx: &egui::Context,
-        pal: &Palette,
-        font_id: &FontId,
-        glyph_w: f32,
-        row_h: f32,
-        wrap_on: bool,
-        wrap_width: f32,
-        first: usize,
-        last: usize,
+        palette: &Palette,
+        font: &FontId,
+        glyph_width: f32,
+        row_height: f32,
+        wrap: bool,
+        width: f32,
+        plain: bool,
+        scroll: Vec2,
+        height: f32,
     ) {
         let key = Key {
-            font_size: font_id.size,
-            wrap_on,
-            wrap_width,
+            font_size: font.size,
+            wrap,
+            width,
             tab_size: buf.tab_size,
             lang: buf.lang,
             revision: buf.revision,
-            theme_dark: pal.appearance == crate::theme::Scheme::Dark,
+            theme_dark: palette.appearance == crate::theme::Scheme::Dark,
+            plain,
         };
-        if self.key != key {
-            self.key = key;
+        if self.key != Some(key) {
+            let lex_unchanged = self
+                .key
+                .is_some_and(|old| old.revision == key.revision && old.lang == key.lang);
+            if !lex_unchanged {
+                self.lex_states.clear();
+            }
+            let previous = self.key.replace(key);
             self.cells.clear();
+            if let Some(old) = previous {
+                if (Key {
+                    revision: key.revision,
+                    ..old
+                }) == key
+                {
+                    self.extra_rows.retain(|line, height| {
+                        buf.lines().get(*line).is_some_and(|text| {
+                            std::ptr::addr_eq(height.text.as_ptr(), Arc::as_ptr(text))
+                                && height.text.strong_count() > 0
+                        })
+                    });
+                } else {
+                    self.extra_rows.clear();
+                }
+            }
+            self.rebuild_offsets();
             self.widest_col = 0;
         }
-        self.row_h = row_h;
-        let n = buf.lines.len();
-        self.cells.resize_with(n, || Cell {
-            galley: None,
-            rows: 1,
-        });
-
-        // visible lines first
-        for i in first.min(n)..last.min(n) {
-            self.measure(buf, ctx, pal, font_id, glyph_w, wrap_on, wrap_width, i);
+        self.row_h = row_height;
+        self.lines = buf.lines().len();
+        let mut changed = false;
+        let initial_line = if self.cells.is_empty() && self.row_offsets.is_empty() {
+            (scroll.y / self.row_height()) as usize
+        } else {
+            self.line_at_y(scroll.y)
+        };
+        let visible = self.visible_lines(scroll.y, height + EXTRA_ROWS as f32 * row_height);
+        if let (Some(&first), Some(&last)) = (visible.first(), visible.last()) {
+            self.cells
+                .retain(|line, _| (first.saturating_sub(EXTRA_ROWS)..=last).contains(line));
         }
-        // then a budget of the rest, so scrolling into unmeasured areas works
-        let mut made = 0usize;
-        let mut next = last.min(n);
-        while made < MEASURE_BUDGET && next < n {
-            if self.cells[next].galley.is_some() {
-                next += 1;
+        for line in visible {
+            let text = buf.line_text(line);
+            let long = text.len() > MAX_GLYPHS;
+            let clip = long && !wrap;
+            let column = if clip {
+                ((scroll.x / glyph_width.max(1.0)) as usize)
+                    .saturating_sub(8)
+                    .min(buf.line_len(line))
+            } else {
+                0
+            };
+            if self
+                .cells
+                .get(&line)
+                .is_some_and(|cell| cell.column == column)
+            {
                 continue;
             }
-            self.measure(buf, ctx, pal, font_id, glyph_w, wrap_on, wrap_width, next);
-            next += 1;
-            made += 1;
+            let display = if long {
+                line_slice(text, column, MAX_GLYPHS)
+            } else {
+                text
+            };
+            let len = display.chars().count();
+            let state = if plain || long || buf.lang == syntax::Lang::Plain {
+                syntax::LexState::default()
+            } else {
+                self.state_at(buf, line)
+            };
+            let mut job = style_job_text(
+                display,
+                if plain || long {
+                    syntax::Lang::Plain
+                } else {
+                    buf.lang
+                },
+                state,
+                palette,
+                font,
+                glyph_width,
+                buf.tab_size,
+            );
+            job.wrap = wrap_setting(wrap && !long, width);
+            let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+            if !wrap || long {
+                self.widest_col = self.widest_col.max(if clip {
+                    buf.line_len(line)
+                } else {
+                    (galley.size().x / glyph_width.max(0.01)).ceil() as usize
+                });
+            }
+            let extra = galley.rows.len().saturating_sub(1);
+            if extra > 0 {
+                let text = Arc::downgrade(&buf.lines()[line]);
+                let previous = self
+                    .extra_rows
+                    .insert(line, WrapHeight { rows: extra, text });
+                changed |= previous.is_none_or(|height| height.rows != extra);
+            } else {
+                changed |= self.extra_rows.remove(&line).is_some();
+            }
+            let columns = display.contains('\t').then(|| {
+                let mut offset = 0;
+                std::iter::once(0)
+                    .chain(display.chars().map(|ch| {
+                        offset += if ch == '\t' {
+                            buf.tab_size.clamp(1, 64)
+                        } else {
+                            1
+                        };
+                        offset
+                    }))
+                    .collect()
+            });
+            self.cells.insert(
+                line,
+                Cell {
+                    galley,
+                    column,
+                    columns,
+                    len,
+                },
+            );
         }
-
-        // cumulative tops
-        self.ys.clear();
-        self.ys.reserve(n + 1);
-        let mut y = 0.0f32;
-        for c in self.cells.iter() {
-            self.ys.push(y);
-            y += c.rows.max(1) as f32 * row_h;
-        }
-        self.ys.push(y);
-    }
-
-    fn measure(
-        &mut self,
-        buf: &Buffer,
-        ctx: &egui::Context,
-        pal: &Palette,
-        font_id: &FontId,
-        glyph_w: f32,
-        wrap_on: bool,
-        wrap_width: f32,
-        i: usize,
-    ) {
-        if i >= self.cells.len() || self.cells[i].galley.is_some() {
-            return;
-        }
-        let g = layout_line(buf, i, ctx, pal, font_id, glyph_w, wrap_on, wrap_width);
-        let rows = g.rows.len().max(1);
-        if !wrap_on {
-            let cols = (g.size().x / glyph_w.max(0.01)).ceil() as usize;
-            if cols > self.widest_col {
-                self.widest_col = cols;
+        if changed {
+            self.rebuild_offsets();
+            let now = self.line_at_y(scroll.y);
+            if now < initial_line && !self.cells.contains_key(&now) {
+                ctx.request_repaint();
             }
         }
-        self.cells[i] = Cell {
-            galley: Some(g),
-            rows,
-        };
     }
 
-    /// The laid-out line, if it has been measured.
-    pub fn galley(&self, line: usize) -> Option<&Arc<Galley>> {
-        self.cells.get(line).and_then(|c| c.galley.as_ref())
+    fn state_at(&mut self, buffer: &Buffer, line: usize) -> syntax::LexState {
+        if self.lex_states.is_empty() {
+            self.lex_states.push(syntax::LexState::default());
+        }
+        while self.lex_states.len() <= line {
+            let prior = self.lex_states.len() - 1;
+            let mut state = self.lex_states[prior].clone();
+            syntax::advance_state(buffer.line_text(prior), buffer.lang, &mut state);
+            self.lex_states.push(state);
+        }
+        self.lex_states[line].clone()
     }
+
+    pub fn galley(&self, line: usize) -> Option<&Arc<Galley>> {
+        self.cells.get(&line).map(|cell| &cell.galley)
+    }
+
+    pub fn column_offset(&self, line: usize) -> usize {
+        self.cells.get(&line).map_or(0, |cell| cell.column)
+    }
+
+    pub fn visible_columns(&self, line: usize) -> std::ops::Range<usize> {
+        self.cells
+            .get(&line)
+            .map_or(0..0, |cell| cell.column..cell.column + cell.len)
+    }
+
+    pub fn galley_column(&self, line: usize, column: usize) -> usize {
+        let Some(cell) = self.cells.get(&line) else {
+            return column;
+        };
+        let local = column.saturating_sub(cell.column).min(cell.len);
+        cell.columns.as_ref().map_or(local, |cols| cols[local])
+    }
+
+    pub fn buffer_column(&self, line: usize, rendered: usize) -> usize {
+        let Some(cell) = self.cells.get(&line) else {
+            return rendered;
+        };
+        let local = if let Some(cols) = &cell.columns {
+            match cols.binary_search(&rendered) {
+                Ok(exact) => exact,
+                Err(after) if after == cols.len() => cell.len,
+                Err(after) => {
+                    let before = after - 1;
+                    if rendered - cols[before] < cols[after] - rendered {
+                        before
+                    } else {
+                        after
+                    }
+                }
+            }
+        } else {
+            rendered.min(cell.len)
+        };
+        cell.column + local
+    }
+}
+
+fn line_slice(text: &str, start: usize, count: usize) -> &str {
+    let end = start.saturating_add(count).min(text.len());
+    if text.as_bytes()[..end].is_ascii() {
+        return &text[start.min(end)..end];
+    }
+    let mut indices = text.char_indices();
+    let first = indices.nth(start).map_or(text.len(), |(byte, _)| byte);
+    let last = indices
+        .nth(count.saturating_sub(1))
+        .map_or(text.len(), |(byte, _)| byte);
+    &text[first..last]
 }
 
 /// Monospace advance width at this font size.
@@ -223,12 +436,22 @@ pub fn text_row_height(ctx: &egui::Context, font_id: &FontId) -> f32 {
 
 /// Style one buffer line (syntax colours, tabs as spaces) into a layout job.
 /// The lexer reports character offsets; so does the galley.
-pub fn style_job(buf: &Buffer, line: usize, pal: &Palette, font_id: &FontId, glyph_w: f32) -> LayoutJob {
-    let text = buf.line_text(line);
-    let mut state = buf.lang;
+fn style_job_text(
+    text: &str,
+    lang: syntax::Lang,
+    mut state: syntax::LexState,
+    pal: &Palette,
+    font_id: &FontId,
+    glyph_w: f32,
+    tab_size: usize,
+) -> LayoutJob {
+    let tab_w = tab_size.max(1) as f32 * glyph_w;
+    let toks = if lang == syntax::Lang::Plain {
+        Vec::new()
+    } else {
+        syntax::tokenize(text, lang, &mut state)
+    };
     let chars: Vec<char> = text.chars().collect();
-    let toks = syntax::tokenize(text, buf.lang, &mut state);
-    let tab_w = buf.tab_size.max(1) as f32 * glyph_w;
     let mut job = LayoutJob {
         text: String::new(),
         ..Default::default()
@@ -313,22 +536,6 @@ pub fn wrap_setting(wrap_on: bool, width: f32) -> TextWrapping {
     }
 }
 
-pub fn layout_line(
-    buf: &Buffer,
-    line: usize,
-    ctx: &egui::Context,
-    pal: &Palette,
-    font_id: &FontId,
-    glyph_w: f32,
-    wrap_on: bool,
-    wrap_width: f32,
-) -> Arc<Galley> {
-    let mut job = style_job(buf, line, pal, font_id, glyph_w);
-    job.wrap = wrap_setting(wrap_on, wrap_width);
-    ctx.fonts_mut(|f| f.layout_job(job))
-}
-
-/// Character column of a pixel offset inside a laid-out line.
 pub fn column_at(g: &Galley, dx: f32, dy: f32) -> usize {
     g.cursor_from_pos(Vec2::new(dx, dy)).index.0
 }
@@ -401,3 +608,38 @@ pub fn rows_of_line(g: &Galley) -> usize {
 }
 
 pub const ATLAS_MAX_SIDE: usize = 2048;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefs::Settings;
+
+    #[test]
+    fn wrap_geometry_and_tab_columns_stay_in_document_coordinates() {
+        let settings = Settings::default();
+        let buffer = Buffer::from_text("\talpha beta gamma delta epsilon\nsecond", &settings);
+        let context = egui::Context::default();
+        let palette = Palette::new(crate::theme::Scheme::Dark);
+        let font = FontId::monospace(14.0);
+        let mut document = new_doc();
+        context
+            .run_ui(egui::RawInput::default(), |_| {
+                let advance = glyph_width(&context, &font);
+                let row = text_row_height(&context, &font);
+                document.sync(
+                    &buffer, &context, &palette, &font, advance, row, true, advance * 12.0,
+                    false, Vec2::ZERO, 400.0,
+                );
+                assert!(document.rows_of(0) > 1);
+                assert_eq!(document.line_at_y(document.y_of(1) + row * 0.5), 1);
+                assert_eq!(document.galley_column(0, 1), 4);
+                assert_eq!(document.buffer_column(0, 4), 1);
+                let galley = document.galley(0).unwrap();
+                let column = document.galley_column(0, 19);
+                let rect = caret_rect(galley, column, row);
+                let snapped = column_at(galley, rect.left() - 0.01, rect.center().y);
+                assert_eq!(document.buffer_column(0, snapped), 19);
+            })
+            .drop_without_applying_deltas();
+    }
+}

@@ -1,0 +1,349 @@
+use crate::buffer::{Pt, Region};
+use regex::{Regex, RegexBuilder};
+use std::ops::Range;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver},
+    Arc,
+};
+
+const MATCH_LIMIT: usize = 100_000;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Query {
+    pub text: String,
+    pub regex: bool,
+    pub case: bool,
+    pub word: bool,
+}
+
+impl Query {
+    pub fn compile(&self) -> Result<Regex, regex::Error> {
+        let mut pattern = if self.regex {
+            self.text.clone()
+        } else {
+            regex::escape(&self.text)
+        };
+        if self.word {
+            pattern = format!(r"\b(?:{pattern})\b");
+        }
+        RegexBuilder::new(&pattern)
+            .case_insensitive(!self.case)
+            .multi_line(true)
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Key {
+    pub tab: u64,
+    pub revision: u64,
+    pub query: Query,
+}
+
+pub struct Match {
+    pub region: Region,
+    bytes: Range<usize>,
+}
+
+pub struct Matches {
+    pub items: Vec<Match>,
+    pub limited: bool,
+    text: String,
+    regex: Regex,
+}
+
+impl Matches {
+    pub fn replacement(
+        &self,
+        hit: &Match,
+        pattern: &str,
+        regex: bool,
+        preserve_case: bool,
+    ) -> String {
+        if regex {
+            let mut output = String::new();
+            if let Some(captures) = self.regex.captures_at(&self.text, hit.bytes.start) {
+                captures.expand(pattern, &mut output);
+            }
+            output
+        } else if preserve_case {
+            match_case(&self.text[hit.bytes.clone()], pattern)
+        } else {
+            pattern.to_owned()
+        }
+    }
+}
+
+fn match_case(source: &str, replacement: &str) -> String {
+    let mut letters = source
+        .chars()
+        .filter(|c| c.is_uppercase() || c.is_lowercase());
+    let Some(first) = letters.next() else {
+        return replacement.to_owned();
+    };
+    let tail: Vec<_> = letters.collect();
+    if first.is_uppercase() && tail.iter().all(|c| c.is_uppercase()) {
+        replacement.to_uppercase()
+    } else if first.is_lowercase() && tail.iter().all(|c| c.is_lowercase()) {
+        replacement.to_lowercase()
+    } else if first.is_uppercase() && tail.iter().all(|c| c.is_lowercase()) {
+        let mut chars = replacement.chars();
+        chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .chain(chars.flat_map(char::to_lowercase))
+            .collect()
+    } else {
+        replacement.to_owned()
+    }
+}
+
+fn matches(
+    lines: impl IntoIterator<Item = impl AsRef<str>>,
+    query: &Query,
+    cancel: &AtomicBool,
+) -> Result<Option<Matches>, regex::Error> {
+    let regex = query.compile()?;
+    let mut text = String::new();
+    let mut starts = Vec::new();
+    for line in lines {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if !starts.is_empty() {
+            text.push('\n');
+        }
+        starts.push(text.len());
+        text.push_str(line.as_ref());
+    }
+    let mut items = Vec::new();
+    let mut previous = (0, Pt::default());
+    let mut position = |byte: usize| {
+        let line = starts
+            .partition_point(|start| *start <= byte)
+            .saturating_sub(1);
+        let col = if line == previous.1.line {
+            previous.1.col + text[previous.0..byte].chars().count()
+        } else {
+            text[starts[line]..byte].chars().count()
+        };
+        let point = Pt::new(line, col);
+        previous = (byte, point);
+        point
+    };
+    let mut limited = false;
+    for hit in regex.find_iter(&text) {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        if items.len() == MATCH_LIMIT {
+            limited = true;
+            break;
+        }
+        let region = Region::sel(position(hit.start()), position(hit.end()));
+        items.push(Match {
+            region,
+            bytes: hit.range(),
+        });
+    }
+    Ok(Some(Matches {
+        items,
+        limited,
+        text,
+        regex,
+    }))
+}
+
+type Outcome = Result<Option<Matches>, regex::Error>;
+
+struct Worker {
+    stop: Arc<AtomicBool>,
+    result: Receiver<Outcome>,
+}
+
+struct Request {
+    lines: crate::buffer::Lines,
+    query: Query,
+    ctx: egui::Context,
+}
+
+#[derive(Default)]
+pub struct Search {
+    pub key: Option<Key>,
+    pub matches: Option<Matches>,
+    pub error: Option<String>,
+    pub index: Option<usize>,
+    pub cancelled: bool,
+    worker: Option<Worker>,
+    pending: Option<Request>,
+}
+
+impl Search {
+    pub fn start(&mut self, key: Key, buffer: &crate::buffer::Buffer, ctx: &egui::Context) {
+        self.cancel();
+        self.cancelled = false;
+        self.key = Some(key.clone());
+        self.matches = None;
+        self.index = None;
+        self.error = None;
+        if key.query.text.is_empty() {
+            return;
+        }
+        if buffer.lines().len() < 4096 && buffer.lines().iter().all(|line| line.len() < 1024) {
+            self.store(matches(
+                buffer.lines().iter(),
+                &key.query,
+                &AtomicBool::new(false),
+            ));
+            return;
+        }
+        self.pending = Some(Request {
+            lines: buffer.lines().clone(),
+            query: key.query,
+            ctx: ctx.clone(),
+        });
+        self.start_pending();
+    }
+
+    fn start_pending(&mut self) {
+        if self.worker.is_some() {
+            return;
+        }
+        let Some(request) = self.pending.take() else {
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let token = Arc::clone(&stop);
+        let (send, result) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let result = matches(request.lines.iter(), &request.query, &token);
+            let _ = send.send(result);
+            request.ctx.request_repaint();
+        });
+        self.worker = Some(Worker { stop, result });
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancelled = self.is_running();
+        self.pending = None;
+        if let Some(worker) = &self.worker {
+            worker.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.pending.is_some()
+            || self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.stop.load(Ordering::Relaxed))
+    }
+
+    pub fn poll(&mut self) {
+        let Some(worker) = &self.worker else { return };
+        let result = worker.result.try_recv();
+        if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+            return;
+        }
+        if !worker.stop.load(Ordering::Relaxed) {
+            match result {
+                Ok(result) => self.store(result),
+                Err(_) => self.error = Some("Search worker stopped".to_owned()),
+            }
+        }
+        self.worker = None;
+        self.start_pending();
+    }
+
+    fn store(&mut self, result: Result<Option<Matches>, regex::Error>) {
+        match result {
+            Ok(results) => self.matches = results,
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regex_captures_and_zero_width_matches_map_to_document_positions() {
+        let query = Query {
+            text: "^(?P<key>\\p{L}+):\\n(\\w+)$".into(),
+            regex: true,
+            case: true,
+            word: false,
+        };
+        let results = matches(
+            ["键:", "value", "键:", "other"],
+            &query,
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(results.items.len(), 2);
+        let first = &results.items[0];
+        assert_eq!(first.region.range(), Pt::new(0, 0)..Pt::new(1, 5));
+        assert_eq!(
+            results.replacement(first, "$key=$2", true, false),
+            "键=value"
+        );
+
+        let query = Query {
+            text: "$".into(),
+            ..query
+        };
+        let results = matches(["e\u{301}", "👩‍🔬"], &query, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            results
+                .items
+                .iter()
+                .map(|hit| hit.region.head)
+                .collect::<Vec<_>>(),
+            [Pt::new(0, 2), Pt::new(1, 3)]
+        );
+    }
+
+    #[test]
+    fn invalid_regex_reports_an_error_and_cancelled_search_has_no_results() {
+        let query = Query {
+            text: "[".into(),
+            regex: true,
+            case: true,
+            word: false,
+        };
+        assert!(matches(["line"], &query, &AtomicBool::new(false)).is_err());
+        let query = Query {
+            text: "line".into(),
+            ..query
+        };
+        assert!(matches(["line"], &query, &AtomicBool::new(true))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn literal_search_includes_all_lines_and_counts_eof_once() {
+        let token = AtomicBool::new(false);
+        let query = Query {
+            text: "x".into(),
+            regex: false,
+            case: true,
+            word: false,
+        };
+        let count = |lines| matches(lines, &query, &token).unwrap().unwrap().items.len();
+        assert_eq!(count(["x ax bx cx", "x"]), 5);
+        assert_eq!(count(["first", "x"]), 1);
+    }
+}

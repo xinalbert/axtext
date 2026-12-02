@@ -2,7 +2,8 @@
 
 Target studied: `/Applications/Sublime Text.app` (build 4152, `sublime_text` Mach-O universal
 binary, sha256 `29c0478e…22997`), plus its read-only resource packages.
-Everything below was read from files or from the binary's code — nothing was run.
+The reference values below come from files and binary inspection. Entries citing
+axtext source describe the current implementation.
 See the [machine-readable values](mechanics.json).
 
 ## 1. Look — colours
@@ -82,8 +83,9 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | Scroll speed | 1.0 | `Preferences.sublime-settings:250` |
 | `overlay_scroll_bars` (macOS) | `enabled` | `Preferences (OSX).sublime-settings:6` |
 | `gpu_window` (macOS) | false | `Preferences (OSX).sublime-settings:5` |
-| Window default size | 1100 × 700 | estimated — no default window size found in the resources or the binary's settings keys (`panel_height`, `status_bar_height`, `minimap_width` are absent as settings; grep over the whole 32 MB binary found none). |
-| Minimap width | 10 % of the viewport, clamped | estimated (derived from the above scale rule; no explicit width in the theme) |
+| Window default size | 1100 × 700 logical points | axtext default in `src/prefs.rs` and `src/main.rs`. The initial reference value was estimated. |
+| Minimap width | 90 logical points when available | `MINIMAP_W` in `src/ui.rs`. The minimap is hidden when the editor area is at most 360 points wide or uses the simplified layout. |
+| Editor scrollbar track | 10 logical points | `src/view.rs` editor layout |
 
 ## 3. Behaviour
 
@@ -92,8 +94,8 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | Word wrap | `auto` | `Preferences.sublime-settings:80` |
 | `wrap_width` | 0 (= use the margin) | `Preferences.sublime-settings:83` |
 | `word_wrap_at_preceding_space` | false | `Preferences.sublime-settings:91` |
-| Line-ending conversion | `true` (LF on macOS) | `Preferences.sublime-settings:103`; `Default (OSX).sublime-settings:8` |
-| Default encoding | `UTF-8` | `Preferences.sublime-settings:96` |
+| Line endings | LF for new buffers by default. Opened files retain their separators, including mixed endings. Explicit conversion and matching EditorConfig rules can change them. | `src/buffer.rs` and `src/editorconfig.rs` |
+| Default encoding | UTF-8. A Unicode BOM takes precedence on open. GBK and BOM-less UTF-16 can be chosen explicitly. | `src/file_io.rs` and `src/prefs.rs` |
 | Detect indent | true | `Preferences.sublime-settings:121` |
 | Trim trailing whitespace on save | false | `Preferences.sublime-settings:64` |
 | Ensure newline at EOF on save | false | `Preferences.sublime-settings:71` |
@@ -105,8 +107,22 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | `incremental_find_delay` | 0.2 s | `Preferences.sublime-settings:217` |
 | Multi-caret: add next occurrence | `Cmd+D`, word-scoped | keymap `find_under_expand`, `Default (OSX).sublime-keymap:42` |
 | `find_selected_text` | true | `Preferences.sublime-settings:244` |
-| Save | asynchronous, no confirmation needed | keymap `async_save`, `super+s` |
-| Hot exit | true | `Preferences.sublime-settings:229` |
+| Save | Atomic replacement. Large documents save in the background. A changed file or existing Save As target requires confirmation. | `src/file_io.rs` and `src/commands.rs` |
+| Recovery | Enabled by default. Checkpoint unsaved buffers every 2 seconds and restore available drafts on startup without file arguments. | `hot_exit` in `src/prefs.rs`, `src/ui.rs` and `src/session.rs` |
+| Large file opening | Background from 8 MiB. Read-only paged preview from 1 GiB with 1 MiB pages. | `src/loading.rs` and `src/file_io.rs` |
+
+### 3b. Input method (observed in the executable)
+
+The main binary names the whole macOS text-input client set —
+`insertText:replacementRange:`, `setMarkedText:selectedRange:replacementRange:`,
+`hasMarkedText`, `markedRange`, `unmarkText`, `discardMarkedText` — so
+input-method composition (Pinyin, Kana …) shows as marked text inline at the
+caret and commits as one unit. The rebuild matches this: it claims the input
+method for the text area (egui `output.ime`, which the integration turns into
+`set_ime_allowed(true)`), paints the in-progress text underlined at the caret,
+commits it as a single undo group, and appends a system CJK font so Han glyphs
+render instead of blank boxes (`src/ui.rs` install_fonts + IME claim,
+`src/view.rs` preedit paint).
 
 ## 4. Keybindings reproduced (macOS "super" = Cmd, "primary" = Ctrl)
 
@@ -127,9 +143,6 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `f5` toggle_record · `f6` toggle_preserve_case · `f4` next result · `primary+\`` show_panel console ·
 `super+shift+up/down` select_line (up/down variants) · `primary+shift+d` duplicate_line (linux-style).
 
-## 5. Not rebuilt (out of scope for this version)
+## 5. Current implementation coverage
 
-Python plugin host (`_ssl`/`_cffi_backend`/`.pyd` runtime in `Contents/Libraries/`), the
-`Default.*.sublime-macro` macro engine beyond the handful baked in above, project files /
-folder indexing / "Find in Files", VCS gutter, `vintage` (vim) mode, remote/SFTP, auto-updater,
-the console (`sublime` API), the colour/indent guide layers of the theme, and IME composition.
+The command palette and input routing live in `src/cmd.rs` and `src/ui.rs`. Alt-click adds a caret, Alt+Shift-drag selects columns, and Ctrl+Tab switches documents. The editor supports IME preedit and commits, indentation guides, and basic folding for code blocks. The Python plugin host, general macro engine, Find in Files, LSP, VCS integration, vim mode, remote editing, and auto-updating remain outside the current implementation.

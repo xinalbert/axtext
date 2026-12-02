@@ -1,12 +1,14 @@
 # axtext
 
 axtext is a multi-tab desktop text editor written in Rust with eframe and egui.
-It supports multi-caret editing, search and replace, and syntax highlighting.
+It supports multi-caret editing, regex search and replace, code folding, and syntax highlighting.
 
 ## Quick start
 
-The egui dependencies require Rust 1.95 or newer. From the repository root, run
-the editor or its unit tests with the checked-in Cargo lockfile.
+The egui dependencies require Rust 1.95 or newer. Keep the
+`axeguiponent` repository in
+`../axeguiponent` alongside this checkout. It provides the tab bar, command
+palette and status bar. Run these commands from the axtext repository root.
 
 ```sh
 cargo run --locked
@@ -30,6 +32,15 @@ The editor loads an available system monospace font such as Menlo on macOS.
 The layout metrics, colors and keybindings are documented in the
 [editor mechanics](MECHANICS.md) and [machine-readable values](mechanics.json).
 
+## Files and recovery
+
+- Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
+- The editor detects UTF-8 and Unicode BOMs. Choose GBK or a BOM-less UTF-16 encoding explicitly when necessary. Saving preserves the existing line endings, including mixed endings, unless you select a conversion or a matching `.editorconfig` specifies an ending.
+- Saves replace the destination atomically. An existing Save As target or a change on disk requires confirmation. Unsaved tabs can be saved, discarded, or kept open when you close them. On startup without file arguments, the editor restores available recovery drafts.
+- Files starting at 8 MiB open and save in the background. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
+
+In Find and Replace, enable `.*` for regex, and use `$1` or `$name` for capture groups in replacement text. Alt-click adds or removes a caret. Alt+Shift-drag selects columns across lines. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
@@ -43,6 +54,8 @@ The layout metrics, colors and keybindings are documented in the
 | ⌘P / ⌘⇧P / Ctrl G / ⌘R | Go to file, open the command palette, go to line or go to symbol |
 | ⌘K ⌘B | Toggle the sidebar |
 | Ctrl + backtick | Open the command console |
+| Ctrl + Tab / Ctrl + Shift + Tab | Switch tabs on macOS, Windows, and Linux |
+| Ctrl + H / Ctrl + G / Ctrl + Home or End | Replace, go to line, or jump to the document boundary on Windows and Linux |
 
 The command definitions live in [src/cmd.rs](src/cmd.rs).
 
@@ -55,6 +68,8 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/view.rs` | Editor and panel layout |
 | `src/buffer.rs` | Text model, multi-caret edits and undo |
 | `src/cmd.rs` and `src/commands.rs` | Command and input types, dispatch, file operations and find/replace |
+| `src/file_io.rs`, `src/loading.rs` and `src/editorconfig.rs` | File format preservation, atomic writes, background opening and EditorConfig rules |
+| `src/search.rs` and `src/code.rs` | Search jobs, folding and bracket handling |
 | `src/paint.rs` | Glyph layout, soft wrapping and hit testing |
 | `src/theme.rs` and `src/syntax.rs` | Palette, layout metrics and syntax highlighting |
 | `src/prefs.rs` and `src/session.rs` | Settings and session persistence |
