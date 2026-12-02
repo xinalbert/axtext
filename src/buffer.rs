@@ -54,12 +54,20 @@ impl Region {
     }
 }
 
+/// Identifies a text revision within one incarnation of an editor tab.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DocumentVersion {
+    pub tab: u64,
+    pub generation: u64,
+    pub revision: u64,
+}
+
 #[derive(Clone, Debug)]
-pub struct Snapshot {
-    pub lines: Lines,
-    pub regions: Vec<Region>,
-    pub scroll: f32,
-    pub scroll_x: f32,
+struct Snapshot {
+    lines: Lines,
+    regions: Vec<Region>,
+    scroll: f32,
+    scroll_x: f32,
     format: Format,
     version: u64,
 }
@@ -71,12 +79,12 @@ pub struct SaveResult {
     rules: crate::editorconfig::Rules,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Buffer {
     pub path: Option<std::path::PathBuf>,
-    pub lines: Lines,
-    /// Carets and selections, head-first for drawing. Always non-empty.
-    pub regions: Vec<Region>,
+    lines: Lines,
+    /// At least one selection for each editable document.
+    regions: Vec<Region>,
     pub scroll_y: f32,
     pub scroll_x: f32,
     pub dirty: bool,
@@ -96,19 +104,39 @@ pub struct Buffer {
     /// Set when the buffer is created so the window can scroll to it later.
     pub reveal: Option<Pt>,
     /// Bumped by every text change so the wrap cache knows to re-measure.
-    pub revision: u64,
+    revision: u64,
     version: u64,
     saved_version: u64,
     estimated_bytes: usize,
 }
 
 impl Buffer {
-    pub fn empty() -> Self {
-        Buffer {
-            lines: std::iter::once(Arc::from("")).collect(),
-            regions: vec![Region::caret(Pt::new(0, 0))],
+    fn with_lines(lines: Lines) -> Self {
+        Self {
+            path: None,
+            lines,
+            regions: vec![Region::caret(Pt::default())],
+            scroll_y: 0.0,
+            scroll_x: 0.0,
+            dirty: false,
             lang: Lang::Plain,
-            ..Default::default()
+            tab_size: 0,
+            indent_size: 0,
+            translate_tabs_to_spaces: false,
+            format: Format::default(),
+            read_only: false,
+            disk_stamp: None,
+            #[cfg(test)]
+            background_save: false,
+            fast_layout: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit_ms: 0.0,
+            reveal: None,
+            revision: 0,
+            version: 0,
+            saved_version: 0,
+            estimated_bytes: 0,
         }
     }
 
@@ -117,7 +145,7 @@ impl Buffer {
     }
 
     pub fn untitled(settings: &Settings) -> Self {
-        let mut b = Buffer::empty();
+        let mut b = Self::with_lines(std::iter::once(Arc::from("")).collect());
         b.apply_settings(settings);
         b.format.ending = LineEnding::from_setting(&settings.default_line_ending);
         b.format.encoding = Encoding::from_setting(&settings.fallback_encoding);
@@ -135,18 +163,11 @@ impl Buffer {
         let fast_layout = text.len() >= crate::loading::BACKGROUND_BYTES as usize
             || lines.len() > 100_000
             || lines.iter().any(|line| line.len() > 4096);
-        let mut b = Buffer {
-            lines,
-            fast_layout,
-            estimated_bytes: text.len(),
-            format: Format {
-                ending: first,
-                mixed_endings,
-                ..Format::default()
-            },
-            regions: vec![Region::caret(Pt::new(0, 0))],
-            ..Default::default()
-        };
+        let mut b = Self::with_lines(lines);
+        b.fast_layout = fast_layout;
+        b.estimated_bytes = text.len();
+        b.format.ending = first;
+        b.format.mixed_endings = mixed_endings;
         b.apply_settings(settings);
         b
     }
@@ -341,6 +362,14 @@ impl Buffer {
         &self.lines
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
     /// The moving end of the last selection.
     pub fn head(&self) -> Pt {
         self.regions.last().map(|r| r.head).unwrap_or(Pt::new(0, 0))
@@ -442,7 +471,7 @@ impl Buffer {
     }
 
     /// Public replacement of a position range with `with` (may contain newlines).
-    pub fn replace_range(&mut self, r: Range<Pt>, with: &str, now_ms: f64) {
+    fn replace_range(&mut self, r: Range<Pt>, with: &str, now_ms: f64) {
         self.replace_ranges([(r, with)], now_ms);
     }
 
@@ -496,12 +525,6 @@ impl Buffer {
         }
         ranges.sort_by(|a, b| b.start.cmp(&a.start));
         self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
-    }
-
-    /// Number of characters in the buffer (status bar / stats).
-    pub fn char_count(&self) -> usize {
-        self.lines.iter().map(|l| l.chars().count()).count() * 0
-            + self.lines.iter().map(|l| l.chars().count()).sum::<usize>()
     }
 
     fn remove_line(&mut self, line: usize, separator: usize) -> Arc<str> {
@@ -578,7 +601,7 @@ impl Buffer {
 
     /// Call before a mutation. `now_ms` groups consecutive edits into one undo
     /// step while the user keeps typing.
-    pub fn begin_edit(&mut self, now_ms: f64, force_new: bool) {
+    fn begin_edit(&mut self, now_ms: f64, force_new: bool) {
         // Any edit invalidates the cached wrap geometry (see `paint::Doc`).
         let group = !force_new
             && (now_ms - self.last_edit_ms) < TRANSACTION_GROUP_MS
@@ -646,8 +669,8 @@ impl Buffer {
         }
     }
 
-    /// Normalize: sort by head, drop duplicates, clamp.
-    pub fn normalize(&mut self) {
+    /// Clamp selections, order them by range, and merge overlapping ranges.
+    fn normalize(&mut self) {
         let mut regions: Vec<_> = self
             .regions
             .iter()
@@ -681,6 +704,41 @@ impl Buffer {
     pub fn set_single_caret(&mut self, p: Pt) {
         let p = self.clamp(p);
         self.regions = vec![Region::caret(p)];
+    }
+
+    pub fn set_regions(&mut self, regions: Vec<Region>) {
+        self.regions = regions;
+        self.normalize();
+    }
+
+    pub fn extend_selection(&mut self, head: Pt) {
+        if let Some(region) = self.regions.last_mut() {
+            region.head = head;
+        }
+        self.normalize();
+    }
+
+    pub fn set_selection_anchor(&mut self, anchor: Pt) {
+        if let Some(region) = self.regions.last_mut() {
+            region.anchor = anchor;
+        }
+        self.normalize();
+    }
+
+    pub fn toggle_caret(&mut self, point: Pt) {
+        let point = self.clamp(point);
+        if let Some(index) = self
+            .regions
+            .iter()
+            .position(|region| region.is_empty() && region.head == point)
+        {
+            if self.regions.len() > 1 {
+                self.regions.remove(index);
+            }
+        } else {
+            self.regions.push(Region::caret(point));
+        }
+        self.normalize();
     }
 
     /// Insert `text` at every caret, replacing selections (back to front so
@@ -1362,10 +1420,9 @@ impl Buffer {
     pub fn draft_snapshot(&self) -> Self {
         Self {
             path: self.path.clone(),
-            lines: self.lines.clone(),
             format: self.format.clone(),
             disk_stamp: self.disk_stamp.clone(),
-            ..Self::default()
+            ..Self::with_lines(self.lines.clone())
         }
     }
 
@@ -1461,6 +1518,7 @@ impl Buffer {
         self.lang = Lang::from_path(&path.to_string_lossy());
     }
 
+    #[cfg(test)]
     pub fn write_to(
         &mut self,
         path: &std::path::Path,
@@ -1588,6 +1646,40 @@ mod tests {
     fn buf(text: &str) -> Buffer {
         let s = Settings::default();
         Buffer::from_text(text, &s)
+    }
+
+    #[test]
+    fn selection_changes_normalize_without_advancing_text_revision() {
+        let mut buffer = buf("abcdef\nx");
+        let initial_revision = buffer.revision();
+        let out_of_bounds = Region::caret(Pt::new(99, 99));
+        buffer.set_regions(vec![
+            out_of_bounds,
+            Region::sel(Pt::new(0, 4), Pt::new(0, 1)),
+            Region::sel(Pt::new(0, 3), Pt::new(0, 5)),
+            out_of_bounds,
+        ]);
+        let regions = [
+            Region::sel(Pt::new(0, 5), Pt::new(0, 1)),
+            Region::caret(Pt::new(1, 1)),
+        ];
+        assert_eq!(buffer.regions(), regions);
+        assert_eq!(buffer.revision(), initial_revision);
+        assert!(!buffer.dirty);
+
+        buffer.insert("z", 1.0);
+        assert_eq!(buffer.line_text(0), "azf");
+        assert_eq!(buffer.line_text(1), "xz");
+        let edited_revision = buffer.revision();
+        assert_ne!(edited_revision, initial_revision);
+        assert!(buffer.dirty);
+
+        buffer.undo(2.0);
+        assert_eq!(buffer.line_text(0), "abcdef");
+        assert_eq!(buffer.line_text(1), "x");
+        assert_eq!(buffer.regions(), regions);
+        assert_ne!(buffer.revision(), edited_revision);
+        assert!(!buffer.dirty);
     }
 
     #[test]

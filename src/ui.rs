@@ -11,9 +11,9 @@
 //! the keyboard, and the overlay / find / prompt fields take it while open.
 //! ⌘ — egui's `Modifiers::command` — is the primary modifier, as on macOS.
 
-use crate::buffer::{Buffer, Pt, Region};
+use crate::buffer::{Buffer, DocumentVersion, Pt, Region};
 use crate::cmd::{Cmd, Intent, Overlay, PanelKind};
-use crate::file_io::{Encoding, FileStamp};
+use crate::file_io::Encoding;
 use crate::prefs::Settings;
 use crate::theme::{self, Palette, Scheme};
 use crate::{paint, session, view};
@@ -21,6 +21,9 @@ use egui::{Color32, FontData, FontDefinitions, FontId, Id, Modifiers, Pos2, Rect
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+mod files;
+pub(crate) use files::{file_name, FileDialog};
 
 // ---------------------------------------------------------------- screenshot
 
@@ -125,10 +128,11 @@ pub struct Tab {
     pub buf: Buffer,
     pub doc: paint::Doc,
     pub locked: bool,
-    pub saving: bool,
+    saving: bool,
     pub external_change: bool,
     pub page: Option<crate::loading::Page>,
     pub folds: Vec<std::ops::Range<usize>>,
+    document_generation: u64,
     fold_revision: u64,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
     recovery: Option<Arc<Mutex<Option<session::Recovery>>>>,
@@ -148,6 +152,7 @@ impl Tab {
             external_change: false,
             page: None,
             folds: Vec::new(),
+            document_generation: 0,
             fold_revision: 0,
             bracket_cache: None,
             recovery: None,
@@ -160,14 +165,38 @@ impl Tab {
         self.locked || self.buf.read_only || self.saving
     }
 
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    pub fn document_version(&self) -> DocumentVersion {
+        DocumentVersion {
+            tab: self.id,
+            generation: self.document_generation,
+            revision: self.buf.revision(),
+        }
+    }
+
+    fn replace_buffer(&mut self, buffer: Buffer, page: Option<crate::loading::Page>) {
+        self.clear_recovery();
+        self.document_generation = self.document_generation.wrapping_add(1);
+        self.buf = buffer;
+        self.page = page;
+        self.doc = paint::new_doc();
+        self.folds.clear();
+        self.fold_revision = self.buf.revision();
+        self.bracket_cache = None;
+        self.external_change = false;
+    }
+
     pub fn update_folds(&mut self) {
-        if self.fold_revision != self.buf.revision {
+        if self.fold_revision != self.buf.revision() {
             self.folds = self
                 .folds
                 .iter()
                 .filter_map(|range| crate::code::fold_range(&self.buf, range.start - 1))
                 .collect();
-            self.fold_revision = self.buf.revision;
+            self.fold_revision = self.buf.revision();
         }
         self.doc.set_folds(&self.folds);
     }
@@ -193,7 +222,7 @@ impl Tab {
     }
 
     pub fn brackets(&mut self) -> Option<[Pt; 2]> {
-        let key = (self.buf.revision, self.buf.lang, self.buf.head());
+        let key = (self.buf.revision(), self.buf.lang, self.buf.head());
         if let Some((revision, lang, caret, pair)) = self.bracket_cache {
             if key == (revision, lang, caret) {
                 return pair;
@@ -204,7 +233,7 @@ impl Tab {
         pair
     }
 
-    pub fn clear_recovery(&mut self) {
+    fn clear_recovery(&mut self) {
         if let Some(recovery) = self.recovery.take() {
             if let Ok(mut slot) = recovery.lock() {
                 if let Some(recovery) = slot.take() {
@@ -234,7 +263,7 @@ impl Tab {
                 }
             }
         }
-        if self.recovered_revision != Some(self.buf.revision) {
+        if self.recovered_revision != Some(self.buf.revision()) {
             let slot = match &self.recovery {
                 Some(slot) => Arc::clone(slot),
                 None => {
@@ -245,7 +274,7 @@ impl Tab {
             };
             if self.buf.fast_layout {
                 let snapshot = self.buf.draft_snapshot();
-                let revision = self.buf.revision;
+                let revision = self.buf.revision();
                 let (send, receive) = std::sync::mpsc::sync_channel(1);
                 self.recovery_job = Some(receive);
                 std::thread::spawn(move || {
@@ -265,7 +294,7 @@ impl Tab {
                 if let Some(recovery) = &*slot {
                     recovery.write(&self.buf)?;
                 }
-                self.recovered_revision = Some(self.buf.revision);
+                self.recovered_revision = Some(self.buf.revision());
             }
         }
         Ok(())
@@ -277,27 +306,8 @@ impl Tab {
 pub enum Prompt {
     None,
     GotoLine,
-    SaveAs(u64),
+    SaveAs(DocumentVersion),
     OpenEncoded(Encoding),
-}
-
-pub struct CloseRequest {
-    pub tabs: Vec<u64>,
-    pub discarded: Vec<u64>,
-    pub quit: bool,
-}
-
-pub struct SaveConflict {
-    pub tab: u64,
-    pub path: PathBuf,
-    pub observed: Option<FileStamp>,
-    pub same_file: bool,
-}
-
-pub struct Saving {
-    pub tab: u64,
-    pub path: PathBuf,
-    pub result: std::sync::mpsc::Receiver<std::io::Result<crate::buffer::SaveResult>>,
 }
 
 /// One row of the side bar's folder listing.
@@ -354,17 +364,9 @@ pub struct App {
     pub panel: PanelKind,
     pub prompt: Prompt,
     pub prompt_text: String,
-    pub close_request: Option<CloseRequest>,
-    pub save_conflict: Option<SaveConflict>,
-    pub saving: Option<Saving>,
-    pub save_queue: std::collections::VecDeque<u64>,
-    pub queued_quit: bool,
-    pub format_dialog: bool,
-    pub reload_request: Option<(u64, Option<Encoding>)>,
+    files: files::Files,
     pub exit_approved: bool,
     close_on_frame: Option<usize>,
-    pub last_disk_check: f64,
-    pub loads: Vec<crate::loading::Load>,
     startup_files: Vec<PathBuf>,
     last_recovery: f64,
     pub overlay: Option<Overlay>,
@@ -423,23 +425,7 @@ impl App {
         shot: Option<Arc<Shot>>,
     ) -> Self {
         let pal = Palette::new(scheme_for(&settings));
-        let mut tabs: Vec<Tab> = Vec::new();
-        let mut startup_files = Vec::new();
-        for f in files {
-            if f.is_dir() {
-                continue;
-            }
-            if std::fs::metadata(f)
-                .is_ok_and(|metadata| metadata.len() >= crate::loading::BACKGROUND_BYTES)
-            {
-                startup_files.push(f.clone());
-                continue;
-            }
-            match Buffer::from_file(f, &settings) {
-                Ok(buf) => tabs.push(Tab::new(buf)),
-                Err(e) => eprintln!("could not open {}: {e}", f.display()),
-            }
-        }
+        let (mut tabs, startup_files) = files::startup_tabs(&settings, files);
         if tabs.is_empty() {
             let buffer = if startup_files.is_empty() {
                 Buffer::from_text(SAMPLE, &settings)
@@ -469,17 +455,9 @@ impl App {
             panel: PanelKind::Find,
             prompt: Prompt::None,
             prompt_text: String::new(),
-            close_request: None,
-            save_conflict: None,
-            saving: None,
-            save_queue: Default::default(),
-            queued_quit: false,
-            format_dialog: false,
-            reload_request: None,
+            files: files::Files::default(),
             exit_approved: false,
             close_on_frame: None,
-            last_disk_check: 0.0,
-            loads: Vec::new(),
             startup_files,
             last_recovery: 0.0,
             overlay: None,
@@ -564,7 +542,7 @@ impl App {
         };
         for (recovery, draft) in session::recover(&directory) {
             let mut tab = Tab::new(Buffer::from_draft(draft, &self.settings));
-            tab.recovered_revision = Some(tab.buf.revision);
+            tab.recovered_revision = Some(tab.buf.revision());
             tab.recovery = Some(Arc::new(Mutex::new(Some(recovery))));
             let existing = self
                 .tabs
@@ -692,8 +670,7 @@ impl App {
             (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
                 let tab = &mut self.tabs[self.cur];
                 if let Some(region) = self.accessibility.selection(tab, &selection) {
-                    tab.buf.regions = vec![region];
-                    tab.buf.normalize();
+                    tab.buf.set_regions(vec![region]);
                     self.focus_editor(ctx);
                     self.scroll_to_caret();
                 }
@@ -929,7 +906,7 @@ impl App {
         if button == egui::PointerButton::Secondary {
             if self
                 .buf()
-                .is_some_and(|buffer| !buffer.regions.iter().any(|r| r.range().contains(&point)))
+                .is_some_and(|buffer| !buffer.regions().iter().any(|r| r.range().contains(&point)))
             {
                 self.intents.push(Intent::MoveCaret(point, false));
             }
@@ -1284,9 +1261,8 @@ impl App {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
-        let regs: Vec<Region> = t.buf.regions.clone();
-        let mut out = Vec::with_capacity(regs.len());
-        for r in regs {
+        let mut out = Vec::with_capacity(t.buf.regions().len());
+        for r in t.buf.regions() {
             let mut p = if !extend && !r.is_empty() {
                 let rg = r.range();
                 if dcol < 0 {
@@ -1317,8 +1293,7 @@ impl App {
                 Region::caret(p)
             });
         }
-        t.buf.regions = out;
-        t.buf.normalize();
+        t.buf.set_regions(out);
         let head = t.buf.head();
         t.buf.reveal = Some(head);
         self.layout_dirty = true;
@@ -1331,7 +1306,7 @@ impl App {
         let Some(shot) = self.shot.clone() else {
             return;
         };
-        if !self.shot_sent && self.frames >= shot.frames && self.loads.is_empty() {
+        if !self.shot_sent && self.frames >= shot.frames && !self.is_loading() {
             self.shot_sent = true;
             self.shot_at = Some(self.frames);
             let done = shot.done.clone();
@@ -1390,7 +1365,7 @@ impl eframe::App for App {
             return;
         }
         for path in std::mem::take(&mut self.startup_files) {
-            self.start_load(path, None, None, None, ctx);
+            self.start_open(path, ctx);
         }
         self.finish_loads(ctx);
         self.finish_save(ctx);
@@ -1400,9 +1375,8 @@ impl eframe::App for App {
         }
         self.frames += 1;
         self.maybe_screenshot(ctx);
-        if self.shot.is_none() && self.time - self.last_disk_check >= 1.0 {
-            self.last_disk_check = self.time;
-            self.check_current_file(ctx);
+        if self.shot.is_none() {
+            self.poll_disk_changes(ctx);
         }
         if self.shot.is_none()
             && !self.exit_approved
@@ -1676,22 +1650,22 @@ mod component_tests {
         let tab = app.tabs[app.cur].id;
         app.tabs[app.cur].buf.insert("unsaved", 0.0);
         app.run(Cmd::Close, &ctx);
-        assert_eq!(app.close_request.as_ref().unwrap().tabs, [tab]);
+        assert!(matches!(app.file_dialog(), Some(FileDialog::Close(target)) if target.id == tab));
         frame(&mut app, &ctx, vec![]);
         frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
-        assert!(app.close_request.is_none());
+        assert!(app.file_dialog().is_none());
         assert!(app.buf().unwrap().dirty);
         app.run(Cmd::Close, &ctx);
         app.finish_close(false, &ctx);
         app.submit_file_path(paths.path().join("missing/file.txt"), &ctx);
-        assert!(app.close_request.is_some());
+        assert!(matches!(app.file_dialog(), Some(FileDialog::Close(_))));
         assert!(app.buf().unwrap().path.is_none());
         assert_eq!(app.buf().unwrap().line_text(0), "unsaved");
 
         app.finish_close(false, &ctx);
         let saved = paths.path().join("saved.txt");
         app.submit_file_path(saved.clone(), &ctx);
-        assert!(app.close_request.is_none());
+        assert!(app.file_dialog().is_none());
         assert!(app.tabs.iter().all(|item| item.id != tab));
         assert_eq!(std::fs::read_to_string(saved).unwrap(), "unsaved");
 
@@ -1714,7 +1688,10 @@ mod component_tests {
         app.check_current_file(&ctx);
         assert!(app.tabs[0].external_change);
         app.run(Cmd::Save, &ctx);
-        assert!(app.save_conflict.is_some());
+        assert!(matches!(
+            app.file_dialog(),
+            Some(FileDialog::Conflict { .. })
+        ));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "externally modified"
@@ -1736,12 +1713,12 @@ mod component_tests {
         let ctx = Context::default();
         let settings = Settings::default();
         let mut app = App::new(settings.clone(), &[], None, None);
-        app.tabs[0].buf = Buffer::from_text("head\none one one", &settings);
+        app.tabs[0].replace_buffer(Buffer::from_text("head\none one one", &settings), None);
         app.tabs[0].buf.set_single_caret(Pt::new(1, 4));
         app.find_text = "one".into();
         app.replace_text = "two".into();
         app.run(Cmd::FindPrev, &ctx);
-        assert_eq!(app.buf().unwrap().regions[0].range().start, Pt::new(1, 0));
+        assert_eq!(app.buf().unwrap().regions()[0].range().start, Pt::new(1, 0));
         assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 3);
         app.run(Cmd::ReplaceAll, &ctx);
         assert_eq!(app.buf().unwrap().line_text(1), "two two two");
@@ -1817,7 +1794,7 @@ mod component_tests {
         use egui::accesskit::{Action, ActionData, ActionRequest, Role, TextPosition, TextSelection, TreeId};
         let settings = Settings::default();
         let mut app = App::new(settings.clone(), &[], None, None);
-        app.tabs[0].buf = Buffer::from_text("a\t汉e\u{301}\n👩‍🔬", &settings);
+        app.tabs[0].replace_buffer(Buffer::from_text("a\t汉e\u{301}\n👩‍🔬", &settings), None);
         let ctx = Context::default();
         ctx.enable_accesskit();
         app.focus_editor(&ctx);
@@ -1859,7 +1836,7 @@ mod component_tests {
         assert_eq!(app.buf().unwrap().selection_text(), "汉e\u{301}\n👩‍🔬");
         app.run(Cmd::New, &ctx);
         frame(&mut app, &ctx, vec![select]);
-        assert_eq!(app.buf().unwrap().regions, [Region::caret(Pt::default())]);
+        assert_eq!(app.buf().unwrap().regions(), [Region::caret(Pt::default())]);
     }
 
     #[test]
@@ -1907,7 +1884,7 @@ mod component_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("save.txt");
         let mut app = App::new(settings.clone(), &[], None, None);
-        app.tabs[0].buf = Buffer::from_text("one\nneedle\n", &settings);
+        app.tabs[0].replace_buffer(Buffer::from_text("one\nneedle\n", &settings), None);
         frame(&mut app, &ctx, vec![key(Key::F, Modifiers::COMMAND)]);
         frame(&mut app, &ctx, vec![Event::Text("needle".to_owned())]);
         assert_eq!(app.find_text, "needle");
@@ -1931,7 +1908,7 @@ mod component_tests {
         let settings = Settings::default();
         let mut app = App::new(settings.clone(), &[], None, None);
         app.started = true;
-        app.tabs[0].buf = Buffer::from_text("one\nneedle\nneedle", &settings);
+        app.tabs[0].replace_buffer(Buffer::from_text("one\nneedle\nneedle", &settings), None);
         app.focus_editor(&ctx);
         frame(&mut app, &ctx, vec![key(Key::F, Modifiers::COMMAND)]);
         frame(&mut app, &ctx, vec![Event::Text("needle".to_owned())]);
@@ -1951,7 +1928,7 @@ mod component_tests {
                     },
                 ],
             );
-            assert_eq!(app.buf().unwrap().regions[0].range().start.line, line);
+            assert_eq!(app.buf().unwrap().regions()[0].range().start.line, line);
             assert_eq!(app.focused_field(&ctx), Some(find_id()));
         }
 
@@ -1972,7 +1949,8 @@ mod component_tests {
         let ctx = Context::default();
         let settings = Settings::default();
         let mut app = App::new(settings.clone(), &[], None, None);
-        app.tabs[0].buf = Buffer::from_text("fn main() {\n    marker();\n}\nnext();\n", &settings);
+        let buffer = Buffer::from_text("fn main() {\n    marker();\n}\nnext();\n", &settings);
+        app.tabs[0].replace_buffer(buffer, None);
         app.tabs[0].buf.lang = crate::syntax::Lang::Rust;
         app.run(Cmd::FoldAt(0), &ctx);
         frame(&mut app, &ctx, vec![]);
@@ -1982,6 +1960,53 @@ mod component_tests {
         app.run(Cmd::FindNext, &ctx);
         assert_eq!(app.buf().unwrap().head().line, 1);
         assert!(app.tabs[0].folds.is_empty());
+    }
+
+    #[test]
+    fn reload_rejects_previous_accesskit_selection() {
+        use egui::accesskit::{
+            Action, ActionData, ActionRequest, TextPosition, TextSelection, TreeId,
+        };
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("document.txt");
+        std::fs::write(&path, "old text").unwrap();
+        let mut app = App::new(Settings::default(), std::slice::from_ref(&path), None, None);
+        app.focus_editor(&ctx);
+        let mut output = ctx.run_ui(RawInput::default(), |ui| view::paint(&mut app, ui));
+        let tree = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        let old_node = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.value() == Some("old text"))
+            .unwrap()
+            .0;
+
+        let original_version = app.tabs[0].document_version();
+        std::fs::write(&path, "new text").unwrap();
+        app.run(Cmd::Reload, &ctx);
+        assert_ne!(app.tabs[0].document_version(), original_version);
+        assert_eq!(app.buf().unwrap().line_text(0), "new text");
+        frame(&mut app, &ctx, vec![]);
+        let select = Event::AccessKitActionRequest(ActionRequest {
+            action: Action::SetTextSelection,
+            target_node: edit_id().accesskit_id(),
+            target_tree: TreeId::ROOT,
+            data: Some(ActionData::SetTextSelection(TextSelection {
+                anchor: TextPosition {
+                    node: old_node,
+                    character_index: 0,
+                },
+                focus: TextPosition {
+                    node: old_node,
+                    character_index: 3,
+                },
+            })),
+        });
+        frame(&mut app, &ctx, vec![select]);
+        assert_eq!(app.buf().unwrap().selection_text(), "");
     }
 
     #[test]
@@ -1999,11 +2024,11 @@ mod component_tests {
         app.run(Cmd::New, &ctx);
         app.tabs[app.cur].buf.insert("second", 0.0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app.saving.is_some() && std::time::Instant::now() < deadline {
+        while app.is_saving() && std::time::Instant::now() < deadline {
             app.finish_save(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(app.saving.is_none());
+        assert!(!app.is_saving());
         assert!(!app.tabs[0].buf.dirty);
         assert_eq!(app.buf().unwrap().line_text(0), "second");
         assert_eq!(std::fs::read_to_string(path).unwrap(), "new first");

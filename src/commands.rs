@@ -6,9 +6,8 @@
 
 use crate::buffer::{Buffer, Pt, Region};
 use crate::cmd::{Cmd, Intent, Item, Overlay, OverlayMode, PanelKind};
-use crate::file_io::{Encoding, FileStamp, LineEnding};
 use crate::syntax::Lang;
-use crate::ui::{App, CloseRequest, Prompt, SaveConflict, Saving, SideRow, Tab, PAGE_ROWS};
+use crate::ui::{file_name, App, Prompt, SideRow, Tab, PAGE_ROWS};
 use std::path::{Path, PathBuf};
 
 /// The commands the palette offers, in the order they are listed.
@@ -158,55 +157,18 @@ impl App {
                 Intent::MoveCaret(p, keep) => {
                     let p = t.buf.clamp(*p);
                     if *keep {
-                        if let Some(r) = t.buf.regions.last_mut() {
-                            r.head = p;
-                        }
-                        t.buf.normalize();
+                        t.buf.extend_selection(p);
                     } else {
                         t.buf.set_single_caret(p);
                     }
                     t.buf.reveal = Some(p);
                 }
-                Intent::SetMark(p) => {
-                    let p = t.buf.clamp(*p);
-                    if let Some(r) = t.buf.regions.last_mut() {
-                        r.anchor = p;
-                    }
-                }
-                Intent::ClearMark => {
-                    let h = t.buf.head();
-                    t.buf.set_single_caret(h);
-                }
-                Intent::BeginDrag(p) => {
-                    let p = t.buf.clamp(*p);
-                    t.buf.set_single_caret(p);
-                    if let Some(r) = t.buf.regions.last_mut() {
-                        r.anchor = p;
-                    }
-                }
-                Intent::AddCaret(p) => {
-                    if let Some(index) = t
-                        .buf
-                        .regions
-                        .iter()
-                        .position(|r| r.is_empty() && r.head == *p)
-                    {
-                        if t.buf.regions.len() > 1 {
-                            t.buf.regions.remove(index);
-                        }
-                    } else {
-                        t.buf.regions.push(Region::caret(*p));
-                    }
-                    t.buf.normalize();
-                }
+                Intent::SetMark(p) => t.buf.set_selection_anchor(*p),
+                Intent::ClearMark => t.buf.set_single_caret(t.buf.head()),
+                Intent::BeginDrag(p) => t.buf.set_single_caret(*p),
+                Intent::AddCaret(p) => t.buf.toggle_caret(*p),
                 Intent::RectSelect(anchor, head) => t.buf.rectangular_select(*anchor, *head),
-                Intent::DragTo(p) => {
-                    let p = t.buf.clamp(*p);
-                    if let Some(r) = t.buf.regions.last_mut() {
-                        r.head = p;
-                    }
-                    t.buf.normalize();
-                }
+                Intent::DragTo(p) => t.buf.extend_selection(*p),
                 Intent::Wheel(dy) => {
                     let max = (doc_h - view_h).max(0.0);
                     t.buf.scroll_y = (t.buf.scroll_y - dy).clamp(0.0, max);
@@ -297,7 +259,7 @@ impl App {
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
         use Cmd::*;
         let now = self.time * 1000.0;
-        if self.saving.is_some() && matches!(cmd, Save | SaveAs | SaveAll) {
+        if self.is_saving() && matches!(cmd, Save | SaveAs | SaveAll) {
             self.set_status("Another document is being saved.");
             return;
         }
@@ -348,19 +310,11 @@ impl App {
             }
             OpenPath(name) => self.open_path(Path::new(&name), ctx),
             Save => self.save_current(ctx),
-            SaveAs => self.open_prompt(Prompt::SaveAs(self.tabs[self.cur].id), ctx),
-            SaveAll => {
-                let mut pending: Vec<_> = self.tabs.iter().filter(|t| t.buf.dirty).collect();
-                pending.sort_by_key(|tab| tab.buf.path.is_none());
-                self.save_queue = pending.into_iter().map(|tab| tab.id).collect();
-                self.continue_save_all(ctx);
-            }
-            FileFormat => self.format_dialog = true,
+            SaveAs => self.save_current_as(ctx),
+            SaveAll => self.save_all(ctx),
+            FileFormat => self.set_file_format_open(true),
             Reload => self.request_reload(Option::None, ctx),
-            CancelOpen => {
-                self.loads.clear();
-                self.set_status("Open cancelled");
-            }
+            CancelOpen => self.cancel_loads(),
             PreviousPage => self.change_page(false, ctx),
             NextPage => self.change_page(true, ctx),
             ToggleReadOnly => {
@@ -410,7 +364,7 @@ impl App {
                 let Some(t) = self.tabs.get_mut(self.cur) else {
                     return;
                 };
-                if t.buf.regions.iter().all(|r| r.is_empty()) {
+                if t.buf.regions().iter().all(|r| r.is_empty()) {
                     t.buf.select_all();
                 }
                 t.buf.split_selection_into_lines();
@@ -523,8 +477,8 @@ impl App {
                         self.set_status("Narrow the search before selecting all matches");
                     } else if !results.items.is_empty() {
                         let tab = &mut self.tabs[self.cur];
-                        tab.buf.regions = results.items.iter().map(|hit| hit.region).collect();
-                        tab.buf.normalize();
+                        tab.buf
+                            .set_regions(results.items.iter().map(|hit| hit.region).collect());
                         self.set_status(&format!("Selected {} occurrences", results.items.len()));
                     }
                 }
@@ -729,7 +683,7 @@ impl App {
 
     /// After any change that moves carets or text: re-layout, keep the caret
     /// in view and mark the tab dirty.
-    fn after_edit(&mut self, ctx: &egui::Context) {
+    pub(crate) fn after_edit(&mut self, ctx: &egui::Context) {
         self.layout_dirty = true;
         self.scroll_to_caret();
         ctx.request_repaint();
@@ -770,7 +724,7 @@ impl App {
         self.set_status(&format!("font {}", self.settings.font_size));
     }
 
-    fn goto_line(&mut self, line: usize) {
+    pub(crate) fn goto_line(&mut self, line: usize) {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
@@ -783,189 +737,11 @@ impl App {
         self.layout_dirty = true;
     }
 
-    // ------------------------------------------------------------- files/tabs
-
-    fn open_path(&mut self, path: &Path, ctx: &egui::Context) {
-        self.open_path_encoded(path, None, ctx);
-    }
-
-    fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
-        if path.is_dir() {
-            self.folder = Some(path.to_path_buf());
-            self.side_open = true;
-            self.settings.side_bar_visible = true;
-            self.refresh_side();
-            self.set_status("folder shown in the side bar");
-            return;
-        }
-        // Reuse a tab that already shows this file.
-        if let Some(i) = self
-            .tabs
-            .iter()
-            .position(|t| t.buf.path.as_deref() == Some(path))
-        {
-            self.cur = i;
-            if encoding.is_some() {
-                self.request_reload(encoding, ctx);
-            }
-            self.after_edit(ctx);
-            self.set_status(&format!("switched to {}", t_name(path)));
-            return;
-        }
-        if std::fs::metadata(path)
-            .is_ok_and(|metadata| metadata.len() >= crate::loading::BACKGROUND_BYTES)
-        {
-            self.start_load(path.to_owned(), encoding, None, None, ctx);
-            return;
-        }
-        match Buffer::open(path, &self.settings, encoding) {
-            Ok(buf) => {
-                self.remember(path);
-                let reveal = buf.reveal;
-                self.tabs.push(Tab::new(buf));
-                self.cur = self.tabs.len() - 1;
-                if let Some(p) = reveal {
-                    self.goto_line(p.line);
-                }
-                self.after_edit(ctx);
-                self.set_status(&format!("opened {}", t_name(path)));
-            }
-            Err(e) => {
-                self.log_line(&format!("could not open {}: {e}", path.display()));
-                self.panel_open = true;
-                self.panel = PanelKind::Console;
-                self.set_status(&e.to_string());
-            }
-        }
-    }
-
-    pub fn start_load(
-        &mut self,
-        path: PathBuf,
-        encoding: Option<Encoding>,
-        offset: Option<u64>,
-        replace: Option<(u64, u64)>,
-        ctx: &egui::Context,
-    ) {
-        self.loads
-            .retain(|load| load.path != path || load.replace != replace);
-        let expected_page = if offset.is_some() && offset != Some(0) {
-            replace
-                .and_then(|(id, _)| self.tabs.iter().find(|tab| tab.id == id))
-                .and_then(|tab| tab.buf.disk_stamp.clone())
-        } else {
-            None
-        };
-        self.loads.push(crate::loading::Load::start(
-            path,
-            self.settings.clone(),
-            encoding,
-            offset,
-            replace,
-            expected_page,
-            self.tabs[self.cur].id,
-            ctx,
-        ));
-        ctx.request_repaint();
-    }
-
-    pub fn finish_loads(&mut self, ctx: &egui::Context) {
-        let mut index = 0;
-        while index < self.loads.len() {
-            let Some(result) = self.loads[index].poll() else {
-                index += 1;
-                continue;
-            };
-            let load = self.loads.remove(index);
-            match result {
-                Ok(loaded) => {
-                    if load
-                        .expected_page
-                        .as_ref()
-                        .is_some_and(|stamp| loaded.buffer.disk_stamp.as_ref() != Some(stamp))
-                    {
-                        self.set_status(
-                            "The preview source has changed. Reload before changing pages.",
-                        );
-                        continue;
-                    }
-                    if let Some((id, revision)) = load.replace {
-                        let Some(tab) = self
-                            .tabs
-                            .iter_mut()
-                            .find(|t| t.id == id && t.buf.revision == revision)
-                        else {
-                            self.set_status("Reload skipped because the document changed");
-                            continue;
-                        };
-                        tab.clear_recovery();
-                        tab.buf = loaded.buffer;
-                        tab.page = loaded.page;
-                        tab.doc = crate::paint::new_doc();
-                        tab.folds.clear();
-                        tab.external_change = false;
-                        self.search.key = None;
-                    } else if !self
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.buf.path.as_ref() == Some(&load.path))
-                    {
-                        let mut tab = Tab::new(loaded.buffer);
-                        tab.page = loaded.page;
-                        if self.tabs.len() == 1
-                            && !self.tabs[0].buf.dirty
-                            && self.tabs[0].buf.path.is_none()
-                            && self.tabs[0].buf.is_empty_file()
-                        {
-                            self.tabs[0] = tab;
-                        } else {
-                            self.tabs.push(tab);
-                            if self.tabs[self.cur].id == load.activate_from {
-                                self.cur = self.tabs.len() - 1;
-                            }
-                        }
-                        self.remember(&load.path);
-                    }
-                    self.set_status(&format!("Opened {}", t_name(&load.path)));
-                    self.after_edit(ctx);
-                }
-                Err(error) => {
-                    self.report_file_error(&format!(
-                        "Could not open {}: {error}",
-                        t_name(&load.path)
-                    ));
-                }
-            }
-        }
-    }
-
-    fn change_page(&mut self, forward: bool, ctx: &egui::Context) {
-        let tab = &self.tabs[self.cur];
-        let (Some(page), Some(path)) = (tab.page, tab.buf.path.clone()) else {
-            return;
-        };
-        let offset = if forward {
-            page.offset + crate::file_io::PAGE_BYTES
-        } else {
-            page.offset.saturating_sub(crate::file_io::PAGE_BYTES)
-        };
-        if offset != page.offset && offset < page.len {
-            self.start_load(
-                path,
-                Some(tab.buf.format.encoding),
-                Some(offset),
-                Some((tab.id, tab.buf.revision)),
-                ctx,
-            );
-        }
-    }
-
     fn copy_selection(&mut self, ctx: &egui::Context) {
         let Some(b) = self.buf() else {
             return;
         };
-        let regs: Vec<Region> = b.regions.clone();
-        if regs.iter().all(|r| r.is_empty()) {
+        if b.regions().iter().all(|r| r.is_empty()) {
             if self.settings.copy_with_empty_selection {
                 let head = b.head();
                 let text = b.line_text(head.line).to_string();
@@ -983,9 +759,8 @@ impl App {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
-        let regs: Vec<Region> = t.buf.regions.clone();
-        let mut out = Vec::with_capacity(regs.len());
-        for r in regs {
+        let mut out = Vec::with_capacity(t.buf.regions().len());
+        for r in t.buf.regions() {
             let line = r.head.line;
             let col = if to_end { t.buf.line_len(line) } else { 0 };
             let p = t.buf.clamp(Pt::new(line, col));
@@ -995,8 +770,7 @@ impl App {
                 Region::caret(p)
             });
         }
-        t.buf.regions = out;
-        t.buf.normalize();
+        t.buf.set_regions(out);
         self.layout_dirty = true;
         self.scroll_to_caret();
     }
@@ -1005,9 +779,8 @@ impl App {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
-        let regs: Vec<Region> = t.buf.regions.clone();
-        let mut out = Vec::with_capacity(regs.len());
-        for r in regs {
+        let mut out = Vec::with_capacity(t.buf.regions().len());
+        for r in t.buf.regions() {
             let from = if !extend && !r.is_empty() {
                 let rg = r.range();
                 if dir < 0 {
@@ -1049,8 +822,7 @@ impl App {
                 Region::caret(p)
             });
         }
-        t.buf.regions = out;
-        t.buf.normalize();
+        t.buf.set_regions(out);
         self.layout_dirty = true;
         self.scroll_to_caret();
     }
@@ -1063,449 +835,12 @@ impl App {
         let last = t.buf.lines().len().saturating_sub(1);
         let end = Pt::new(last, t.buf.line_len(last));
         let target = if to_end { end } else { Pt::new(0, 0) };
-        t.buf.regions = vec![if extend {
+        t.buf.set_regions(vec![if extend {
             Region::sel(anchor, target)
         } else {
             Region::caret(target)
-        }];
-        t.buf.normalize();
+        }]);
         self.scroll_to_caret();
-    }
-
-    pub(crate) fn close_tab(&mut self, index: usize, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(index) else {
-            return;
-        };
-        if tab.saving {
-            self.set_status("Wait for the document to finish saving.");
-            return;
-        }
-        if tab.buf.dirty {
-            self.close_request = Some(CloseRequest {
-                tabs: vec![tab.id],
-                discarded: Vec::new(),
-                quit: false,
-            });
-            ctx.request_repaint();
-        } else {
-            self.remove_tab(index, ctx);
-        }
-    }
-
-    fn remove_tab(&mut self, index: usize, ctx: &egui::Context) {
-        self.tabs[index].clear_recovery();
-        self.tabs.remove(index);
-        if self.tabs.is_empty() {
-            self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
-        }
-        if index < self.cur {
-            self.cur -= 1;
-        }
-        self.cur = self.cur.min(self.tabs.len() - 1);
-        self.refresh_side();
-        self.after_edit(ctx);
-        self.focus_editor(ctx);
-    }
-
-    pub fn request_quit(&mut self, ctx: &egui::Context) {
-        if self.saving.is_some() {
-            self.queued_quit = true;
-            self.set_status("Finishing the save before closing.");
-            return;
-        }
-        if self.close_request.is_some() || self.save_conflict.is_some() || self.exit_approved {
-            return;
-        }
-        let tabs = self
-            .tabs
-            .iter()
-            .filter(|t| t.buf.dirty)
-            .map(|t| t.id)
-            .collect();
-        self.close_request = Some(CloseRequest {
-            tabs,
-            discarded: Vec::new(),
-            quit: true,
-        });
-        self.advance_close(ctx);
-    }
-
-    pub fn finish_close(&mut self, discard: bool, ctx: &egui::Context) {
-        let Some(request) = &mut self.close_request else {
-            return;
-        };
-        let Some(id) = request.tabs.first().copied() else {
-            return;
-        };
-        if self.tabs.iter().any(|tab| tab.id == id && tab.saving) {
-            return;
-        }
-        if discard {
-            request.discarded.push(id);
-            self.advance_close(ctx);
-        } else if self.save_tab(id, ctx) {
-            self.finish_saved_close(id, ctx);
-        }
-    }
-
-    fn advance_close(&mut self, ctx: &egui::Context) {
-        let Some(mut request) = self.close_request.take() else {
-            return;
-        };
-        request.tabs.retain(|id| {
-            self.tabs
-                .iter()
-                .any(|t| t.id == *id && t.buf.dirty && !request.discarded.contains(id))
-        });
-        if !request.tabs.is_empty() {
-            self.close_request = Some(request);
-        } else if request.quit {
-            self.save_state();
-            for tab in &mut self.tabs {
-                if request.discarded.contains(&tab.id) {
-                    tab.clear_recovery();
-                }
-            }
-            self.approve_exit(ctx);
-        } else if let Some(index) = self
-            .tabs
-            .iter()
-            .position(|t| request.discarded.contains(&t.id))
-        {
-            self.remove_tab(index, ctx);
-        }
-        ctx.request_repaint();
-    }
-
-    fn remember(&mut self, path: &Path) {
-        self.recent.retain(|p| p != path);
-        self.recent.insert(0, path.to_path_buf());
-        if self.recent.len() > 80 {
-            self.recent.truncate(80);
-        }
-        self.refresh_side();
-    }
-
-    fn save_current(&mut self, ctx: &egui::Context) {
-        self.save_tab(self.tabs[self.cur].id, ctx);
-    }
-
-    fn save_tab(&mut self, id: u64, ctx: &egui::Context) -> bool {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
-            return false;
-        };
-        if let Some(path) = tab.buf.path.clone() {
-            self.request_write(id, path, ctx)
-        } else {
-            self.open_prompt(Prompt::SaveAs(id), ctx);
-            false
-        }
-    }
-
-    fn continue_save_all(&mut self, ctx: &egui::Context) {
-        while let Some(id) = self.save_queue.pop_front() {
-            if !self.save_tab(id, ctx) {
-                if self.saving.is_none()
-                    && self.save_conflict.is_none()
-                    && self.prompt == Prompt::None
-                {
-                    self.save_queue.clear();
-                }
-                break;
-            }
-        }
-    }
-
-    fn request_write(&mut self, id: u64, path: PathBuf, ctx: &egui::Context) -> bool {
-        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
-            return false;
-        };
-        if self.saving.is_some() {
-            return self.report_file_error("Another document is being saved.");
-        }
-        if tab.page.is_some() {
-            return self.report_file_error(
-                "The paged preview is read-only. Copy a selection to a new document.",
-            );
-        }
-        let observed = match FileStamp::at(&path) {
-            Ok(observed) => observed,
-            Err(error) => return self.report_file_error(&error.to_string()),
-        };
-        let canonical = observed
-            .is_some()
-            .then(|| std::fs::canonicalize(&path).ok())
-            .flatten();
-        let aliases_target = |candidate: &Tab| {
-            candidate.buf.path.as_ref().is_some_and(|open| {
-                open == &path
-                    || canonical.as_ref().is_some_and(|canonical| {
-                        std::fs::canonicalize(open).is_ok_and(|open| &open == canonical)
-                    })
-                    || candidate
-                        .buf
-                        .disk_stamp
-                        .as_ref()
-                        .zip(observed.as_ref())
-                        .is_some_and(|(open, observed)| open.same_identity(observed))
-            })
-        };
-        let same_file = aliases_target(tab);
-        if same_file && tab.is_read_only() {
-            return self.report_file_error("Document is read-only. Use Save As to write a copy.");
-        }
-        let expected = if same_file {
-            tab.buf.disk_stamp.as_ref()
-        } else {
-            None
-        };
-        if self
-            .tabs
-            .iter()
-            .any(|other| other.id != id && aliases_target(other))
-        {
-            return self.report_file_error("This file is already open in another tab.");
-        }
-        if observed.as_ref() != expected {
-            self.save_conflict = Some(SaveConflict {
-                tab: id,
-                path,
-                observed,
-                same_file,
-            });
-            return false;
-        }
-        self.write_tab(id, &path, observed.as_ref(), ctx)
-    }
-
-    pub fn confirm_write(&mut self, ctx: &egui::Context) {
-        let Some(conflict) = self.save_conflict.take() else {
-            return;
-        };
-        if self.write_tab(
-            conflict.tab,
-            &conflict.path,
-            conflict.observed.as_ref(),
-            ctx,
-        ) {
-            self.finish_saved_close(conflict.tab, ctx);
-            self.continue_save_all(ctx);
-        } else if self.saving.is_none() {
-            self.save_queue.clear();
-        }
-    }
-
-    pub fn conflict_save_as(&mut self, ctx: &egui::Context) {
-        if let Some(conflict) = self.save_conflict.take() {
-            self.open_prompt(Prompt::SaveAs(conflict.tab), ctx);
-        }
-    }
-
-    fn finish_saved_close(&mut self, id: u64, ctx: &egui::Context) {
-        if !self
-            .close_request
-            .as_ref()
-            .is_some_and(|r| r.tabs.first() == Some(&id))
-        {
-            return;
-        }
-        if self.close_request.as_ref().is_some_and(|r| !r.quit) {
-            self.close_request = None;
-            if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
-                self.remove_tab(index, ctx);
-            }
-        } else {
-            self.advance_close(ctx);
-        }
-    }
-
-    fn write_tab(
-        &mut self,
-        id: u64,
-        path: &Path,
-        expected: Option<&FileStamp>,
-        ctx: &egui::Context,
-    ) -> bool {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return false;
-        };
-        if tab.buf.should_save_in_background() {
-            let snapshot = tab.buf.draft_snapshot();
-            let settings = self.settings.clone();
-            let expected = expected.cloned();
-            let destination = path.to_owned();
-            let (send, result) = std::sync::mpsc::sync_channel(1);
-            let wake = ctx.clone();
-            tab.saving = true;
-            self.loads
-                .retain(|load| !load.replace.is_some_and(|(tab, _)| tab == id));
-            std::thread::spawn(move || {
-                let _ =
-                    send.send(snapshot.prepare_save(&destination, &settings, expected.as_ref()));
-                wake.request_repaint();
-            });
-            self.saving = Some(Saving {
-                tab: id,
-                path: path.to_owned(),
-                result,
-            });
-            self.set_status("Saving…");
-            return false;
-        }
-        match tab
-            .buf
-            .write_to(path, &self.settings, expected, self.time * 1000.0)
-        {
-            Ok(()) => {
-                tab.clear_recovery();
-                tab.external_change = false;
-                self.remember(path);
-                self.set_status(&format!("Saved {}", t_name(path)));
-                true
-            }
-            Err(error) => self.report_file_error(&format!("Save failed: {error}")),
-        }
-    }
-
-    pub fn finish_save(&mut self, ctx: &egui::Context) {
-        let Some(saving) = &self.saving else { return };
-        let result = match saving.result.try_recv() {
-            Ok(result) => result,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err(std::io::Error::other("save worker stopped"))
-            }
-        };
-        let Some(saving) = self.saving.take() else {
-            return;
-        };
-        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == saving.tab) else {
-            return;
-        };
-        tab.saving = false;
-        match result {
-            Ok(result) => {
-                tab.buf
-                    .commit_save(&saving.path, result, self.time * 1000.0);
-                tab.clear_recovery();
-                tab.external_change = false;
-                self.remember(&saving.path);
-                self.set_status(&format!("Saved {}", t_name(&saving.path)));
-                self.finish_saved_close(saving.tab, ctx);
-                self.continue_save_all(ctx);
-            }
-            Err(error) => {
-                self.report_file_error(&format!("Save failed: {error}"));
-                self.save_queue.clear();
-            }
-        }
-        if std::mem::take(&mut self.queued_quit) {
-            self.request_quit(ctx);
-        }
-    }
-
-    pub fn cancel_file_prompt(&mut self, ctx: &egui::Context) {
-        if matches!(self.prompt, Prompt::SaveAs(_)) {
-            self.save_queue.clear();
-        }
-        self.prompt = Prompt::None;
-        self.prompt_text.clear();
-        self.focus_editor(ctx);
-    }
-
-    fn report_file_error(&mut self, text: &str) -> bool {
-        self.log_line(text);
-        self.set_status(text);
-        false
-    }
-
-    pub fn request_reload(&mut self, encoding: Option<Encoding>, ctx: &egui::Context) {
-        let tab = &self.tabs[self.cur];
-        if tab.saving {
-            self.set_status("Wait for the document to finish saving.");
-        } else if tab.buf.path.is_none() {
-            self.set_status("Save this document before reloading it.");
-        } else if tab.buf.dirty {
-            self.reload_request = Some((tab.id, encoding));
-        } else {
-            self.reload_tab(tab.id, encoding, ctx);
-        }
-    }
-
-    pub fn reload_tab(&mut self, id: u64, encoding: Option<Encoding>, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        let Some(path) = tab.buf.path.clone() else {
-            return;
-        };
-        let encoding = encoding.or(Some(tab.buf.format.encoding));
-        if tab.page.is_some()
-            || std::fs::metadata(&path).is_ok_and(|m| m.len() >= crate::loading::BACKGROUND_BYTES)
-        {
-            let offset = tab.page.map(|_| 0);
-            let revision = tab.buf.revision;
-            self.start_load(path, encoding, offset, Some((id, revision)), ctx);
-            return;
-        }
-        match Buffer::open(&path, &self.settings, encoding) {
-            Ok(mut buffer) => {
-                buffer.set_single_caret(tab.buf.head());
-                tab.clear_recovery();
-                tab.buf = buffer;
-                tab.doc = crate::paint::new_doc();
-                tab.folds.clear();
-                tab.external_change = false;
-                self.search.key = None;
-                self.set_status(&format!("Reloaded {}", t_name(&path)));
-                self.after_edit(ctx);
-            }
-            Err(error) => {
-                self.report_file_error(&format!("Reload failed: {error}"));
-            }
-        }
-    }
-
-    pub fn check_current_file(&mut self, ctx: &egui::Context) {
-        let tab = &mut self.tabs[self.cur];
-        let Some(path) = tab.buf.path.as_deref() else {
-            return;
-        };
-        let Ok(observed) = FileStamp::at(path) else {
-            return;
-        };
-        if let Ok(metadata) = std::fs::metadata(path) {
-            tab.buf.read_only = tab.page.is_some() || metadata.permissions().readonly();
-        }
-        let changed = observed != tab.buf.disk_stamp;
-        if changed && !tab.external_change {
-            tab.external_change = true;
-            self.set_status("File changed on disk. Reload or use Save As to keep your edits.");
-            ctx.request_repaint();
-        } else if !changed {
-            tab.external_change = false;
-        }
-    }
-
-    pub fn file_modal_visible(&self) -> bool {
-        self.format_dialog
-            || self.save_conflict.is_some()
-            || self.reload_request.is_some()
-            || (self.close_request.is_some() && !matches!(self.prompt, Prompt::SaveAs(_)))
-    }
-
-    pub fn convert_encoding(&mut self, encoding: Encoding) {
-        let tab = &mut self.tabs[self.cur];
-        if !tab.is_read_only() {
-            tab.buf.set_encoding(encoding, self.time * 1000.0);
-        }
-    }
-
-    pub fn convert_line_ending(&mut self, ending: LineEnding) {
-        let tab = &mut self.tabs[self.cur];
-        if !tab.is_read_only() {
-            tab.buf.set_line_ending(ending, self.time * 1000.0);
-        }
     }
 
     // ----------------------------------------------------------------- panel
@@ -1549,24 +884,6 @@ impl App {
             }
             Prompt::None => {}
         }
-    }
-
-    pub fn submit_file_path(&mut self, path: PathBuf, ctx: &egui::Context) {
-        let prompt = std::mem::replace(&mut self.prompt, Prompt::None);
-        self.prompt_text.clear();
-        match prompt {
-            Prompt::SaveAs(id) => {
-                if self.request_write(id, path, ctx) {
-                    self.finish_saved_close(id, ctx);
-                    self.continue_save_all(ctx);
-                } else if self.saving.is_none() && self.save_conflict.is_none() {
-                    self.save_queue.clear();
-                }
-            }
-            Prompt::OpenEncoded(encoding) => self.open_path_encoded(&path, Some(encoding), ctx),
-            _ => {}
-        }
-        self.focus_editor(ctx);
     }
 
     pub fn console_submit(&mut self, ctx: &egui::Context) {
@@ -1623,8 +940,7 @@ impl App {
             return;
         };
         let key = crate::search::Key {
-            tab: tab.id,
-            revision: tab.buf.revision,
+            document: tab.document_version(),
             query: crate::search::Query {
                 text: self.find_text.clone(),
                 regex: self.find_regex,
@@ -1662,7 +978,7 @@ impl App {
         let tab = &mut self.tabs[self.cur];
         let region = tab
             .buf
-            .regions
+            .regions()
             .last()
             .copied()
             .unwrap_or_else(|| Region::caret(Pt::default()));
@@ -1702,7 +1018,7 @@ impl App {
                 .partition_point(|hit| hit.region.range().end <= region.head);
             (before + len - 1) % len
         };
-        tab.buf.regions = vec![results.items[index].region];
+        tab.buf.set_regions(vec![results.items[index].region]);
         self.search.index = Some(index);
         self.scroll_to_caret();
         ctx.request_repaint();
@@ -1728,7 +1044,7 @@ impl App {
             .index
             .filter(|&i| {
                 tab.buf
-                    .regions
+                    .regions()
                     .last()
                     .is_some_and(|r| r.range() == results.items[i].region.range())
             })
@@ -1957,7 +1273,7 @@ impl App {
                 open: false,
             });
             rows.extend(opened.into_iter().map(|path| SideRow {
-                label: t_name(path),
+                label: file_name(path),
                 path: Some(path.clone()),
                 depth: 1,
                 dir: false,
@@ -2064,12 +1380,6 @@ impl App {
         }
         self.open_path(&path, ctx);
     }
-}
-
-fn t_name(path: &Path) -> String {
-    path.file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn home_dir() -> Option<PathBuf> {

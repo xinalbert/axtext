@@ -1,0 +1,892 @@
+//! File operations and the lifecycle of documents open in tabs.
+
+use super::{App, Prompt, Tab};
+use crate::buffer::{Buffer, DocumentVersion, SaveResult};
+use crate::cmd::PanelKind;
+use crate::file_io::{Encoding, FileStamp, LineEnding};
+use crate::loading::{Load, BACKGROUND_BYTES};
+use crate::prefs::Settings;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+pub(super) struct Files {
+    close_request: Option<CloseRequest>,
+    save_conflict: Option<SaveConflict>,
+    saving: Option<Saving>,
+    save_queue: VecDeque<u64>,
+    queued_quit: bool,
+    format_dialog: bool,
+    reload_request: Option<(DocumentVersion, Option<Encoding>)>,
+    last_disk_check: f64,
+    loads: Vec<PendingLoad>,
+}
+
+pub(crate) enum FileDialog<'a> {
+    Conflict {
+        path: &'a Path,
+        same_file: bool,
+        exists: bool,
+    },
+    Reload,
+    Format,
+    Close(&'a Tab),
+}
+
+struct PendingLoad {
+    path: PathBuf,
+    replace: Option<DocumentVersion>,
+    expected_page: Option<FileStamp>,
+    activate_from: u64,
+    worker: Load,
+}
+
+struct CloseRequest {
+    tabs: Vec<u64>,
+    discarded: Vec<u64>,
+    quit: bool,
+}
+
+struct SaveConflict {
+    source: DocumentVersion,
+    path: PathBuf,
+    observed: Option<FileStamp>,
+    same_file: bool,
+}
+
+struct Saving {
+    tab: u64,
+    path: PathBuf,
+    result: std::sync::mpsc::Receiver<std::io::Result<SaveResult>>,
+}
+
+fn should_load_in_background(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() >= BACKGROUND_BYTES)
+}
+
+pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>, Vec<PathBuf>) {
+    let mut tabs: Vec<Tab> = Vec::new();
+    let mut startup_files = Vec::new();
+    for f in files {
+        if f.is_dir() {
+            continue;
+        }
+        if should_load_in_background(f) {
+            startup_files.push(f.clone());
+            continue;
+        }
+        match Buffer::from_file(f, settings) {
+            Ok(buf) => tabs.push(Tab::new(buf)),
+            Err(e) => eprintln!("could not open {}: {e}", f.display()),
+        }
+    }
+    (tabs, startup_files)
+}
+
+impl App {
+    pub(crate) fn is_saving(&self) -> bool {
+        self.files.saving.is_some()
+    }
+
+    pub(crate) fn is_loading(&self) -> bool {
+        !self.files.loads.is_empty()
+    }
+
+    pub(crate) fn cancel_loads(&mut self) {
+        self.files.loads.clear();
+        self.set_status("Open cancelled");
+    }
+
+    fn cancel_tab_loads(&mut self, id: u64) {
+        self.files
+            .loads
+            .retain(|load| load.replace.is_none_or(|version| version.tab != id));
+    }
+
+    pub(crate) fn open_path(&mut self, path: &Path, ctx: &egui::Context) {
+        self.open_path_encoded(path, None, ctx);
+    }
+
+    fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
+        if path.is_dir() {
+            self.folder = Some(path.to_path_buf());
+            self.side_open = true;
+            self.settings.side_bar_visible = true;
+            self.refresh_side();
+            self.set_status("folder shown in the side bar");
+            return;
+        }
+        // Reuse a tab that already shows this file.
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| t.buf.path.as_deref() == Some(path))
+        {
+            self.cur = i;
+            if encoding.is_some() {
+                self.request_reload(encoding, ctx);
+            }
+            self.after_edit(ctx);
+            self.set_status(&format!("switched to {}", file_name(path)));
+            return;
+        }
+        if should_load_in_background(path) {
+            self.start_load(path.to_owned(), encoding, None, None, ctx);
+            return;
+        }
+        match Buffer::open(path, &self.settings, encoding) {
+            Ok(buf) => {
+                self.remember(path);
+                let reveal = buf.reveal;
+                self.tabs.push(Tab::new(buf));
+                self.cur = self.tabs.len() - 1;
+                if let Some(p) = reveal {
+                    self.goto_line(p.line);
+                }
+                self.after_edit(ctx);
+                self.set_status(&format!("opened {}", file_name(path)));
+            }
+            Err(e) => {
+                self.log_line(&format!("could not open {}: {e}", path.display()));
+                self.panel_open = true;
+                self.panel = PanelKind::Console;
+                self.set_status(&e.to_string());
+            }
+        }
+    }
+
+    pub(super) fn start_open(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.start_load(path, None, None, None, ctx);
+    }
+
+    fn start_load(
+        &mut self,
+        path: PathBuf,
+        encoding: Option<Encoding>,
+        offset: Option<u64>,
+        replace: Option<DocumentVersion>,
+        ctx: &egui::Context,
+    ) {
+        if let Some(version) = replace {
+            self.cancel_tab_loads(version.tab);
+        } else {
+            self.files
+                .loads
+                .retain(|load| load.replace.is_some() || load.path != path);
+        }
+        let expected_page = if offset.is_some() && offset != Some(0) {
+            replace
+                .and_then(|version| self.tabs.iter().find(|tab| tab.id == version.tab))
+                .and_then(|tab| tab.buf.disk_stamp.clone())
+        } else {
+            None
+        };
+        let worker = Load::start(path.clone(), self.settings.clone(), encoding, offset, ctx);
+        self.files.loads.push(PendingLoad {
+            path,
+            replace,
+            expected_page,
+            activate_from: self.tabs[self.cur].id,
+            worker,
+        });
+        ctx.request_repaint();
+    }
+
+    pub(crate) fn finish_loads(&mut self, ctx: &egui::Context) {
+        let mut index = 0;
+        while index < self.files.loads.len() {
+            let Some(result) = self.files.loads[index].worker.poll() else {
+                index += 1;
+                continue;
+            };
+            let load = self.files.loads.remove(index);
+            match result {
+                Ok(loaded) => {
+                    if load
+                        .expected_page
+                        .as_ref()
+                        .is_some_and(|stamp| loaded.buffer.disk_stamp.as_ref() != Some(stamp))
+                    {
+                        self.set_status(
+                            "The preview source has changed. Reload before changing pages.",
+                        );
+                        continue;
+                    }
+                    if let Some(version) = load.replace {
+                        let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                            tab.document_version() == version
+                                && tab.buf.path.as_ref() == Some(&load.path)
+                                && !tab.saving
+                        }) else {
+                            self.set_status("Reload skipped because the document changed");
+                            continue;
+                        };
+                        tab.replace_buffer(loaded.buffer, loaded.page);
+                    } else if !self
+                        .tabs
+                        .iter()
+                        .any(|tab| tab.buf.path.as_ref() == Some(&load.path))
+                    {
+                        let mut tab = Tab::new(loaded.buffer);
+                        tab.page = loaded.page;
+                        if self.tabs.len() == 1
+                            && !self.tabs[0].buf.dirty
+                            && !self.tabs[0].saving
+                            && self.tabs[0].buf.path.is_none()
+                            && self.tabs[0].buf.is_empty_file()
+                        {
+                            self.tabs[0] = tab;
+                        } else {
+                            self.tabs.push(tab);
+                            if self.tabs[self.cur].id == load.activate_from {
+                                self.cur = self.tabs.len() - 1;
+                            }
+                        }
+                        self.remember(&load.path);
+                    }
+                    self.set_status(&format!("Opened {}", file_name(&load.path)));
+                    self.after_edit(ctx);
+                }
+                Err(error) => {
+                    self.report_file_error(&format!(
+                        "Could not open {}: {error}",
+                        file_name(&load.path)
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn change_page(&mut self, forward: bool, ctx: &egui::Context) {
+        let tab = &self.tabs[self.cur];
+        let (Some(page), Some(path)) = (tab.page, tab.buf.path.clone()) else {
+            return;
+        };
+        let offset = if forward {
+            page.offset + crate::file_io::PAGE_BYTES
+        } else {
+            page.offset.saturating_sub(crate::file_io::PAGE_BYTES)
+        };
+        if offset != page.offset && offset < page.len {
+            self.start_load(
+                path,
+                Some(tab.buf.format.encoding),
+                Some(offset),
+                Some(tab.document_version()),
+                ctx,
+            );
+        }
+    }
+
+    pub(crate) fn close_tab(&mut self, index: usize, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if tab.saving {
+            self.set_status("Wait for the document to finish saving.");
+            return;
+        }
+        if tab.buf.dirty {
+            self.files.close_request = Some(CloseRequest {
+                tabs: vec![tab.id],
+                discarded: Vec::new(),
+                quit: false,
+            });
+            ctx.request_repaint();
+        } else {
+            self.remove_tab(index, ctx);
+        }
+    }
+
+    fn remove_tab(&mut self, index: usize, ctx: &egui::Context) {
+        self.cancel_tab_loads(self.tabs[index].id);
+        self.tabs[index].clear_recovery();
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
+        }
+        if index < self.cur {
+            self.cur -= 1;
+        }
+        self.cur = self.cur.min(self.tabs.len() - 1);
+        self.refresh_side();
+        self.after_edit(ctx);
+        self.focus_editor(ctx);
+    }
+
+    pub fn request_quit(&mut self, ctx: &egui::Context) {
+        if self.files.saving.is_some() {
+            self.files.queued_quit = true;
+            self.set_status("Finishing the save before closing.");
+            return;
+        }
+        if self.files.close_request.is_some()
+            || self.files.save_conflict.is_some()
+            || self.exit_approved
+        {
+            return;
+        }
+        let tabs = self
+            .tabs
+            .iter()
+            .filter(|t| t.buf.dirty)
+            .map(|t| t.id)
+            .collect();
+        self.files.close_request = Some(CloseRequest {
+            tabs,
+            discarded: Vec::new(),
+            quit: true,
+        });
+        self.advance_close(ctx);
+    }
+
+    pub fn finish_close(&mut self, discard: bool, ctx: &egui::Context) {
+        let Some(request) = &mut self.files.close_request else {
+            return;
+        };
+        let Some(id) = request.tabs.first().copied() else {
+            return;
+        };
+        if self.tabs.iter().any(|tab| tab.id == id && tab.saving) {
+            return;
+        }
+        if discard {
+            request.discarded.push(id);
+            self.advance_close(ctx);
+        } else if self.save_tab(id, ctx) {
+            self.finish_saved_close(id, ctx);
+        }
+    }
+
+    fn advance_close(&mut self, ctx: &egui::Context) {
+        let Some(mut request) = self.files.close_request.take() else {
+            return;
+        };
+        request.tabs.retain(|id| {
+            self.tabs
+                .iter()
+                .any(|t| t.id == *id && t.buf.dirty && !request.discarded.contains(id))
+        });
+        if !request.tabs.is_empty() {
+            self.files.close_request = Some(request);
+        } else if request.quit {
+            self.save_state();
+            for tab in &mut self.tabs {
+                if request.discarded.contains(&tab.id) {
+                    tab.clear_recovery();
+                }
+            }
+            self.approve_exit(ctx);
+        } else if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| request.discarded.contains(&t.id))
+        {
+            self.remove_tab(index, ctx);
+        }
+        ctx.request_repaint();
+    }
+
+    fn remember(&mut self, path: &Path) {
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.to_path_buf());
+        if self.recent.len() > 80 {
+            self.recent.truncate(80);
+        }
+        self.refresh_side();
+    }
+
+    pub(crate) fn save_current(&mut self, ctx: &egui::Context) {
+        self.save_tab(self.tabs[self.cur].id, ctx);
+    }
+
+    pub(crate) fn save_current_as(&mut self, ctx: &egui::Context) {
+        let source = self.tabs[self.cur].document_version();
+        self.open_prompt(Prompt::SaveAs(source), ctx);
+    }
+
+    pub(crate) fn save_all(&mut self, ctx: &egui::Context) {
+        let mut pending: Vec<_> = self.tabs.iter().filter(|tab| tab.buf.dirty).collect();
+        pending.sort_by_key(|tab| tab.buf.path.is_none());
+        self.files.save_queue = pending.into_iter().map(|tab| tab.id).collect();
+        self.continue_save_all(ctx);
+    }
+
+    fn save_tab(&mut self, id: u64, ctx: &egui::Context) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return false;
+        };
+        if let Some(path) = tab.buf.path.clone() {
+            self.request_write(id, path, ctx)
+        } else {
+            self.open_prompt(Prompt::SaveAs(tab.document_version()), ctx);
+            false
+        }
+    }
+
+    fn continue_save_all(&mut self, ctx: &egui::Context) {
+        while let Some(id) = self.files.save_queue.pop_front() {
+            if !self.save_tab(id, ctx) {
+                if self.files.saving.is_none()
+                    && self.files.save_conflict.is_none()
+                    && self.prompt == Prompt::None
+                {
+                    self.files.save_queue.clear();
+                }
+                break;
+            }
+        }
+    }
+
+    fn request_write(&mut self, id: u64, path: PathBuf, ctx: &egui::Context) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return false;
+        };
+        if self.files.saving.is_some() {
+            return self.report_file_error("Another document is being saved.");
+        }
+        if tab.page.is_some() {
+            return self.report_file_error(
+                "The paged preview is read-only. Copy a selection to a new document.",
+            );
+        }
+        let observed = match FileStamp::at(&path) {
+            Ok(observed) => observed,
+            Err(error) => return self.report_file_error(&error.to_string()),
+        };
+        let canonical = observed
+            .is_some()
+            .then(|| std::fs::canonicalize(&path).ok())
+            .flatten();
+        let aliases_target = |candidate: &Tab| {
+            candidate.buf.path.as_ref().is_some_and(|open| {
+                open == &path
+                    || canonical.as_ref().is_some_and(|canonical| {
+                        std::fs::canonicalize(open).is_ok_and(|open| &open == canonical)
+                    })
+                    || candidate
+                        .buf
+                        .disk_stamp
+                        .as_ref()
+                        .zip(observed.as_ref())
+                        .is_some_and(|(open, observed)| open.same_identity(observed))
+            })
+        };
+        let same_file = aliases_target(tab);
+        if same_file && tab.is_read_only() {
+            return self.report_file_error("Document is read-only. Use Save As to write a copy.");
+        }
+        let expected = if same_file {
+            tab.buf.disk_stamp.as_ref()
+        } else {
+            None
+        };
+        if self
+            .tabs
+            .iter()
+            .any(|other| other.id != id && aliases_target(other))
+        {
+            return self.report_file_error("This file is already open in another tab.");
+        }
+        if observed.as_ref() != expected {
+            self.files.save_conflict = Some(SaveConflict {
+                source: tab.document_version(),
+                path,
+                observed,
+                same_file,
+            });
+            return false;
+        }
+        self.write_tab(id, &path, observed.as_ref(), ctx)
+    }
+
+    pub fn confirm_write(&mut self, ctx: &egui::Context) {
+        let Some(conflict) = self.files.save_conflict.take() else {
+            return;
+        };
+        if !self.check_save_source(conflict.source) {
+            return;
+        }
+        let id = conflict.source.tab;
+        if self.write_tab(id, &conflict.path, conflict.observed.as_ref(), ctx) {
+            self.finish_saved_close(id, ctx);
+            self.continue_save_all(ctx);
+        } else if self.files.saving.is_none() {
+            self.files.save_queue.clear();
+        }
+    }
+
+    pub fn conflict_save_as(&mut self, ctx: &egui::Context) {
+        if let Some(conflict) = self.files.save_conflict.take() {
+            if self.check_save_source(conflict.source) {
+                self.open_prompt(Prompt::SaveAs(conflict.source), ctx);
+            }
+        }
+    }
+
+    pub fn cancel_save_conflict(&mut self) {
+        self.files.save_conflict = None;
+        self.files.save_queue.clear();
+    }
+
+    pub fn cancel_close(&mut self) {
+        self.files.close_request = None;
+    }
+
+    fn finish_saved_close(&mut self, id: u64, ctx: &egui::Context) {
+        if !self
+            .files
+            .close_request
+            .as_ref()
+            .is_some_and(|r| r.tabs.first() == Some(&id))
+        {
+            return;
+        }
+        if self.files.close_request.as_ref().is_some_and(|r| !r.quit) {
+            self.files.close_request = None;
+            if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
+                self.remove_tab(index, ctx);
+            }
+        } else {
+            self.advance_close(ctx);
+        }
+    }
+
+    fn write_tab(
+        &mut self,
+        id: u64,
+        path: &Path,
+        expected: Option<&FileStamp>,
+        ctx: &egui::Context,
+    ) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        if tab.buf.should_save_in_background() {
+            let snapshot = tab.buf.draft_snapshot();
+            let settings = self.settings.clone();
+            let expected = expected.cloned();
+            let destination = path.to_owned();
+            let (send, result) = std::sync::mpsc::sync_channel(1);
+            let wake = ctx.clone();
+            tab.saving = true;
+            self.cancel_tab_loads(id);
+            std::thread::spawn(move || {
+                let _ =
+                    send.send(snapshot.prepare_save(&destination, &settings, expected.as_ref()));
+                wake.request_repaint();
+            });
+            self.files.saving = Some(Saving {
+                tab: id,
+                path: path.to_owned(),
+                result,
+            });
+            self.set_status("Saving…");
+            return false;
+        }
+        match tab.buf.prepare_save(path, &self.settings, expected) {
+            Ok(result) => self.commit_saved_tab(id, path, result),
+            Err(error) => self.report_file_error(&format!("Save failed: {error}")),
+        }
+    }
+
+    fn commit_saved_tab(&mut self, id: u64, path: &Path, result: SaveResult) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return false;
+        };
+        tab.buf.commit_save(path, result, self.time * 1000.0);
+        tab.clear_recovery();
+        tab.external_change = false;
+        // Saving can replace the backing file or rebind the tab without editing its text.
+        self.cancel_tab_loads(id);
+        self.remember(path);
+        self.set_status(&format!("Saved {}", file_name(path)));
+        true
+    }
+
+    pub(crate) fn finish_save(&mut self, ctx: &egui::Context) {
+        let Some(saving) = &self.files.saving else {
+            return;
+        };
+        let result = match saving.result.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err(std::io::Error::other("save worker stopped"))
+            }
+        };
+        let Some(saving) = self.files.saving.take() else {
+            return;
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == saving.tab) {
+            tab.saving = false;
+        }
+        match result {
+            Ok(result) => {
+                if self.commit_saved_tab(saving.tab, &saving.path, result) {
+                    self.finish_saved_close(saving.tab, ctx);
+                }
+                self.continue_save_all(ctx);
+            }
+            Err(error) => {
+                self.report_file_error(&format!("Save failed: {error}"));
+                self.files.save_queue.clear();
+            }
+        }
+        if std::mem::take(&mut self.files.queued_quit) {
+            self.request_quit(ctx);
+        }
+    }
+
+    pub fn cancel_file_prompt(&mut self, ctx: &egui::Context) {
+        if matches!(self.prompt, Prompt::SaveAs(_)) {
+            self.files.save_queue.clear();
+        }
+        self.prompt = Prompt::None;
+        self.prompt_text.clear();
+        self.focus_editor(ctx);
+    }
+
+    fn report_file_error(&mut self, text: &str) -> bool {
+        self.log_line(text);
+        self.set_status(text);
+        false
+    }
+
+    pub fn request_reload(&mut self, encoding: Option<Encoding>, ctx: &egui::Context) {
+        let tab = &self.tabs[self.cur];
+        if tab.saving {
+            self.set_status("Wait for the document to finish saving.");
+        } else if tab.buf.path.is_none() {
+            self.set_status("Save this document before reloading it.");
+        } else if tab.buf.dirty {
+            self.files.reload_request = Some((tab.document_version(), encoding));
+        } else {
+            self.reload_tab(tab.document_version(), encoding, ctx);
+        }
+    }
+
+    pub fn finish_reload(&mut self, confirmed: bool, ctx: &egui::Context) {
+        if let Some((version, encoding)) = self.files.reload_request.take() {
+            if confirmed {
+                self.reload_tab(version, encoding, ctx);
+            }
+        }
+    }
+
+    fn reload_tab(
+        &mut self,
+        version: DocumentVersion,
+        encoding: Option<Encoding>,
+        ctx: &egui::Context,
+    ) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.document_version() == version && !t.saving)
+        else {
+            self.set_status("Reload skipped because the document changed");
+            return;
+        };
+        let Some(path) = tab.buf.path.clone() else {
+            return;
+        };
+        let encoding = encoding.or(Some(tab.buf.format.encoding));
+        if tab.page.is_some() || should_load_in_background(&path) {
+            let offset = tab.page.map(|_| 0);
+            self.start_load(path, encoding, offset, Some(version), ctx);
+            return;
+        }
+        match Buffer::open(&path, &self.settings, encoding) {
+            Ok(mut buffer) => {
+                buffer.set_single_caret(tab.buf.head());
+                tab.replace_buffer(buffer, None);
+                self.cancel_tab_loads(version.tab);
+                self.set_status(&format!("Reloaded {}", file_name(&path)));
+                self.after_edit(ctx);
+            }
+            Err(error) => {
+                self.report_file_error(&format!("Reload failed: {error}"));
+            }
+        }
+    }
+
+    pub(super) fn poll_disk_changes(&mut self, ctx: &egui::Context) {
+        if self.time - self.files.last_disk_check >= 1.0 {
+            self.files.last_disk_check = self.time;
+            self.check_current_file(ctx);
+        }
+    }
+
+    pub(super) fn check_current_file(&mut self, ctx: &egui::Context) {
+        let tab = &mut self.tabs[self.cur];
+        let Some(path) = tab.buf.path.as_deref() else {
+            return;
+        };
+        let Ok(observed) = FileStamp::at(path) else {
+            return;
+        };
+        if let Ok(metadata) = std::fs::metadata(path) {
+            tab.buf.read_only = tab.page.is_some() || metadata.permissions().readonly();
+        }
+        let changed = observed != tab.buf.disk_stamp;
+        if changed && !tab.external_change {
+            tab.external_change = true;
+            self.set_status("File changed on disk. Reload or use Save As to keep your edits.");
+            ctx.request_repaint();
+        } else if !changed {
+            tab.external_change = false;
+        }
+    }
+
+    pub fn file_modal_visible(&self) -> bool {
+        self.file_dialog().is_some()
+    }
+
+    pub fn file_dialog(&self) -> Option<FileDialog<'_>> {
+        if let Some(conflict) = &self.files.save_conflict {
+            Some(FileDialog::Conflict {
+                path: &conflict.path,
+                same_file: conflict.same_file,
+                exists: conflict.observed.is_some(),
+            })
+        } else if self.files.reload_request.is_some() {
+            Some(FileDialog::Reload)
+        } else if self.files.format_dialog {
+            Some(FileDialog::Format)
+        } else if matches!(self.prompt, Prompt::SaveAs(_)) {
+            None
+        } else {
+            self.files
+                .close_request
+                .as_ref()
+                .and_then(|request| request.tabs.first())
+                .and_then(|id| self.tabs.iter().find(|tab| tab.id == *id))
+                .map(FileDialog::Close)
+        }
+    }
+
+    pub fn set_file_format_open(&mut self, open: bool) {
+        self.files.format_dialog = open;
+    }
+
+    pub fn convert_encoding(&mut self, encoding: Encoding) {
+        let tab = &mut self.tabs[self.cur];
+        if !tab.is_read_only() {
+            tab.buf.set_encoding(encoding, self.time * 1000.0);
+        }
+    }
+
+    pub fn convert_line_ending(&mut self, ending: LineEnding) {
+        let tab = &mut self.tabs[self.cur];
+        if !tab.is_read_only() {
+            tab.buf.set_line_ending(ending, self.time * 1000.0);
+        }
+    }
+
+    pub fn submit_file_path(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let prompt = std::mem::replace(&mut self.prompt, Prompt::None);
+        self.prompt_text.clear();
+        match prompt {
+            Prompt::SaveAs(source) if self.check_save_source(source) => {
+                let id = source.tab;
+                if self.request_write(id, path, ctx) {
+                    self.finish_saved_close(id, ctx);
+                    self.continue_save_all(ctx);
+                } else if self.files.saving.is_none() && self.files.save_conflict.is_none() {
+                    self.files.save_queue.clear();
+                }
+            }
+            Prompt::OpenEncoded(encoding) => self.open_path_encoded(&path, Some(encoding), ctx),
+            _ => {}
+        }
+        self.focus_editor(ctx);
+    }
+
+    fn check_save_source(&mut self, source: DocumentVersion) -> bool {
+        if self.tabs.iter().any(|tab| tab.document_version() == source) {
+            return true;
+        }
+        self.files.save_queue.clear();
+        self.set_status("Save skipped because the document changed");
+        false
+    }
+}
+
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd::Cmd;
+    use egui::Context;
+
+    #[test]
+    fn save_as_outlives_background_reload() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("original.txt");
+        let destination = root.path().join("copy.txt");
+        std::fs::write(&original, "small source\n").unwrap();
+        let mut app = App::new(settings, std::slice::from_ref(&original), None, None);
+
+        let line = "external update\n";
+        let external_text = line.repeat((BACKGROUND_BYTES as usize).div_ceil(line.len()));
+        std::fs::write(&original, external_text).unwrap();
+        app.run(Cmd::Reload, &ctx);
+        assert!(app.is_loading());
+
+        app.run(Cmd::SaveAs, &ctx);
+        app.submit_file_path(destination.clone(), &ctx);
+        assert_eq!(
+            app.buf().unwrap().path.as_deref(),
+            Some(destination.as_path())
+        );
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "small source\n"
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.is_loading() && std::time::Instant::now() < deadline {
+            app.finish_loads(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(!app.is_loading(), "reload is still pending");
+        assert_eq!(
+            app.buf().unwrap().path.as_deref(),
+            Some(destination.as_path())
+        );
+        assert_eq!(app.buf().unwrap().line_text(0), "small source");
+    }
+
+    #[test]
+    fn save_as_prompt_expires_when_its_document_reloads() {
+        let ctx = Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("original.txt");
+        let destination = root.path().join("copy.txt");
+        std::fs::write(&original, "old text").unwrap();
+        let mut app = App::new(
+            Settings::default(),
+            std::slice::from_ref(&original),
+            None,
+            None,
+        );
+
+        app.run(Cmd::SaveAs, &ctx);
+        assert!(matches!(app.prompt, Prompt::SaveAs(_)));
+        std::fs::write(&original, "new text").unwrap();
+        app.run(Cmd::Reload, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(0), "new text");
+
+        app.submit_file_path(destination.clone(), &ctx);
+        assert!(!destination.exists());
+        assert_eq!(app.buf().unwrap().path.as_deref(), Some(original.as_path()));
+    }
+}

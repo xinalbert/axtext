@@ -16,8 +16,8 @@ use crate::paint;
 use crate::prefs::Settings;
 use crate::theme::{self, Palette};
 use crate::ui::{
-    App, Prompt, Reg, Tab, GUTTER_PAD, MINIMAP_W, OVERLAY_ROWS, OVERLAY_W, PANEL_H, SIDE_W,
-    STATUS_H, TEXT_PAD,
+    App, FileDialog, Prompt, Reg, Tab, GUTTER_PAD, MINIMAP_W, OVERLAY_ROWS, OVERLAY_W, PANEL_H,
+    SIDE_W, STATUS_H, TEXT_PAD,
 };
 use axeguiponent::{
     CommandPalette, CommandPaletteEvent, CommandPaletteStyle, StatusBar, StatusBarStyle,
@@ -302,9 +302,9 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     let pal = app.pal;
     let mut message = Vec::new();
-    if app.saving.is_some() {
+    if app.is_saving() {
         message.push(StatusItem::text("Saving…").color(pal.caret));
-    } else if !app.loads.is_empty() {
+    } else if app.is_loading() {
         message.push(StatusItem::button("Opening… Cancel", Action::CancelOpen).color(pal.caret));
     } else if app.time < app.status_until {
         message.push(StatusItem::text(app.status.as_str()).color(pal.caret));
@@ -474,6 +474,10 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
             if b.clicked() {
                 app.run(cmd, ctx);
             }
+        }
+        let document = app.tabs[app.cur].document_version();
+        if !app.search.is_for_document(document) {
+            app.run_find(ctx);
         }
         let total = app
             .search
@@ -645,143 +649,134 @@ fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 fn file_dialog(app: &mut App, ctx: &egui::Context) {
     use crate::file_io::{Encoding, LineEnding};
 
-    if !app.file_modal_visible() {
+    let Some(dialog) = app.file_dialog() else {
         return;
-    }
+    };
     let modal = egui::Modal::new(Id::unique("axtext.file_dialog"));
-    if let Some(conflict) = &app.save_conflict {
-        let title = if conflict.same_file {
-            "File changed on disk"
-        } else {
-            "File already exists"
-        };
-        let response = modal.show(ctx, |ui| {
-            ui.heading(title);
-            ui.label(conflict.path.display().to_string());
-            ui.horizontal(|ui| {
-                let action = if conflict.observed.is_some() {
-                    "Overwrite"
-                } else {
-                    "Recreate"
-                };
-                if ui.button(action).clicked() {
-                    return Some(0);
-                }
-                if ui.button("Save As…").clicked() {
-                    return Some(1);
-                }
-                ui.button("Cancel").clicked().then_some(2)
-            })
-            .inner
-        });
-        match response.inner {
-            Some(0) => app.confirm_write(ctx),
-            Some(1) => app.conflict_save_as(ctx),
-            Some(2) => {
-                app.save_conflict = None;
-                app.save_queue.clear();
-            }
-            _ if response.should_close() => {
-                app.save_conflict = None;
-                app.save_queue.clear();
-            }
-            _ => {}
-        }
-    } else if let Some((tab, encoding)) = app.reload_request {
-        let response = modal.show(ctx, |ui| {
-            ui.heading("Reload from disk?");
-            ui.label("Reloading discards the unsaved edits in this tab.");
-            ui.horizontal(|ui| (ui.button("Reload").clicked(), ui.button("Cancel").clicked()))
+    match dialog {
+        FileDialog::Conflict {
+            path,
+            same_file,
+            exists,
+        } => {
+            let title = if same_file {
+                "File changed on disk"
+            } else {
+                "File already exists"
+            };
+            let response = modal.show(ctx, |ui| {
+                ui.heading(title);
+                ui.label(path.display().to_string());
+                ui.horizontal(|ui| {
+                    let action = if exists { "Overwrite" } else { "Recreate" };
+                    if ui.button(action).clicked() {
+                        return Some(0);
+                    }
+                    if ui.button("Save As…").clicked() {
+                        return Some(1);
+                    }
+                    ui.button("Cancel").clicked().then_some(2)
+                })
                 .inner
-        });
-        if response.inner.0 {
-            app.reload_request = None;
-            app.reload_tab(tab, encoding, ctx);
-        } else if response.inner.1 || response.should_close() {
-            app.reload_request = None;
-        }
-    } else if app.format_dialog {
-        let readonly = app.tabs[app.cur].is_read_only();
-        let response = modal.show(ctx, |ui| {
-            ui.heading("File format");
-            let mut close = false;
-            ui.add_enabled_ui(!readonly, |ui| {
-                ui.menu_button("Convert encoding on next save", |ui| {
-                    for encoding in Encoding::ALL {
-                        if ui.button(encoding.label()).clicked() {
-                            app.convert_encoding(encoding);
-                            close = true;
-                            ui.close();
-                        }
-                    }
-                });
-                ui.menu_button("Convert line endings on next save", |ui| {
-                    for ending in LineEnding::ALL {
-                        if ui.button(ending.label()).clicked() {
-                            app.convert_line_ending(ending);
-                            close = true;
-                            ui.close();
-                        }
-                    }
-                });
             });
-            if app.buf().is_some_and(|buffer| buffer.path.is_some()) {
-                ui.menu_button("Reopen this file with encoding", |ui| {
-                    for encoding in Encoding::ALL {
-                        if ui.button(encoding.label()).clicked() {
-                            app.request_reload(Some(encoding), ctx);
-                            close = true;
-                            ui.close();
-                        }
-                    }
-                });
+            match response.inner {
+                Some(0) => app.confirm_write(ctx),
+                Some(1) => app.conflict_save_as(ctx),
+                Some(2) => app.cancel_save_conflict(),
+                _ if response.should_close() => app.cancel_save_conflict(),
+                _ => {}
             }
-            ui.menu_button("Open a path with encoding", |ui| {
-                for encoding in Encoding::ALL {
-                    if ui.button(encoding.label()).clicked() {
-                        app.open_prompt(Prompt::OpenEncoded(encoding), ctx);
-                        close = true;
-                        ui.close();
-                    }
-                }
-            });
-            close || ui.button("Done").clicked()
-        });
-        if response.inner || response.should_close() {
-            app.format_dialog = false;
         }
-    } else if let Some(tab) = app
-        .close_request
-        .as_ref()
-        .and_then(|r| r.tabs.first())
-        .and_then(|id| app.tabs.iter().find(|tab| &tab.id == id))
-    {
-        let response = modal.show(ctx, |ui| {
-            ui.heading("Save changes?");
-            ui.label(tab.buf.name());
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!tab.saving, egui::Button::new("Save"))
-                    .clicked()
-                {
-                    return Some(0);
+        FileDialog::Reload => {
+            let response = modal.show(ctx, |ui| {
+                ui.heading("Reload from disk?");
+                ui.label("Reloading discards the unsaved edits in this tab.");
+                ui.horizontal(|ui| (ui.button("Reload").clicked(), ui.button("Cancel").clicked()))
+                    .inner
+            });
+            if response.inner.0 || response.inner.1 || response.should_close() {
+                app.finish_reload(response.inner.0, ctx);
+            }
+        }
+        FileDialog::Format => {
+            let readonly = app.tabs[app.cur].is_read_only();
+            let response = modal.show(ctx, |ui| {
+                ui.heading("File format");
+                let mut close = false;
+                ui.add_enabled_ui(!readonly, |ui| {
+                    ui.menu_button("Convert encoding on next save", |ui| {
+                        for encoding in Encoding::ALL {
+                            if ui.button(encoding.label()).clicked() {
+                                app.convert_encoding(encoding);
+                                close = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button("Convert line endings on next save", |ui| {
+                        for ending in LineEnding::ALL {
+                            if ui.button(ending.label()).clicked() {
+                                app.convert_line_ending(ending);
+                                close = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                if app.buf().is_some_and(|buffer| buffer.path.is_some()) {
+                    ui.menu_button("Reopen this file with encoding", |ui| {
+                        for encoding in Encoding::ALL {
+                            if ui.button(encoding.label()).clicked() {
+                                app.request_reload(Some(encoding), ctx);
+                                close = true;
+                                ui.close();
+                            }
+                        }
+                    });
                 }
-                if ui
-                    .add_enabled(!tab.saving, egui::Button::new("Discard"))
-                    .clicked()
-                {
-                    return Some(1);
-                }
-                ui.button("Cancel").clicked().then_some(2)
-            })
-            .inner
-        });
-        match response.inner {
-            Some(0) => app.finish_close(false, ctx),
-            Some(1) => app.finish_close(true, ctx),
-            Some(2) => app.close_request = None,
-            _ if response.should_close() => app.close_request = None,
-            _ => {}
+                ui.menu_button("Open a path with encoding", |ui| {
+                    for encoding in Encoding::ALL {
+                        if ui.button(encoding.label()).clicked() {
+                            app.open_prompt(Prompt::OpenEncoded(encoding), ctx);
+                            close = true;
+                            ui.close();
+                        }
+                    }
+                });
+                close || ui.button("Done").clicked()
+            });
+            if response.inner || response.should_close() {
+                app.set_file_format_open(false);
+            }
+        }
+        FileDialog::Close(tab) => {
+            let response = modal.show(ctx, |ui| {
+                ui.heading("Save changes?");
+                ui.label(tab.buf.name());
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!tab.is_saving(), egui::Button::new("Save"))
+                        .clicked()
+                    {
+                        return Some(0);
+                    }
+                    if ui
+                        .add_enabled(!tab.is_saving(), egui::Button::new("Discard"))
+                        .clicked()
+                    {
+                        return Some(1);
+                    }
+                    ui.button("Cancel").clicked().then_some(2)
+                })
+                .inner
+            });
+            match response.inner {
+                Some(0) => app.finish_close(false, ctx),
+                Some(1) => app.finish_close(true, ctx),
+                Some(2) => app.cancel_close(),
+                _ if response.should_close() => app.cancel_close(),
+                _ => {}
+            }
         }
     }
 }
@@ -911,13 +906,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             Pos2::new(text.left() + gutter + TEXT_PAD - scroll.x, text.top() - scroll.y),
             glyph_w,
         );
-        let hits: Vec<Hit> = if find_on
-            && app
-                .search
-                .key
-                .as_ref()
-                .is_some_and(|key| key.tab == tab.id && key.revision == tab.buf.revision)
-        {
+        let hits: Vec<Hit> = if find_on && app.search.is_for_document(tab.document_version()) {
             app.search
                 .matches
                 .as_ref()
@@ -944,7 +933,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             small: mono(theme::UI_FONT_SM),
             scroll,
             head: tab.buf.head(),
-            regions: tab.buf.regions.clone(),
+            regions: tab.buf.regions().to_vec(),
             brackets: tab.brackets(),
             focused,
             caret,

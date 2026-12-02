@@ -24,10 +24,6 @@ pub struct Loaded {
 }
 
 pub struct Load {
-    pub path: PathBuf,
-    pub replace: Option<(u64, u64)>,
-    pub expected_page: Option<crate::file_io::FileStamp>,
-    pub activate_from: u64,
     cancel: Arc<AtomicBool>,
     result: Receiver<io::Result<Loaded>>,
 }
@@ -38,29 +34,18 @@ impl Load {
         settings: Settings,
         encoding: Option<Encoding>,
         offset: Option<u64>,
-        replace: Option<(u64, u64)>,
-        expected_page: Option<crate::file_io::FileStamp>,
-        activate_from: u64,
         ctx: &egui::Context,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let token = Arc::clone(&cancel);
         let (sender, result) = mpsc::sync_channel(1);
-        let source = path.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = load(&source, &settings, encoding, offset, &token);
+            let result = load(&path, &settings, encoding, offset, &token);
             let _ = sender.send(result);
             ctx.request_repaint();
         });
-        Self {
-            path,
-            replace,
-            expected_page,
-            activate_from,
-            cancel,
-            result,
-        }
+        Self { cancel, result }
     }
 
     pub fn poll(&self) -> Option<io::Result<Loaded>> {

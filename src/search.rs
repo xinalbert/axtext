@@ -1,4 +1,4 @@
-use crate::buffer::{Pt, Region};
+use crate::buffer::{DocumentVersion, Pt, Region};
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 use std::sync::{
@@ -36,8 +36,7 @@ impl Query {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Key {
-    pub tab: u64,
-    pub revision: u64,
+    pub document: DocumentVersion,
     pub query: Query,
 }
 
@@ -181,6 +180,12 @@ pub struct Search {
 }
 
 impl Search {
+    pub fn is_for_document(&self, document: DocumentVersion) -> bool {
+        self.key
+            .as_ref()
+            .is_some_and(|key| key.document == document)
+    }
+
     pub fn start(&mut self, key: Key, buffer: &crate::buffer::Buffer, ctx: &egui::Context) {
         self.cancel();
         self.cancelled = false;

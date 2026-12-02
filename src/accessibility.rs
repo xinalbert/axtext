@@ -1,4 +1,4 @@
-use crate::buffer::{byte_at_col, Pt, Region};
+use crate::buffer::{byte_at_col, DocumentVersion, Pt, Region};
 use crate::ui::{edit_id, Tab};
 use egui::accesskit::{Action, NodeId, Role, TextDirection, TextPosition, TextSelection};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -9,7 +9,7 @@ const RUN_LENGTH: usize = 255;
 
 #[derive(Default)]
 pub struct DocumentText {
-    version: Option<(u64, u64)>,
+    version: Option<DocumentVersion>,
     runs: Vec<TextRun>,
 }
 
@@ -31,7 +31,8 @@ impl DocumentText {
         if !ctx.has_accesskit_node(parent) {
             return;
         }
-        self.version = Some((tab.id, tab.buf.revision));
+        let version = tab.document_version();
+        self.version = Some(version);
         let child = ui.new_child(UiBuilder::new().accessibility_parent(parent));
         let transform = ctx
             .layer_transform_to_global(child.layer_id())
@@ -85,8 +86,7 @@ impl DocumentText {
                 for chunk in 0..chunks {
                     let first = chunk * RUN_LENGTH;
                     let slice = &characters[first..(first + RUN_LENGTH).min(characters.len())];
-                    let id =
-                        parent.with(("text", tab.id, tab.buf.revision, line, row_index, chunk));
+                    let id = parent.with(("text", version, line, row_index, chunk));
                     let offset = |col| {
                         let local = tab.doc.galley_column(line, col).saturating_sub(rendered);
                         row.x_offset(CharIndex(local.min(row.glyphs.len())))
@@ -140,7 +140,7 @@ impl DocumentText {
                 column = line_end;
             }
         }
-        let selection = tab.buf.regions.last().and_then(|region| {
+        let selection = tab.buf.regions().last().and_then(|region| {
             Some(TextSelection {
                 anchor: self.position(region.anchor)?,
                 focus: self.position(region.head)?,
@@ -201,7 +201,7 @@ impl DocumentText {
     }
 
     pub fn is_current(&self, tab: &Tab) -> bool {
-        self.version == Some((tab.id, tab.buf.revision))
+        self.version == Some(tab.document_version())
     }
 }
 

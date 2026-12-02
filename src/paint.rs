@@ -207,7 +207,7 @@ impl Doc {
             width,
             tab_size: buf.tab_size,
             lang: buf.lang,
-            revision: buf.revision,
+            revision: buf.revision(),
             theme_dark: palette.appearance == crate::theme::Scheme::Dark,
             plain,
         };
