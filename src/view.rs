@@ -437,6 +437,7 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
             .font(font.clone())
             .hint_text("find")
             .desired_width(220.0)
+            .return_key(None)
             .id(fid);
         if ui.add(te).changed() {
             app.run_find(ctx);
@@ -522,6 +523,7 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
                 .font(font.clone())
                 .hint_text("replace")
                 .desired_width(160.0)
+                .return_key(None)
                 .id(rid);
             ui.add(te);
             if ui

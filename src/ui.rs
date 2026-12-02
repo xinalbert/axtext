@@ -1047,6 +1047,16 @@ impl App {
             return;
         }
 
+        // egui can clear widget focus on Escape before this handler runs.
+        if key == egui::Key::Escape
+            && !m.any()
+            && self.panel_open
+            && matches!(self.panel, PanelKind::Find | PanelKind::Replace)
+        {
+            self.intents.push(Intent::Cmd(HidePanel));
+            return;
+        }
+
         // 3. The find / replace fields. Enter finds forward, ⇧Enter back.
         if self.panel_open && (field == Some(find_id()) || field == Some(replace_id())) {
             match (m.command, m.shift, m.alt, key) {
@@ -1913,6 +1923,48 @@ mod component_tests {
         );
         frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "one\nneedle\n");
+    }
+
+    #[test]
+    fn find_enter_keeps_focus_and_escape_returns_to_the_document() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.started = true;
+        app.tabs[0].buf = Buffer::from_text("one\nneedle\nneedle", &settings);
+        app.focus_editor(&ctx);
+        frame(&mut app, &ctx, vec![key(Key::F, Modifiers::COMMAND)]);
+        frame(&mut app, &ctx, vec![Event::Text("needle".to_owned())]);
+
+        for line in 1..=2 {
+            frame(
+                &mut app,
+                &ctx,
+                vec![
+                    key(Key::Enter, Modifiers::NONE),
+                    Event::Key {
+                        key: Key::Enter,
+                        physical_key: None,
+                        pressed: false,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+            assert_eq!(app.buf().unwrap().regions[0].range().start.line, line);
+            assert_eq!(app.focused_field(&ctx), Some(find_id()));
+        }
+
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                key(Key::Escape, Modifiers::NONE),
+                Event::Text("edited".to_owned()),
+            ],
+        );
+        assert!(!app.panel_open);
+        assert_eq!(app.buf().unwrap().line_text(2), "edited");
     }
 
     #[test]
