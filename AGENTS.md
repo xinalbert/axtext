@@ -31,3 +31,4 @@ Use `--offline` for a warmed Cargo cache. For a targeted buffer check, pass
 | --- | --- |
 | [axtext-editing](.agents/skills/axtext-editing/SKILL.md) | Buffer edits, selections, shortcuts, search, focus and IME |
 | [axtext-rendering](.agents/skills/axtext-rendering/SKILL.md) | Editor layout, theme, fonts, wrapping and screenshot checks |
+| [project-architecture-constraints](.agents/skills/project-architecture-constraints/SKILL.md) | Review code organization and define enforceable module and state constraints |
