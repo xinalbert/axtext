@@ -1501,7 +1501,7 @@ fn shift_pt(p: Pt, delta: i64, first: usize, last: usize) -> Pt {
     }
 }
 
-fn byte_at_col(text: &str, col: usize) -> usize {
+pub(crate) fn byte_at_col(text: &str, col: usize) -> usize {
     let prefix = col.min(text.len());
     if text.as_bytes()[..prefix].is_ascii() {
         prefix

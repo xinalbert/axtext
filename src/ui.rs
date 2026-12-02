@@ -409,6 +409,10 @@ pub struct App {
     pub edit_focus: bool,
     /// Text the OS input method is still composing (underlined at the caret).
     pub preedit: String,
+    ime_tab: Option<u64>,
+    interrupt_ime: bool,
+    composition_cancelled: bool,
+    pub accessibility: crate::accessibility::DocumentText,
 }
 
 impl App {
@@ -522,6 +526,10 @@ impl App {
             shot_at: None,
             edit_focus: true,
             preedit: String::new(),
+            ime_tab: None,
+            interrupt_ime: false,
+            composition_cancelled: false,
+            accessibility: Default::default(),
             started: false,
         };
         app.refresh_side();
@@ -625,7 +633,7 @@ impl App {
     }
 
     pub fn focus(&mut self, ctx: &egui::Context, id: Id) {
-        self.preedit.clear();
+        self.cancel_composition();
         if id == edit_id() {
             self.edit_focus = true;
             // The text area is a plain focusable region, not a widget: drop the
@@ -656,6 +664,57 @@ impl App {
         }
         // The palette already owns input while egui is sizing its new area.
         (self.overlay.is_some() && !self.edit_focus).then(overlay_id)
+    }
+
+    fn editor_has_input(&self, ctx: &egui::Context) -> bool {
+        self.focused_field(ctx).is_none()
+            && ctx.memory(|memory| match memory.focused() {
+                Some(id) => id == edit_id(),
+                None => !self.started && self.edit_focus,
+            })
+    }
+
+    fn cancel_composition(&mut self) {
+        if self.ime_tab.is_some() {
+            self.interrupt_ime = true;
+            self.composition_cancelled = true;
+        }
+        self.preedit.clear();
+    }
+
+    fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
+        use egui::accesskit::{Action, ActionData};
+        if request.target_node != edit_id().accesskit_id() {
+            return;
+        }
+        match (request.action, request.data) {
+            (Action::Focus, _) => self.focus_editor(ctx),
+            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
+                let tab = &mut self.tabs[self.cur];
+                if let Some(region) = self.accessibility.selection(tab, &selection) {
+                    tab.buf.regions = vec![region];
+                    tab.buf.normalize();
+                    self.focus_editor(ctx);
+                    self.scroll_to_caret();
+                }
+            }
+            (Action::ReplaceSelectedText, Some(ActionData::Value(value)))
+                if self.editor_has_input(ctx) && self.accessibility.is_current(&self.tabs[self.cur]) =>
+            {
+                self.run(Cmd::Paste(value.into()), ctx);
+            }
+            (action @ (Action::ScrollUp | Action::ScrollDown), data) => {
+                use egui::accesskit::ScrollUnit;
+                let step = match data {
+                    Some(ActionData::ScrollUnit(ScrollUnit::Item)) => self.row_h,
+                    _ => self.view_h(),
+                };
+                let wheel = if action == Action::ScrollUp { step } else { -step };
+                self.apply_intents(&[Intent::Wheel(wheel)]);
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
     }
 
     pub fn caret_color(&self) -> Color32 {
@@ -692,6 +751,7 @@ impl App {
             if self.file_modal_visible() || self.exit_approved {
                 break;
             }
+            let tab_before_event = self.tabs[self.cur].id;
             match ev {
                 egui::Event::Key {
                     key,
@@ -705,7 +765,7 @@ impl App {
                     }
                 }
                 egui::Event::Text(t) => {
-                    if self.focused_field(ctx).is_none() {
+                    if self.editor_has_input(ctx) && self.preedit.is_empty() {
                         let text: String = t
                             .chars()
                             .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
@@ -720,16 +780,28 @@ impl App {
                     // IME handling never runs. Take the input method's events
                     // ourselves: `Preedit` is the composition in progress,
                     // `Commit` is the finished text (one undo group).
-                    if self.focused_field(ctx).is_none() {
+                    if self.editor_has_input(ctx) && !self.tabs[self.cur].is_read_only() {
+                        let tab = self.tabs[self.cur].id;
                         match ime {
                             egui::ImeEvent::Preedit { text, .. } => {
+                                if !text.is_empty() {
+                                    self.ime_tab = Some(tab);
+                                    self.interrupt_ime = false;
+                                    self.composition_cancelled = false;
+                                }
                                 self.preedit = text;
                                 ctx.request_repaint();
                             }
                             egui::ImeEvent::Commit(text) => {
-                                if !text.is_empty() {
+                                let owner = self.ime_tab.take();
+                                if !text.is_empty()
+                                    && !self.composition_cancelled
+                                    && owner.is_none_or(|owner| owner == tab)
+                                {
                                     self.intents.push(Intent::CommitIme(text));
                                 }
+                                self.interrupt_ime = false;
+                                self.composition_cancelled = false;
                                 self.preedit.clear();
                                 ctx.request_repaint();
                             }
@@ -737,6 +809,9 @@ impl App {
                                 before_chars,
                                 after_chars,
                             } => {
+                                if self.composition_cancelled || self.ime_tab.is_some_and(|owner| owner != tab) {
+                                    continue;
+                                }
                                 self.intents.push(Intent::DeleteIme {
                                     before: before_chars,
                                     after: after_chars,
@@ -747,14 +822,15 @@ impl App {
                         }
                     }
                 }
-                egui::Event::Copy if self.focused_field(ctx).is_none() => {
+                egui::Event::AccessKitActionRequest(request) => self.accessible_action(request, ctx),
+                egui::Event::Copy if self.editor_has_input(ctx) => {
                     self.intents.push(Intent::Cmd(Cmd::Copy))
                 }
-                egui::Event::Cut if self.focused_field(ctx).is_none() => {
+                egui::Event::Cut if self.editor_has_input(ctx) => {
                     self.intents.push(Intent::Cmd(Cmd::Cut))
                 }
                 egui::Event::Paste(t) => {
-                    if self.focused_field(ctx).is_none() {
+                    if self.editor_has_input(ctx) {
                         self.intents.push(Intent::Cmd(Cmd::Paste(t)));
                     }
                 }
@@ -797,7 +873,7 @@ impl App {
                     }
                 }
                 egui::Event::WindowFocused(false) => {
-                    self.preedit.clear();
+                    self.cancel_composition();
                     self.dragging = false;
                 }
                 _ => {}
@@ -811,6 +887,9 @@ impl App {
                 }
             }
             self.intents = actions;
+            if self.tabs[self.cur].id != tab_before_event {
+                self.cancel_composition();
+            }
         }
         if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
             self.run_find(ctx);
@@ -960,6 +1039,14 @@ impl App {
             return;
         }
 
+        if self.editor_has_input(ctx) && !self.preedit.is_empty() && !m.command && !m.ctrl {
+            if key == egui::Key::Escape {
+                self.cancel_composition();
+                ctx.request_repaint();
+            }
+            return;
+        }
+
         // 3. The find / replace fields. Enter finds forward, ⇧Enter back.
         if self.panel_open && (field == Some(find_id()) || field == Some(replace_id())) {
             match (m.command, m.shift, m.alt, key) {
@@ -975,6 +1062,10 @@ impl App {
                 }
                 _ => {}
             }
+            return;
+        }
+
+        if !self.editor_has_input(ctx) && !(m.command || m.ctrl || m.mac_cmd) {
             return;
         }
 
@@ -1345,8 +1436,7 @@ impl eframe::App for App {
         // its own buffer and we only ever see the raw keystrokes.
         if self.shot.is_none()
             && !self.exit_approved
-            && self.edit_focus
-            && self.focused_field(&ctx).is_none()
+            && self.editor_has_input(&ctx)
             && !self.file_modal_visible()
             && !self.tabs[self.cur].is_read_only()
         {
@@ -1357,7 +1447,7 @@ impl eframe::App for App {
                         purpose: egui::IMEPurpose::Normal,
                         rect: area,
                         cursor_rect: caret,
-                        should_interrupt_composition: false,
+                        should_interrupt_composition: std::mem::take(&mut self.interrupt_ime),
                     })
                 });
             }
@@ -1379,29 +1469,13 @@ fn scheme_for(settings: &Settings) -> Scheme {
 /// shipped with this program; the system one is loaded at run time.
 fn install_fonts(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
+    let files = system_font_files();
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Ok(f) = std::env::var("AXTEXT_FONT") {
         paths.push(PathBuf::from(f));
     }
-    for dir in [
-        "/System/Library/Fonts",
-        "/System/Library/Fonts/Supplemental",
-        "/Library/Fonts",
-    ] {
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let n = p
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                if (n.contains("menlo") || n.contains("mono") || n.contains("courier"))
-                    && (n.ends_with(".ttf") || n.ends_with(".otf") || n.ends_with(".ttc"))
-                {
-                    paths.push(p);
-                }
-            }
-        }
+    for pattern in ["menlo", "consola", "dejavusansmono", "mono", "courier"] {
+        paths.extend(files.iter().filter(|(name, _)| name.contains(pattern)).map(|(_, path)| path.clone()));
     }
     for path in paths {
         let Ok(bytes) = std::fs::read(&path) else {
@@ -1420,68 +1494,39 @@ fn install_fonts(ctx: &egui::Context) {
         eprintln!("font: monospace from {}", path.display());
         break;
     }
-    // A face with Han glyphs, so Chinese / Japanese / Korean text is drawn
-    // instead of empty boxes. Appended after the mono face, so Latin letters
-    // keep using it and only missing glyphs fall through to this one.
-    const CJK: &[&str] = &[
-        "pingfang",
-        "hiragino sans gb",
-        "noto sans cjk",
-        "notosanssc",
-        "sourcehansans",
-        "source han sans",
-        "stheiti",
-        "heiti",
-        "songti",
-        "msyh",
-        "simhei",
-        "wqy",
-        "dengxian",
-    ];
-    for dir in [
-        "/System/Library/Fonts",
-        "/System/Library/Fonts/Supplemental",
-        "/Library/Fonts",
-        "/usr/share/fonts",
-    ] {
-        let Ok(rd) = std::fs::read_dir(dir) else { continue };
-        let mut found: Option<PathBuf> = None;
-        for e in rd.flatten() {
-            let p = e.path();
-            let n = p
-                .file_name()
-                .map(|s| s.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if !(n.ends_with(".ttf") || n.ends_with(".otf") || n.ends_with(".ttc")) {
+    ctx.set_fonts(defs);
+}
+
+fn system_font_files() -> Vec<(String, PathBuf)> {
+    let roots = if cfg!(target_os = "macos") {
+        vec![PathBuf::from("/System/Library/Fonts"), PathBuf::from("/Library/Fonts")]
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("WINDIR").into_iter().map(|root| PathBuf::from(root).join("Fonts")).collect()
+    } else {
+        vec![PathBuf::from("/usr/share/fonts"), PathBuf::from("/usr/local/share/fonts")]
+    };
+    let mut result = Vec::new();
+    let mut directories: Vec<_> = roots.into_iter().map(|path| (path, 0)).collect();
+    while let Some((directory, depth)) = directories.pop() {
+        let Ok(entries) = std::fs::read_dir(directory) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if depth < 5 && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                directories.push((path, depth + 1));
                 continue;
             }
-            if CJK.iter().any(|k| n.contains(k)) {
-                found = Some(p);
-                break;
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if [".ttf", ".otf", ".ttc"].iter().any(|ext| name.ends_with(ext)) {
+                result.push((name, path));
             }
-        }
-        if let Some(path) = found {
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            if bytes.len() < 1024 {
-                continue;
-            }
-            let name = "axtext-cjk".to_string();
-            defs.font_data
-                .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
-            for fam in [
-                egui::FontFamily::Monospace,
-                egui::FontFamily::Proportional,
-            ] {
-                let f = defs.families.entry(fam).or_default();
-                if !f.iter().any(|x| x == &name) {
-                    f.push(name.clone());
-                }
-            }
-            eprintln!("font: cjk from {}", path.display());
-            break;
         }
     }
-    ctx.set_fonts(defs);
+    result.sort_by(|(first, first_path), (second, second_path)| {
+        let styled = |name: &str| ["bold", "italic", "oblique", "light", "black"]
+            .iter().any(|style| name.contains(style));
+        (styled(first), first, first_path).cmp(&(styled(second), second, second_path))
+    });
+    result
 }
 
 /// What a fresh window shows. Written for this program; it exercises the
@@ -1731,6 +1776,100 @@ mod component_tests {
         assert!(app.preedit.is_empty());
         app.run(Cmd::Undo, &ctx);
         assert_eq!(app.buf().unwrap().line_text(0), "first");
+    }
+
+    #[test]
+    fn composition_does_not_follow_the_user_to_another_tab() {
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let preedit = |text: &str| Event::Ime(egui::ImeEvent::Preedit {
+            text: text.to_owned(), active_range_chars: None,
+        });
+        frame(&mut app, &ctx, vec![preedit("han")]);
+        frame(&mut app, &ctx, vec![
+            key(Key::Tab, Modifiers::CTRL),
+            Event::Ime(egui::ImeEvent::Commit("汉".to_owned())),
+        ]);
+        assert!(app.preedit.is_empty());
+        assert!(!app.tabs[0].buf.dirty);
+        assert!(!app.tabs[1].buf.dirty);
+        app.run(Cmd::NextFile, &ctx);
+        frame(&mut app, &ctx, vec![preedit("zi"), preedit(""),
+            Event::Ime(egui::ImeEvent::Commit("字".to_owned()))]);
+        assert_eq!(app.buf().unwrap().line_text(0), "字");
+        app.run(Cmd::Undo, &ctx);
+        assert!(app.buf().unwrap().is_empty_file());
+    }
+
+    #[test]
+    fn accessible_document_exposes_graphemes_and_accepts_current_selection() {
+        use egui::accesskit::{Action, ActionData, ActionRequest, Role, TextPosition, TextSelection, TreeId};
+        let settings = Settings::default();
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.tabs[0].buf = Buffer::from_text("a\t汉e\u{301}\n👩‍🔬", &settings);
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        app.focus_editor(&ctx);
+        let mut output = ctx.run_ui(RawInput::default(), |ui| view::paint(&mut app, ui));
+        let tree = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        let editor_id = edit_id().accesskit_id();
+        let editor = tree.nodes.iter().find(|(id, _)| *id == editor_id).unwrap();
+        assert_eq!(editor.1.role(), Role::MultilineTextInput);
+        let first = tree.nodes.iter().find(|(_, node)| node.value() == Some("a\t汉e\u{301}\n")).unwrap();
+        let second = tree.nodes.iter().find(|(_, node)| node.value() == Some("👩‍🔬")).unwrap();
+        assert_eq!(first.1.character_lengths(), [1, 1, 3, 3, 1]);
+        assert_eq!(second.1.character_lengths(), [11]);
+        let descendants = |node: &egui::accesskit::Node| {
+            let mut visited = Vec::new();
+            let mut pending = node.children().to_vec();
+            while let Some(id) = pending.pop() {
+                visited.push(id);
+                if let Some((_, child)) = tree.nodes.iter().find(|(candidate, _)| *candidate == id) {
+                    pending.extend_from_slice(child.children());
+                }
+            }
+            visited
+        };
+        let descendants = descendants(&editor.1);
+        assert!(descendants.contains(&first.0));
+        assert!(descendants.contains(&second.0));
+
+        let select = Event::AccessKitActionRequest(ActionRequest {
+            action: Action::SetTextSelection,
+            target_node: editor_id,
+            target_tree: TreeId::ROOT,
+            data: Some(ActionData::SetTextSelection(TextSelection {
+                anchor: TextPosition { node: first.0, character_index: 2 },
+                focus: TextPosition { node: second.0, character_index: 1 },
+            })),
+        });
+        frame(&mut app, &ctx, vec![select.clone()]);
+        assert_eq!(app.buf().unwrap().selection_text(), "汉e\u{301}\n👩‍🔬");
+        app.run(Cmd::New, &ctx);
+        frame(&mut app, &ctx, vec![select]);
+        assert_eq!(app.buf().unwrap().regions, [Region::caret(Pt::default())]);
+    }
+
+    #[test]
+    fn stationary_controls_keep_plain_input_out_of_the_document() {
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.started = true;
+        app.run(Cmd::New, &ctx);
+        let control = Id::unique("test.accessible_control");
+        ctx.memory_mut(|memory| memory.request_focus(control));
+        let input = RawInput {
+            events: vec![Event::Text("misrouted".to_owned()), key(Key::Tab, Modifiers::NONE)],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            ui.interact(ui.max_rect(), control, egui::Sense::focusable_noninteractive());
+            app.process_input(&ctx);
+        }).drop_without_applying_deltas();
+        assert!(app.buf().unwrap().is_empty_file());
+        assert!(!app.buf().unwrap().dirty);
     }
 
     #[test]

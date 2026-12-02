@@ -6,7 +6,7 @@ description = "An independent multi-tab code editor in the spirit of the studied
 
 [dependencies]
 axeguiponent = { path = "../axeguiponent" }
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "default_fonts", "wayland", "x11", "__screenshot"] }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
 editorconfig-core = "0.1"
 egui = "0.37.0"
 encoding_rs = "0.8"

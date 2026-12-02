@@ -6,6 +6,7 @@
 //!
 //! usage: axtext [--screenshot <out.png>] [file …]
 
+mod accessibility;
 mod buffer;
 mod cmd;
 mod code;

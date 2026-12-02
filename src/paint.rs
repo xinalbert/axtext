@@ -531,7 +531,7 @@ pub fn wrap_setting(wrap_on: bool, width: f32) -> TextWrapping {
     TextWrapping {
         max_width: if wrap_on { width.max(16.0) } else { f32::INFINITY },
         max_rows: usize::MAX,
-        break_anywhere: true,
+        break_anywhere: false,
         overflow_character: None,
     }
 }
@@ -641,5 +641,22 @@ mod tests {
                 assert_eq!(document.buffer_column(0, snapped), 19);
             })
             .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn soft_wrap_prefers_word_boundaries_over_splitting_words() {
+        let context = egui::Context::default();
+        let font = FontId::monospace(14.0);
+        context.run_ui(egui::RawInput::default(), |_| {
+            let advance = glyph_width(&context, &font);
+            let mut job = LayoutJob::single_section(
+                "alpha bravo charlie".to_owned(),
+                TextFormat::simple(font.clone(), Color32::WHITE),
+            );
+            job.wrap = wrap_setting(true, advance * 8.5);
+            let galley = context.fonts_mut(|fonts| fonts.layout_job(job));
+            let first_row: String = galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
+            assert_eq!(first_row.trim_end(), "alpha");
+        }).drop_without_applying_deltas();
     }
 }

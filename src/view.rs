@@ -902,6 +902,13 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             );
         }
         let visible = tab.doc.visible_lines(scroll.y, text.height());
+        app.accessibility.update(
+            ui,
+            tab,
+            &visible,
+            Pos2::new(text.left() + gutter + TEXT_PAD - scroll.x, text.top() - scroll.y),
+            glyph_w,
+        );
         let hits: Vec<Hit> = if find_on
             && app
                 .search
