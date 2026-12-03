@@ -10,6 +10,8 @@
 //! Sizes and colours come from `theme.rs`; each number is listed in
 //! `MECHANICS.md` with how it was measured.
 
+pub(crate) mod dialog;
+
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, OverlayMode, PanelKind};
 use crate::paint;
@@ -73,6 +75,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let pal = app.pal;
     egui::Panel::top("axtext.menu")
         .frame(
             Frame::new()
@@ -80,13 +83,15 @@ fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 .inner_margin(Margin::symmetric(6, 2)),
         )
         .show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                for &(id, commands) in crate::menu::GROUPS {
-                    ui.menu_button(app.locale.text(id).into_owned(), |ui| {
-                        command_buttons(app, ui, ctx, commands);
-                    });
-                }
-            });
+            egui::MenuBar::new()
+                .config(egui::containers::menu::MenuConfig::new().style(pal.menu_style()))
+                .ui(ui, |ui| {
+                    for &(id, commands) in crate::menu::GROUPS {
+                        ui.menu_button(app.locale.text(id).into_owned(), |ui| {
+                            command_buttons(app, ui, ctx, commands);
+                        });
+                    }
+                });
         });
 }
 
@@ -774,13 +779,15 @@ fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
 fn file_dialog(app: &mut App, ctx: &egui::Context) {
     use crate::file_io::{Encoding, LineEnding};
+    use egui::containers::menu::{MenuButton, MenuConfig};
 
     let Some(dialog) = app.file_dialog() else {
         return;
     };
     let locale = app.locale;
     let cancel = locale.text("cancel");
-    let modal = egui::Modal::new(Id::unique("axtext.file_dialog"));
+    let id = Id::unique("axtext.file_dialog");
+    let pal = app.pal;
     match dialog {
         FileDialog::Conflict {
             path,
@@ -792,12 +799,11 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
             } else {
                 "file-exists"
             };
-            let response = modal.show(ctx, |ui| {
-                ui.heading(locale.text(title).into_owned());
+            let response = dialog::show(ctx, pal, id, locale.text(title), |ui| {
                 ui.label(path.display().to_string());
-                ui.horizontal(|ui| {
+                dialog::actions(ui, |ui| {
                     let action = if exists { "file-overwrite" } else { "file-recreate" };
-                    if ui.button(locale.text(action).into_owned()).clicked() {
+                    if dialog::primary(ui, pal, locale.text(action), true) {
                         return Some(0);
                     }
                     if ui.button(locale.text("cmd-save-as").into_owned()).clicked() {
@@ -805,7 +811,6 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
                     }
                     ui.button(cancel.as_ref()).clicked().then_some(2)
                 })
-                .inner
             });
             match response.inner {
                 Some(0) => app.confirm_write(ctx),
@@ -816,14 +821,12 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
             }
         }
         FileDialog::Reload => {
-            let response = modal.show(ctx, |ui| {
-                ui.heading(locale.text("file-reload-title").into_owned());
+            let response = dialog::show(ctx, pal, id, locale.text("file-reload-title"), |ui| {
                 ui.label(locale.text("file-reload-body").into_owned());
-                ui.horizontal(|ui| (
-                    ui.button(locale.text("file-reload").into_owned()).clicked(),
+                dialog::actions(ui, |ui| (
+                    dialog::primary(ui, pal, locale.text("file-reload"), true),
                     ui.button(cancel.as_ref()).clicked(),
                 ))
-                    .inner
             });
             if response.inner.0 || response.inner.1 || response.should_close() {
                 app.finish_reload(response.inner.0, ctx);
@@ -831,64 +834,71 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
         }
         FileDialog::Format => {
             let readonly = app.tabs[app.cur].is_read_only();
-            let response = modal.show(ctx, |ui| {
-                ui.heading(locale.text("file-format").into_owned());
+            let response = dialog::show(ctx, pal, id, locale.text("file-format"), |ui| {
+                let menu = || MenuConfig::new().style(pal.menu_style());
                 let mut close = false;
                 ui.add_enabled_ui(!readonly, |ui| {
-                    ui.menu_button(locale.text("file-format-convert-encoding").into_owned(), |ui| {
-                        for encoding in Encoding::ALL {
-                            if ui.button(encoding.label()).clicked() {
-                                app.convert_encoding(encoding);
-                                close = true;
-                                ui.close();
+                    MenuButton::new(locale.text("file-format-convert-encoding"))
+                        .config(menu())
+                        .ui(ui, |ui| {
+                            for encoding in Encoding::ALL {
+                                if ui.button(encoding.label()).clicked() {
+                                    app.convert_encoding(encoding);
+                                    close = true;
+                                    ui.close();
+                                }
                             }
-                        }
-                    });
-                    ui.menu_button(locale.text("file-format-convert-ending").into_owned(), |ui| {
-                        for ending in LineEnding::ALL {
-                            if ui.button(ending.label()).clicked() {
-                                app.convert_line_ending(ending);
-                                close = true;
-                                ui.close();
+                        });
+                    MenuButton::new(locale.text("file-format-convert-ending"))
+                        .config(menu())
+                        .ui(ui, |ui| {
+                            for ending in LineEnding::ALL {
+                                if ui.button(ending.label()).clicked() {
+                                    app.convert_line_ending(ending);
+                                    close = true;
+                                    ui.close();
+                                }
                             }
-                        }
-                    });
+                        });
                 });
                 if app.buf().is_some_and(|buffer| buffer.path.is_some()) {
-                    ui.menu_button(locale.text("file-format-reopen").into_owned(), |ui| {
+                    MenuButton::new(locale.text("file-format-reopen"))
+                        .config(menu())
+                        .ui(ui, |ui| {
+                            for encoding in Encoding::ALL {
+                                if ui.button(encoding.label()).clicked() {
+                                    app.request_reload(Some(encoding), ctx);
+                                    close = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                }
+                MenuButton::new(locale.text("file-format-open"))
+                    .config(menu())
+                    .ui(ui, |ui| {
                         for encoding in Encoding::ALL {
                             if ui.button(encoding.label()).clicked() {
-                                app.request_reload(Some(encoding), ctx);
+                                app.open_prompt(Prompt::OpenEncoded(encoding), ctx);
                                 close = true;
                                 ui.close();
                             }
                         }
                     });
-                }
-                ui.menu_button(locale.text("file-format-open").into_owned(), |ui| {
-                    for encoding in Encoding::ALL {
-                        if ui.button(encoding.label()).clicked() {
-                            app.open_prompt(Prompt::OpenEncoded(encoding), ctx);
-                            close = true;
-                            ui.close();
-                        }
-                    }
+                let done = dialog::actions(ui, |ui| {
+                    dialog::primary(ui, pal, locale.text("done"), true)
                 });
-                close || ui.button(locale.text("done").into_owned()).clicked()
+                close || done
             });
             if response.inner || response.should_close() {
                 app.set_file_format_open(false);
             }
         }
         FileDialog::Close(tab) => {
-            let response = modal.show(ctx, |ui| {
-                ui.heading(locale.text("file-save-changes").into_owned());
+            let response = dialog::show(ctx, pal, id, locale.text("file-save-changes"), |ui| {
                 ui.label(tab.display_name(locale));
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!tab.is_saving(), egui::Button::new(locale.text("cmd-save").into_owned()))
-                        .clicked()
-                    {
+                dialog::actions(ui, |ui| {
+                    if dialog::primary(ui, pal, locale.text("cmd-save"), !tab.is_saving()) {
                         return Some(0);
                     }
                     if ui
@@ -899,7 +909,6 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
                     }
                     ui.button(cancel.as_ref()).clicked().then_some(2)
                 })
-                .inner
             });
             match response.inner {
                 Some(0) => app.finish_close(false, ctx),
@@ -1524,9 +1533,11 @@ fn overlay(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let pal = app.pal;
+    let id = crate::ui::palette_id();
+    let frame = pal.popup_frame(&ctx.global_style(), Margin::ZERO);
     let style = CommandPaletteStyle {
-        fill: pal.overlay_bg,
-        border: Stroke::new(1.0, pal.border),
+        fill: Color32::TRANSPARENT,
+        border: Stroke::new(frame.stroke.width, Color32::TRANSPARENT),
         accent: pal.caret,
         text: pal.overlay_fg,
         muted_text: pal.text_dim,
@@ -1535,16 +1546,24 @@ fn overlay(app: &mut App, ctx: &egui::Context) {
         font: mono(theme::UI_FONT),
         detail_font: mono(theme::UI_FONT_SM),
     };
-    let palette = CommandPalette::new(crate::ui::palette_id())
+    let palette = CommandPalette::new(id)
         .prompt(prompt_text(overlay.mode))
         .width(OVERLAY_W)
         .top_offset(24.0 + app.reg.tabs.height().max(theme::TAB_BAR_H))
         .visible_rows(OVERLAY_ROWS)
         .style(style);
+    // Reserve the shared frame behind the palette widgets once the area is sized.
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id));
+    let background = egui::AreaState::load(ctx, id)
+        .and_then(|state| state.size)
+        .map(|_| painter.add(egui::Shape::Noop));
     let response = palette.show(ctx, &mut overlay.state, |query| {
         overlay.candidates.results(query)
     });
     app.reg.palette = response.response.rect;
+    if let Some(background) = background {
+        painter.set(background, frame.paint(app.reg.palette - frame.total_margin()));
+    }
     match response.inner {
         Some(CommandPaletteEvent::Submit(id)) => app.overlay_activate(id, ctx),
         Some(CommandPaletteEvent::Dismiss) => app.close_overlay(ctx),

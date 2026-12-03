@@ -229,7 +229,6 @@ impl Palette {
         v.dark_mode = self.appearance == Scheme::Dark;
         v.override_text_color = Some(self.foreground);
         v.panel_fill = self.background;
-        v.window_fill = self.widget_bg;
         v.faint_bg_color = self.highlight_line;
         v.extreme_bg_color = self.background;
         v.hyperlink_color = self.support;
@@ -253,7 +252,41 @@ impl Palette {
         style.spacing.window_margin = egui::Margin::same(0);
         style.spacing.item_spacing = egui::vec2(0.0, 0.0);
         style.spacing.button_padding = egui::vec2(6.0, 2.0);
+        self.style_popup(&mut style);
         ctx.set_global_style(style);
+    }
+
+    fn style_popup(self, style: &mut egui::Style) {
+        style.visuals.window_fill = self.overlay_bg;
+        style.visuals.window_stroke = egui::Stroke::new(1.0, self.border);
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(8);
+        style.visuals.popup_shadow = egui::Shadow {
+            offset: [0, 4],
+            blur: 16,
+            spread: 0,
+            color: Color32::from_black_alpha(64),
+        };
+        style.spacing.menu_margin = egui::Margin::same(6);
+    }
+
+    pub(crate) fn popup_frame(self, style: &egui::Style, margin: egui::Margin) -> egui::Frame {
+        egui::Frame::popup(style)
+            .fill(self.overlay_bg)
+            .stroke(egui::Stroke::new(1.0, self.border))
+            .inner_margin(margin)
+    }
+
+    pub(crate) fn menu_style(self) -> impl Fn(&mut egui::Style) {
+        move |style| {
+            self.style_popup(style);
+            egui::containers::menu::menu_style(style);
+            style.visuals.override_text_color = Some(self.overlay_fg);
+            style.visuals.widgets.hovered.weak_bg_fill = self.widget_button_hover;
+            style.visuals.widgets.active.weak_bg_fill = self.widget_button_active;
+            style.visuals.widgets.open.weak_bg_fill = self.widget_button_active;
+            style.spacing.button_padding = egui::vec2(8.0, 4.0);
+            style.spacing.item_spacing.y = 2.0;
+        }
     }
 }
 
