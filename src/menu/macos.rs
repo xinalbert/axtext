@@ -20,6 +20,7 @@ struct MenuState {
     active: Cell<bool>,
     read_only: Cell<bool>,
     text_field_focused: Cell<bool>,
+    settings_open: Cell<bool>,
 }
 
 impl MenuState {
@@ -27,6 +28,7 @@ impl MenuState {
         self.commands.get(index).is_some_and(|cmd| {
             matches!(cmd, Cmd::Quit)
                 || (self.active.get()
+                    && (!self.settings_open.get() || cmd.available_in_settings())
                     && (!cmd.edits_document()
                         || self.text_field_focused.get()
                         || !self.read_only.get()))
@@ -92,6 +94,7 @@ impl NativeMenu {
             active: Cell::new(true),
             read_only: Cell::new(false),
             text_field_focused: Cell::new(false),
+            settings_open: Cell::new(false),
         });
         // SAFETY: NSObject's initializer takes no arguments.
         let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
@@ -137,7 +140,11 @@ impl NativeMenu {
                     };
                     item.setKeyEquivalentModifierMask(flags);
                     bind(&item, &target, index);
-                    menu.addItem(&item);
+                    if matches!(cmd, Cmd::OpenSettings) {
+                        app_menu.insertItem_atIndex(&item, 1);
+                    } else {
+                        menu.addItem(&item);
+                    }
                     labels.push((item, cmd.describe().0));
                 }
                 index += 1;
@@ -182,11 +189,12 @@ impl NativeMenu {
         pending.drain(..edits);
     }
 
-    pub(crate) fn update(&self, active: bool, read_only: bool, text_field_focused: bool) {
+    pub(crate) fn update(&self, active: bool, read_only: bool, text_field_focused: bool, settings_open: bool) {
         let state = self.target.ivars();
         state.active.set(active);
         state.read_only.set(read_only);
         state.text_field_focused.set(text_field_focused);
+        state.settings_open.set(settings_open);
     }
 }
 
@@ -207,6 +215,7 @@ fn key_equivalent(cmd: &Cmd) -> (&'static str, Flags) {
     match cmd {
         New => ("n", command),
         Open => ("o", command),
+        OpenSettings => (",", command),
         Save => ("s", command),
         SaveAs => ("s", shift),
         SaveAll => ("s", option),

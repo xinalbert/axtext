@@ -26,7 +26,7 @@ use axeguiponent::{
     StatusItem, TabBar, TabBarEvent, TabBarStyle, TabItem,
 };
 use egui::{
-    Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Sides,
+    pos2, Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Sides,
     Stroke, StrokeKind, TextEdit, Vec2,
 };
 
@@ -65,13 +65,18 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
         menu_bar(app, ui, &ctx);
         tab_bar(app, ui, &ctx);
     }
-    status_bar(app, ui, &ctx);
-    side_bar(app, ui, &ctx);
+    if app.settings_open() {
+        app.draw_settings_toolbar(ui);
+    } else {
+        status_bar(app, ui, &ctx);
+        side_bar(app, ui, &ctx);
+    }
     bottom_panel(app, ui, &ctx);
     prompt_line(app, ui, &ctx);
     editor(app, ui, &ctx);
     overlay(app, &ctx);
     file_dialog(app, &ctx);
+    app.draw_settings_confirmation(&ctx);
 }
 
 fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -97,7 +102,11 @@ fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
 fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, commands: &[Cmd]) {
     for cmd in commands {
-        let enabled = !cmd.edits_document() || !app.tabs[app.cur].is_read_only();
+        let enabled = if app.settings_open() {
+            cmd.available_in_settings()
+        } else {
+            !cmd.edits_document() || !app.tabs[app.cur].is_read_only()
+        };
         if ui
             .add_enabled(
                 enabled,
@@ -142,11 +151,15 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let pal = app.pal;
     let active = app.tabs.get(app.cur).map(|tab| tab.id);
     let locale = app.locale;
-    let names: Vec<_> = app.tabs.iter().map(|tab| tab.display_name(locale)).collect();
-    let tabs: Vec<_> = app
+    let settings_tabs = app.settings_tab_ids();
+    let names: Vec<_> = app
         .tabs
         .iter()
-        .zip(&names)
+        .filter(|tab| settings_tabs.is_none_or(|ids| ids.contains(&tab.id)))
+        .map(|tab| (tab, app.tab_label(tab)))
+        .collect();
+    let tabs: Vec<_> = names
+        .iter()
         .map(|(tab, name)| TabItem {
             id: tab.id,
             label: name,
@@ -187,6 +200,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 Pos2::new(ui.max_rect().right(), top + height),
             ).expand(12.0);
             let sides = Sides::new().height(height).shrink_left();
+            let settings_open = settings_tabs.is_some();
             let ((event, tabs_right), (toggle_sidebar, sidebar_left)) = sides.show(
                 ui,
                 |ui| {
@@ -196,14 +210,21 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         ui.set_clip_rect(ui.clip_rect().intersect(tabs_limit));
                         ui.add_space(traffic_lights_space);
                     }
-                    let event = TabBar::new(Id::unique("axtext.tabs"))
-                        .style(style)
-                        .connected()
-                        .detach_outside(detach_bounds)
-                        .show(ui, &tabs, active);
+                    let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected();
+                    let bar = if settings_open {
+                        bar.without_document_controls()
+                    } else {
+                        bar.detach_outside(detach_bounds)
+                    };
+                    let event = bar.show(ui, &tabs, active);
                     (event, ui.min_rect().right().min(tabs_limit.right()))
                 },
                 |ui| {
+                    if settings_open {
+                        let right = ui.max_rect().right();
+                        ui.add_space(drag_width);
+                        return (false, right);
+                    }
                     let button = ui.add(
                         egui::Button::new(locale.text("sidebar").into_owned())
                             .selected(app.side_open)
@@ -244,6 +265,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         Some(TabBarEvent::Select(id)) => {
             if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
                 app.cur = index;
+                app.sync_split();
                 app.layout_dirty = true;
                 app.focus_editor(ctx);
             }
@@ -924,52 +946,118 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
 // ------------------------------------------------------------------- editor
 
 fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let locale = app.locale;
-    let pal = app.pal;
-    let frame = Frame::new()
-        .fill(pal.background)
-        .inner_margin(Margin::same(0));
+    use crate::ui::split::{Direction, Pane};
+
+    app.sync_split();
+    let frame = Frame::new().fill(app.pal.background).inner_margin(Margin::same(0));
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let rect = ui.available_rect_before_wrap();
-        let plain = app.buf().is_some_and(|buffer| buffer.fast_layout);
-        let wrap = app.settings.wrap_enabled() && !plain;
-        let show_mini = !plain && !app.settings.hide_minimap && rect.width() > 360.0;
-        let minimap_width = if show_mini { MINIMAP_W } else { 0.0 };
-        let scrollbar_width = 10.0;
-        let horizontal_height = if wrap { 0.0 } else { scrollbar_width };
-        let text = Rect::from_min_max(
-            rect.min,
-            Pos2::new(
-                (rect.right() - minimap_width - scrollbar_width).max(rect.left()),
-                (rect.bottom() - horizontal_height).max(rect.top()),
-            ),
-        );
-        app.reg.text = text;
-        app.reg.minimap = if show_mini {
-            Rect::from_min_max(
-                Pos2::new(rect.right() - minimap_width, rect.top()),
-                rect.max,
-            )
-        } else {
-            Rect::NOTHING
+        let Some(split) = &mut app.split else {
+            let geometry = editor_pane(app, ui, ctx, rect, app.cur, true);
+            app.apply_pane_geometry(geometry);
+            return;
         };
+        let direction = split.direction;
+        let active = split.active;
+        let tabs = split.tabs;
+        let horizontal = direction == Direction::Right;
+        let length = if horizontal { rect.width() } else { rect.height() };
+        let start = if horizontal { rect.left() } else { rect.top() };
+        let grip_rect = |center| {
+            if horizontal {
+                Rect::from_min_max(pos2(center - 3.0, rect.top()), pos2(center + 3.0, rect.bottom()))
+            } else {
+                Rect::from_min_max(pos2(rect.left(), center - 3.0), pos2(rect.right(), center + 3.0))
+            }
+        };
+        let grip = ui.interact(
+            grip_rect(start + length * split.fraction),
+            Id::unique("axtext.split.divider"),
+            Sense::drag(),
+        ).on_hover_and_drag_cursor(if horizontal { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
+        if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
+            let axis = if horizontal { pointer.x } else { pointer.y };
+            split.fraction = ((axis - start) / length.max(1.0)).clamp(0.1, 0.9);
+        }
+        let divider = grip_rect(start + length * split.fraction);
+        let bounds = if horizontal {
+            [rect.with_max_x(divider.left()), rect.with_min_x(divider.right())]
+        } else {
+            [rect.with_max_y(divider.top()), rect.with_min_y(divider.bottom())]
+        };
+        let color = if grip.hovered() || grip.dragged() { app.pal.caret } else { app.pal.border };
+        ui.painter().rect_filled(divider, 0.0, app.pal.tab_bar_bg);
+        if horizontal {
+            ui.painter().vline(divider.center().x, divider.y_range(), Stroke::new(1.0, color));
+        } else {
+            ui.painter().hline(divider.x_range(), divider.center().y, Stroke::new(1.0, color));
+        }
+        let mut panes = [Pane::default(); 2];
+        for pane in 0..2 {
+            let Some(index) = app.tabs.iter().position(|tab| tab.id == tabs[pane]) else { continue };
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("editor-pane", pane)).max_rect(bounds[pane]));
+            child.set_clip_rect(ui.clip_rect().intersect(bounds[pane]));
+            panes[pane] = editor_pane(app, &mut child, ctx, bounds[pane], index, pane == active);
+        }
+        if let Some(split) = &mut app.split {
+            split.panes = panes;
+        }
+        app.apply_pane_geometry(panes[active]);
+    });
+}
 
-        let editor_hit = if app.side_open {
-            // The sidebar splitter extends into the editor gutter.
-            text.with_min_x(
-                (text.left() + ui.style().interaction.resize_grab_radius_side).min(text.right()),
-            )
-        } else {
-            text
-        };
-        let resp = ui.interact(editor_hit, crate::ui::edit_id(), Sense::click_and_drag());
+fn editor_pane(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    rect: Rect,
+    index: usize,
+    active: bool,
+) -> crate::ui::split::Pane {
+    use crate::ui::split::Pane;
+
+    let locale = app.locale;
+    let pal = app.pal;
+    let plain = app.tabs[index].buf.fast_layout;
+    let wrap = app.settings.wrap_enabled() && !plain;
+    let show_mini = !plain && app.show_minimap() && rect.width() > 360.0;
+    let minimap_width = if show_mini { MINIMAP_W } else { 0.0 };
+    let scrollbar_width = 10.0;
+    let horizontal_height = if wrap { 0.0 } else { scrollbar_width };
+    let text = Rect::from_min_max(
+        rect.min,
+        Pos2::new(
+            (rect.right() - minimap_width - scrollbar_width).max(rect.left()),
+            (rect.bottom() - horizontal_height).max(rect.top()),
+        ),
+    );
+    let minimap = if show_mini {
+        Rect::from_min_max(
+            Pos2::new(rect.right() - minimap_width, rect.top()),
+            rect.max,
+        )
+    } else {
+        Rect::NOTHING
+    };
+
+    let editor_hit = if app.side_open && rect.left() == ui.max_rect().left() {
+        // The sidebar splitter extends into the editor gutter.
+        text.with_min_x(
+            (text.left() + ui.style().interaction.resize_grab_radius_side).min(text.right()),
+        )
+    } else {
+        text
+    };
+    let editor_id = crate::ui::edit_id();
+    if active && !app.settings_prompt_open() {
+        let resp = ui.interact(editor_hit, editor_id, Sense::click_and_drag());
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, locale.text("editor-accessibility"))
         });
-        if app.tabs[app.cur].is_read_only() {
-            ctx.accesskit_node_builder(crate::ui::edit_id(), |node| node.set_read_only());
+        if app.tabs[index].is_read_only() {
+            ctx.accesskit_node_builder(editor_id, |node| node.set_read_only());
         }
-        resp.context_menu(|ui| {
+        egui::Popup::context_menu(&resp).style(pal.menu_style()).show(|ui| {
             command_buttons(
                 app,
                 ui,
@@ -987,41 +1075,51 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         if resp.clicked() {
             app.focus(ctx, crate::ui::edit_id());
         }
-        let focused = resp.has_focus() || ctx.memory(|m| m.focused() == Some(crate::ui::edit_id()));
+    }
+    let focused = active && ctx.memory(|m| m.focused() == Some(editor_id));
 
-        if app.tabs.is_empty() {
-            ui.label(
-                RichText::new(locale.text("editor-empty"))
-                    .font(mono(theme::UI_FONT))
-                    .color(pal.text_dim),
-            );
-            return;
-        }
-
-        let settings = app.settings.clone();
-        let row_h = app.row_h;
-        let glyph_w = app.glyph_w;
-        let caret = app.caret_color();
-        let font_id = app.font_id.clone();
-        let find_on = app.panel_open
-            && !app.find_text.is_empty()
-            && matches!(app.panel, PanelKind::Find | PanelKind::Replace);
-        let tab = &mut app.tabs[app.cur];
-        tab.update_folds();
-        let grammar_scope = app.grammars.scope(
-            &tab.syntax,
-            tab.buf.path.as_deref(),
-            tab.buf.line_text(0),
-        );
-        let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
-        let gutter = gutter_width(glyph_w, tab.buf.lines().len());
-        let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
-        let wrap_width = if settings.wrap_width > 0 {
-            content_width.min(settings.wrap_width as f32 * glyph_w)
-        } else {
-            content_width
-        };
-        let mut scroll = Vec2::new(if wrap { 0.0 } else { tab.buf.scroll_x }, tab.buf.scroll_y);
+    let settings = app.settings.clone();
+    let row_h = app.row_h;
+    let glyph_w = app.glyph_w;
+    let caret = app.caret_color();
+    let font_id = app.font_id.clone();
+    let find_on = app.panel_open
+        && !app.find_text.is_empty()
+        && matches!(app.panel, PanelKind::Find | PanelKind::Replace);
+    let tab = &mut app.tabs[index];
+    tab.update_folds();
+    let grammar_scope = app.grammars.scope(
+        &tab.syntax,
+        tab.buf.path.as_deref(),
+        tab.buf.line_text(0),
+    );
+    let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
+    let gutter = gutter_width(glyph_w, tab.buf.lines().len());
+    let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
+    let wrap_width = if settings.wrap_width > 0 {
+        content_width.min(settings.wrap_width as f32 * glyph_w)
+    } else {
+        content_width
+    };
+    let mut scroll = Vec2::new(if wrap { 0.0 } else { tab.buf.scroll_x }, tab.buf.scroll_y);
+    tab.doc.sync(
+        &tab.buf,
+        grammar,
+        ctx,
+        &pal,
+        &font_id,
+        glyph_w,
+        row_h,
+        wrap,
+        wrap_width,
+        plain,
+        scroll,
+        text.height(),
+    );
+    let max_y = (tab.doc.total_height() - text.height()).max(0.0);
+    if scroll.y > max_y {
+        scroll.y = max_y;
+        tab.buf.scroll_y = max_y;
         tab.doc.sync(
             &tab.buf,
             grammar,
@@ -1036,26 +1134,9 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             scroll,
             text.height(),
         );
-        let max_y = (tab.doc.total_height() - text.height()).max(0.0);
-        if scroll.y > max_y {
-            scroll.y = max_y;
-            tab.buf.scroll_y = max_y;
-            tab.doc.sync(
-                &tab.buf,
-                grammar,
-                ctx,
-                &pal,
-                &font_id,
-                glyph_w,
-                row_h,
-                wrap,
-                wrap_width,
-                plain,
-                scroll,
-                text.height(),
-            );
-        }
-        let visible = tab.doc.visible_lines(scroll.y, text.height());
+    }
+    let visible = tab.doc.visible_lines(scroll.y, text.height());
+    if active {
         app.accessibility.update(
             ui,
             tab,
@@ -1063,73 +1144,79 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             Pos2::new(text.left() + gutter + TEXT_PAD - scroll.x, text.top() - scroll.y),
             glyph_w,
         );
-        let hits: Vec<Hit> = if find_on && app.search.is_for_document(tab.document_version()) {
-            let current = app.search.current_index(tab.buf.regions());
-            app.search
-                .matches
-                .as_ref()
-                .map_or_else(Vec::new, |matches| {
-                    let first = visible.first().copied().unwrap_or(0);
-                    let last = visible.last().copied().unwrap_or(first);
-                    let start = matches
-                        .items
-                        .partition_point(|hit| hit.region.range().end.line < first);
-                    matches.items[start..]
-                        .iter()
-                        .take_while(|hit| hit.region.range().start.line <= last)
-                        .enumerate()
-                        .map(|(index, hit)| (hit.region.range(), current == Some(start + index)))
-                        .collect()
-                })
-        } else {
-            Vec::new()
-        };
-        let geo = Geo {
-            locale,
-            text,
-            gutter,
-            row_h,
-            glyph_w,
-            small: mono(theme::UI_FONT_SM),
-            scroll,
-            head: tab.buf.head(),
-            regions: tab.buf.regions().to_vec(),
-            brackets: tab.brackets(),
-            focused,
-            caret,
-            preedit: app.preedit.clone(),
-        };
-        app.doc_height = tab.doc.total_height();
-        let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, &hits);
-        if show_mini {
-            paint_minimap(ui, &pal, tab, app.reg.minimap, text.height());
-        }
-        let vertical = Rect::from_min_max(
-            Pos2::new(text.right(), text.top()),
-            Pos2::new(text.right() + scrollbar_width, text.bottom()),
+    }
+    let hits: Vec<Hit> = if find_on && app.search.is_for_document(tab.document_version()) {
+        let current = app.search.current_index(tab.buf.regions());
+        app.search
+            .matches
+            .as_ref()
+            .map_or_else(Vec::new, |matches| {
+                let first = visible.first().copied().unwrap_or(0);
+                let last = visible.last().copied().unwrap_or(first);
+                let start = matches
+                    .items
+                    .partition_point(|hit| hit.region.range().end.line < first);
+                matches.items[start..]
+                    .iter()
+                    .take_while(|hit| hit.region.range().start.line <= last)
+                    .enumerate()
+                    .map(|(index, hit)| (hit.region.range(), current == Some(start + index)))
+                    .collect()
+            })
+    } else {
+        Vec::new()
+    };
+    let geo = Geo {
+        locale,
+        text,
+        gutter,
+        row_h,
+        glyph_w,
+        small: mono(theme::UI_FONT_SM),
+        scroll,
+        head: tab.buf.head(),
+        regions: tab.buf.regions().to_vec(),
+        brackets: tab.brackets(),
+        focused,
+        caret,
+        preedit: if active { app.preedit.clone() } else { String::new() },
+    };
+    let doc_height = tab.doc.total_height();
+    let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, &hits);
+    if show_mini {
+        paint_minimap(ui, &pal, tab, minimap, text.height());
+    }
+    let vertical = Rect::from_min_max(
+        Pos2::new(text.right(), text.top()),
+        Pos2::new(text.right() + scrollbar_width, text.bottom()),
+    );
+    if let Some(value) = scrollbar(ui, vertical, true, scroll.y, text.height(), max_y, &pal) {
+        tab.buf.scroll_y = value;
+        ctx.request_repaint();
+    }
+    if !wrap {
+        let horizontal = Rect::from_min_max(
+            Pos2::new(text.left() + gutter, text.bottom()),
+            Pos2::new(text.right(), text.bottom() + scrollbar_width),
         );
-        if let Some(value) = scrollbar(ui, vertical, true, scroll.y, text.height(), max_y, &pal) {
-            tab.buf.scroll_y = value;
+        let max_x = (tab.doc.widest_col() as f32 * glyph_w - content_width).max(scroll.x);
+        if let Some(value) =
+            scrollbar(ui, horizontal, false, scroll.x, content_width, max_x, &pal)
+        {
+            tab.buf.scroll_x = value;
             ctx.request_repaint();
         }
-        if !wrap {
-            let horizontal = Rect::from_min_max(
-                Pos2::new(text.left() + gutter, text.bottom()),
-                Pos2::new(text.right(), text.bottom() + scrollbar_width),
-            );
-            let max_x = (tab.doc.widest_col() as f32 * glyph_w - content_width).max(scroll.x);
-            if let Some(value) =
-                scrollbar(ui, horizontal, false, scroll.x, content_width, max_x, &pal)
-            {
-                tab.buf.scroll_x = value;
-                ctx.request_repaint();
-            }
-        }
-        app.wrap_width = wrap_width;
-        if let Some(line) = fold {
+    }
+    if let Some(line) = fold {
+        if active {
             app.run(Cmd::FoldAt(line), ctx);
+        } else {
+            tab.toggle_fold(line);
+            ctx.request_repaint();
         }
-    });
+    }
+    Pane { bounds: rect, text, minimap, wrap_width, doc_height }
+
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1196,6 +1283,11 @@ pub(crate) fn gutter_width(glyph_w: f32, lines: usize) -> f32 {
     digits * glyph_w + 2.0 * GUTTER_PAD
 }
 
+fn configured_color(hex: Option<&str>, fallback: Color32) -> Color32 {
+    hex.and_then(|value| Color32::from_hex(value).ok())
+        .unwrap_or(fallback)
+}
+
 fn paint_text(
     ui: &mut egui::Ui,
     pal: &Palette,
@@ -1229,24 +1321,28 @@ fn paint_text(
                 ),
             ),
             0.0,
-            pal.highlight_line,
+            configured_color(settings.highlight_line_color.as_deref(), pal.highlight_line),
         );
     }
-    for column in &settings.rulers {
-        let x = left + *column as f32 * g.glyph_w;
+    let ruler_stroke = Stroke::new(
+        settings.ruler_width,
+        configured_color(settings.ruler_color.as_deref(), pal.ruler),
+    );
+    let draw_ruler = |x| {
         if content.x_range().contains(x) {
             painter.line_segment(
                 [Pos2::new(x, content.top()), Pos2::new(x, content.bottom())],
-                Stroke::new(1.0, pal.ruler),
+                ruler_stroke,
             );
+        }
+    };
+    if settings.show_rulers {
+        for column in &settings.rulers {
+            draw_ruler(left + *column as f32 * g.glyph_w);
         }
     }
     if settings.draw_centered {
-        let x = content.center().x;
-        painter.line_segment(
-            [Pos2::new(x, content.top()), Pos2::new(x, content.bottom())],
-            Stroke::new(1.0, pal.ruler),
-        );
+        draw_ruler(content.center().x);
     }
 
     let selection = if g.focused {
@@ -1254,11 +1350,11 @@ fn paint_text(
     } else {
         pal.selection_inactive
     };
-    let guides = !document.fast_layout
-        && settings
-            .indent_guide_options
-            .iter()
-            .any(|value| value != "none");
+    let guides = !document.fast_layout && settings.indent_guides_enabled();
+    let guide_stroke = Stroke::new(
+        settings.indent_guide_width,
+        configured_color(settings.indent_guide_color.as_deref(), pal.indent_guide),
+    );
     let mut fold_clicked = None;
     for &line in lines {
         let Some(galley) = tab.doc.galley(line) else {
@@ -1281,7 +1377,7 @@ fn paint_text(
                             Pos2::new(x, y),
                             Pos2::new(x, y + tab.doc.rows_of(line) as f32 * g.row_h),
                         ],
-                        Stroke::new(1.0, pal.indent_guide),
+                        guide_stroke,
                     );
                 }
             }

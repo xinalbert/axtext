@@ -1,0 +1,72 @@
+{
+  // axtext defaults. Add only the keys you want to change to your Preferences.json.
+  // Remove a key from Preferences.json to inherit its default on the next launch.
+
+  // Interface and text
+  "interface_language": "system", // system, en-US, or zh-CN
+  "theme": "Default", // Default or dark for the dark palette, light for the light palette
+  "font_size": 12.0, // Editor text size in logical points
+  "line_spacing": 1.0, // Extra spacing between rows, in logical points
+  "line_padding_top": 0.0, // Extra padding above text, in logical points
+  "line_padding_bottom": 0.0, // Extra padding below text, in logical points
+
+  // Column rulers
+  "show_rulers": true, // Show or hide the column rulers together
+  "rulers": [80], // Columns to mark, for example [80, 100, 120]
+  "ruler_width": 1.0, // Positive line thickness in logical points
+  "ruler_color": null, // null uses the theme. Example: "#8B949E" or "#8B949E80" (with alpha)
+  "draw_centered": false, // Show a viewport-center guide using the ruler style
+
+  // Editor display
+  "show_line_numbers": true, // Show line numbers in the gutter
+  "hide_minimap": false, // Set to true to hide the minimap
+  "highlight_line": true, // Highlight the line at the primary caret
+  "highlight_line_color": null, // null uses the theme. Example: "#6389B330"
+  "word_wrap": "auto", // auto enables soft wrap, off disables it
+  "wrap_width": 0, // Maximum wrap column, or 0 to use the available editor width
+  "draw_white_space": "none", // none, selection, boundary, or all
+  "scroll_speed": 1.0, // Scroll distance multiplier
+
+  // Indentation
+  "tab_size": 4, // Tab width in columns
+  "translate_tabs_to_spaces": false, // Insert spaces when indenting
+  "detect_indentation": true, // Detect the indentation already used by a file
+  "show_indent_guides": null, // true or false. null follows indent_guide_options
+  "indent_guide_options": ["draw_normal"], // Existing configs can use [] to hide the guides
+  "indent_guide_width": 1.0, // Positive line thickness in logical points
+  "indent_guide_color": null, // null uses the theme. Accepts the same hex formats as ruler_color
+
+  // Editing and saving
+  "hot_exit": true, // Save recovery drafts on quit and restore them on launch
+  "copy_with_empty_selection": true, // Copy the current line when nothing is selected
+  "find_selected_text": true, // Start Find with the current selection
+  "trim_trailing_white_space_on_save": false, // Remove trailing whitespace on save
+  "ensure_newline_at_eof_on_save": false, // Add a final newline on save
+  "default_line_ending": "LF", // Line ending for new documents. LF, CRLF, or CR
+  "fallback_encoding": "UTF-8", // Encoding used when automatic detection needs a fallback
+
+  // Window defaults. Restored windows use their workspace geometry and sidebar state.
+  "window_width": 1100.0,
+  "window_height": 700.0,
+  "side_bar_visible": true,
+  "panel_visible": false,
+
+  // Compatibility keys. Retained when reading older files.
+  "font_face": "Menlo", // Font selection uses installed fonts or the AXTEXT_FONT environment variable
+  "font_options": [],
+  "draw_whitespace_options": ["selection"], // Active whitespace setting is draw_white_space
+  "margin": 4,
+  "word_wrap_at_preceding_space": false,
+  "caret_style": "smooth",
+  "caret_extra_width": 0.0,
+  "caret_extra_top": 0.0,
+  "caret_extra_bottom": 0.0,
+  "overlay_scroll_bars": "enabled",
+  "incremental_find_delay": 0.2,
+  "gpu_window": false,
+  "show_tab_close_buttons": true,
+  "tab_overdraw": true,
+  "color_scheme": "Mariana", // Active palette setting is theme
+  "color_scheme_dark": "Mariana",
+  "color_scheme_light": "Breakers"
+}

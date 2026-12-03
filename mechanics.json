@@ -57,7 +57,8 @@
    "name": "ruler column",
    "group": "layout",
    "value": 80,
-   "source": "Preferences.sublime-settings:46"
+   "source": "data/Preferences.default.jsonc, initial column from Preferences.sublime-settings:46",
+   "notes": "Visible by default, with a 1 logical point stroke and the current theme color. Visibility, columns, width and color are configurable."
   },
   {
    "name": "caret width",

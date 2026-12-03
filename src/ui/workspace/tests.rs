@@ -8,7 +8,41 @@ use std::time::{Duration, Instant};
 fn workspace(path: &std::path::Path) -> Workspace {
     let (store, saved) = WorkspaceStore::open(path.join("session.json")).unwrap();
     let root = App::new(Settings::default(), &[], None, None);
-    Workspace::new(root, Some(store), saved, true, None)
+    Workspace::new(root, Some(store), saved, true)
+}
+
+#[test]
+fn workspace_restores_document_split_while_settings_is_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("first.txt");
+    let second = directory.path().join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    let ctx = Context::default();
+    let mut app = workspace(directory.path());
+    app.root.open_path(&first, &ctx);
+    app.root.open_path(&second, &ctx);
+    app.root.run(Cmd::SplitDown, &ctx);
+    let split = app.root.split.as_mut().unwrap();
+    split.fraction = 0.6;
+    let documents = split.tabs;
+    let active = split.active;
+    app.root.preferences_path = Some(directory.path().join("Preferences.json"));
+    app.root.run(Cmd::OpenSettings, &ctx);
+    assert!(app.root.settings_open());
+    app.commit(None, &BTreeSet::new()).unwrap();
+    drop(app);
+
+    let restored = workspace(directory.path());
+    assert!(!restored.root.settings_open());
+    let split = restored.root.split.as_ref().unwrap();
+    assert_eq!(split.direction, crate::ui::split::Direction::Down);
+    assert_eq!(split.fraction, 0.6);
+    assert_eq!(split.tabs, documents);
+    assert_eq!(split.active, active);
+    assert!(restored.root.tabs.iter().all(|tab| {
+        tab.buf.path.as_ref().is_none_or(|path| path == &first || path == &second)
+    }));
 }
 
 #[test]

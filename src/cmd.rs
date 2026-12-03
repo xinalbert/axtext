@@ -9,6 +9,7 @@ use axeguiponent::{CommandPaletteState, PaletteItem};
 pub enum Cmd {
     New,
     Open,
+    OpenSettings,
     OpenFolder(String),
     Save,
     SaveAs,
@@ -62,10 +63,15 @@ pub enum Cmd {
     MoveFileRight,
     MoveToNewWindow,
     CloseWindow,
+    SplitRight,
+    SplitDown,
+    FocusOtherPane,
+    CloseSplit,
     FontLarger,
     FontSmaller,
     FontReset,
     ToggleMinimap,
+    ToggleRulers,
     ToggleWordWrap,
     ToggleCentered,
     ToggleWhitespace,
@@ -108,12 +114,29 @@ pub enum Cmd {
 }
 
 impl Cmd {
+    pub(crate) fn available_in_settings(&self) -> bool {
+        self.edits_document() || matches!(
+            self,
+            Self::OpenSettings | Self::Save | Self::SaveAll | Self::Close | Self::CloseWindow | Self::Quit
+                | Self::Copy | Self::RequestPaste
+                | Self::SelectAll | Self::FocusOtherPane | Self::Find | Self::Replace | Self::IncrementalFind
+                | Self::FindNext | Self::FindPrev | Self::FindAll | Self::ReplaceCurrent | Self::ReplaceAll
+                | Self::ToggleCaseSensitive | Self::ToggleWholeWord | Self::ToggleRegex | Self::TogglePreserveCase
+                | Self::HidePanel | Self::GotoLine | Self::GotoSymbol | Self::GotoLineNum(_)
+                | Self::Home | Self::End | Self::HomeSelect | Self::EndSelect | Self::WordLeft
+                | Self::WordRight | Self::WordLeftSelect | Self::WordRightSelect | Self::PageUp
+                | Self::PageDown | Self::PageUpSelect | Self::PageDownSelect
+                | Self::SelectLine | Self::ToggleFold | Self::FoldAt(_)
+        )
+    }
+
     /// (Fluent message ID, keybinding hint)
     pub fn describe(&self) -> (&'static str, &'static str) {
         use Cmd::*;
         match self {
             New => ("cmd-new", "⌘N"),
             Open => ("cmd-open", "⌘O"),
+            OpenSettings => ("cmd-open-settings", "⌘,"),
             Save => ("cmd-save", "⌘S"),
             SaveAs => ("cmd-save-as", "⇧⌘S"),
             SaveAll => ("cmd-save-all", "⌥⌘S"),
@@ -165,10 +188,15 @@ impl Cmd {
             MoveFileRight => ("cmd-move-file-right", "⌘⇧→"),
             MoveToNewWindow => ("cmd-move-to-new-window", ""),
             CloseWindow => ("cmd-close-window", ""),
+            SplitRight => ("cmd-split-right", ""),
+            SplitDown => ("cmd-split-down", ""),
+            FocusOtherPane => ("cmd-focus-other-pane", ""),
+            CloseSplit => ("cmd-close-split", ""),
             FontLarger => ("cmd-font-larger", "⌘+"),
             FontSmaller => ("cmd-font-smaller", "⌘-"),
             FontReset => ("cmd-font-reset", "⌘0"),
             ToggleMinimap => ("cmd-toggle-minimap", "⌘K ⌘M"),
+            ToggleRulers => ("cmd-toggle-rulers", ""),
             ToggleWordWrap => ("cmd-toggle-word-wrap", ""),
             ToggleCentered => ("cmd-toggle-centered", "⇧⌘⌃U"),
             ToggleWhitespace => ("cmd-toggle-whitespace", ""),
@@ -210,7 +238,7 @@ impl Cmd {
     pub fn group(&self) -> &'static str {
         use Cmd::*;
         match self {
-            New | Open | Save | SaveAs | SaveAll | Close | CopyPath | OpenFolder(_)
+            New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | Paste(_) | SelectAll => "menu-edit",
             SplitSelectionIntoLines
@@ -235,7 +263,8 @@ impl Cmd {
             GotoOverlay | CommandPalette | GotoSymbol | GotoLine | ToggleSideBar | TogglePanel => {
                 "group-goto"
             }
-            NextFile | PrevFile | MoveFileLeft | MoveFileRight | MoveToNewWindow | CloseWindow => "group-tabs",
+            NextFile | PrevFile | MoveFileLeft | MoveFileRight | MoveToNewWindow | CloseWindow
+            | SplitRight | SplitDown | FocusOtherPane | CloseSplit => "group-tabs",
             _ => "menu-view",
         }
     }

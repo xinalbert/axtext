@@ -32,6 +32,54 @@ The editor loads an available system monospace font such as Menlo on macOS.
 The layout metrics, colors and keybindings are documented in the
 [editor mechanics](MECHANICS.md) and [machine-readable values](mechanics.json).
 
+## Preferences
+
+The [commented defaults](data/Preferences.default.jsonc) list the available
+settings. Open **axtext → Settings…** on macOS or **File → Settings…** on
+Windows and Linux. The left pane shows the read-only defaults. Edit your
+overrides on the right, save, then restart axtext to apply them.
+
+**Import** loads a JSON or JSONC file into the right pane for review. **Export**
+writes the current contents of that pane, including any unsaved edits.
+The **Minimap** checkbox controls the preview strips for the open settings
+view. Use **View → Toggle Minimap** in the document editor to save your
+default visibility.
+
+| Platform | User preferences file |
+| --- | --- |
+| macOS / Linux | `$XDG_CONFIG_HOME/axtext/Preferences.json` or `~/.config/axtext/Preferences.json` |
+| Windows | `%APPDATA%\axtext\Preferences.json` |
+
+For example, show two column rulers with a custom stroke.
+
+```json
+{
+  "show_rulers": true,
+  "rulers": [80, 100],
+  "ruler_width": 2,
+  "ruler_color": "#8B949E80"
+}
+```
+
+Set `show_rulers` to `false` or use **View → Toggle Column Rulers** to
+hide the column rulers. Set a color to `null` to use the theme color.
+The same defaults file shows the switches and appearance settings for
+indent guides, line highlighting, wrapping, the sidebar, and the minimap.
+
+Existing `data/Preferences.json` files in the launch directory and saved
+interface-language preferences still supply fallback values. Keys in the user
+file take precedence. Menu changes save individual keys to the user file
+and serialize it as formatted JSON.
+
+## Split editing
+
+Use **View → Split Right** or **View → Split Down** to show two documents in
+one window. Click a pane or use **Focus Other Pane** to switch. Selecting or
+opening a tab updates the focused pane, and you can drag the divider to
+resize the panes. **Close Split** returns to one pane and keeps the tabs open.
+The top tab bar identifies the focused document in both split directions.
+Settings opens the same editor with a left and right pane.
+
 ## Files and recovery
 
 - Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
@@ -103,6 +151,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/main.rs` | CLI parsing, window setup and screenshot mode |
 | `src/ui.rs` | Per-window editor state, input and focus |
 | [`src/ui/workspace.rs`](src/ui/workspace.rs) | Native windows, tab transfers and workspace lifecycle |
+| `src/ui/split.rs` and `src/ui/settings_page.rs` | Split pane state and the settings documents |
 | `src/view.rs` | Editor and panel layout |
 | `src/menu.rs` and `src/menu/macos.rs` | Menu commands and macOS AppKit integration |
 | `src/i18n.rs` and `locales/` | Interface language resolution and Fluent resources |

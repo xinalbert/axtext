@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod files;
+mod settings_page;
+pub(crate) mod split;
 pub mod workspace;
 pub(crate) use files::{file_name, FileDialog};
 
@@ -374,6 +376,9 @@ pub struct App {
     /// False until the first frame has run (fonts need it).
     started: bool,
     pub settings: Settings,
+    pub(crate) preferences_path: Option<PathBuf>,
+    settings_page: Option<settings_page::SettingsPage>,
+    pub(crate) split: Option<split::Split>,
     pub pal: Palette,
     pub tabs: Vec<Tab>,
     pub cur: usize,
@@ -480,6 +485,9 @@ impl App {
             locale,
             grammars: Arc::default(),
             settings,
+            preferences_path: None,
+            settings_page: None,
+            split: None,
             pal,
             tabs,
             cur: 0,
@@ -748,7 +756,11 @@ impl App {
         self.find_actions.clear();
         let (events, time) = ctx.input(|i| (i.raw.events.clone(), i.time));
         self.time = time;
-        if self.shot.is_some() || self.file_modal_visible() || egui::Popup::is_any_open(ctx) {
+        if self.shot.is_some()
+            || self.settings_prompt_open()
+            || self.file_modal_visible()
+            || egui::Popup::is_any_open(ctx)
+        {
             self.dragging = false;
             return;
         }
@@ -763,7 +775,7 @@ impl App {
         }
 
         for ev in events {
-            if self.file_modal_visible() || self.exit_approved {
+            if self.settings_prompt_open() || self.file_modal_visible() || self.exit_approved {
                 break;
             }
             let tab_before_event = self.tabs[self.cur].id;
@@ -855,10 +867,20 @@ impl App {
                     button,
                     modifiers,
                 } => {
+                    if pressed {
+                        self.activate_pane_at(pos, ctx);
+                    }
                     self.on_pointer_button(pos, pressed, button, time, modifiers);
                 }
                 egui::Event::PointerMoved(pos) => self.update_drag(pos),
                 egui::Event::MouseWheel { unit, delta, .. } => {
+                    if self.overlay.is_none()
+                        && ctx.input(|input| input.pointer.hover_pos())
+                            .is_some_and(|pos| self.scroll_inactive_pane(pos, delta, unit))
+                    {
+                        ctx.request_repaint();
+                        continue;
+                    }
                     let over_document = ctx.input(|input| {
                         input.pointer.hover_pos().is_some_and(|pos| {
                             (self.reg.text.contains(pos) || self.reg.minimap.contains(pos))
@@ -904,6 +926,7 @@ impl App {
             self.intents = actions;
             if self.tabs[self.cur].id != tab_before_event {
                 self.cancel_composition();
+                self.sync_split();
             }
         }
         if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
@@ -1220,6 +1243,9 @@ impl App {
 
         // The macOS keymap measured in MECHANICS.md §3.
         let cmd = match (m.command, m.alt, m.shift, key) {
+            (false, false, false, egui::Key::Escape) if self.settings_open()
+                && !self.panel_open && self.focused_field(ctx).is_none() => Close,
+            (true, false, false, egui::Key::Comma) => OpenSettings,
             (true, false, _, egui::Key::N) => New,
             (true, false, _, egui::Key::O) => Open,
             (true, false, false, egui::Key::S) => Save,
@@ -1495,6 +1521,7 @@ impl App {
             && !self.suspended
             && self.editor_has_input(&ctx)
             && !self.file_modal_visible()
+            && !self.settings_prompt_open()
             && !self.tabs[self.cur].is_read_only()
         {
             if let Some(caret) = view::caret_rect(self) {
@@ -1515,7 +1542,8 @@ impl App {
 #[cfg(target_os = "macos")]
 impl App {
     fn menu_commands_active(&self) -> bool {
-        self.shot.is_none() && !self.exit_approved && !self.suspended && !self.file_modal_visible()
+        self.shot.is_none() && !self.exit_approved && !self.suspended
+            && !self.file_modal_visible() && !self.settings_prompt_open()
     }
 }
 
@@ -1701,6 +1729,57 @@ mod component_tests {
         frame(&mut app, &ctx, vec![]);
         assert_eq!(app.reg.status, status);
         assert_eq!(app.reg.side.width(), resized_width);
+    }
+
+    #[test]
+    fn split_panes_route_input_to_the_selected_file_in_both_directions() {
+        let directory = tempfile::tempdir().unwrap();
+        let left = directory.path().join("first.txt");
+        let right = directory.path().join("second.txt");
+        std::fs::write(&left, "first").unwrap();
+        std::fs::write(&right, "second").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[left, right], None, None);
+        app.run(Cmd::SplitRight, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        let split = app.split.as_ref().unwrap();
+        assert!(split.panes[0].bounds.right() < split.panes[1].bounds.left());
+        assert!(split.panes.iter().all(|pane| pane.text.top() == pane.bounds.top()));
+        assert_eq!(split.active, 1);
+        frame(&mut app, &ctx, vec![Event::Text("R ".into())]);
+        assert_eq!(app.tabs[1].buf.line_text(0), "R second");
+        assert_eq!(app.tabs[0].buf.line_text(0), "first");
+
+        app.run(Cmd::SplitDown, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        let split = app.split.as_ref().unwrap();
+        assert!(split.panes[0].bounds.bottom() < split.panes[1].bounds.top());
+        assert!(split.panes.iter().all(|pane| pane.text.top() == pane.bounds.top()));
+        let pos = split.panes[0].bounds.left_top() + egui::vec2(30.0, 10.0);
+        frame(&mut app, &ctx, vec![
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            Event::Text("L ".into()),
+        ]);
+        assert_eq!(app.tabs[0].buf.line_text(0), "L first");
+        assert_eq!(app.tabs[1].buf.line_text(0), "R second");
+        app.run(Cmd::CloseSplit, &ctx);
+        assert!(app.split.is_none());
+        assert_eq!(app.tabs.len(), 2);
+    }
+
+    #[test]
+    fn ruler_toggle_persists_only_visibility() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Preferences.json");
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.preferences_path = Some(path.clone());
+        let ctx = Context::default();
+
+        app.run(Cmd::ToggleRulers, &ctx);
+        assert!(!app.settings.show_rulers);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, serde_json::json!({ "show_rulers": false }));
     }
 
     #[test]

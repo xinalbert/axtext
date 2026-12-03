@@ -79,10 +79,15 @@ fn command_list() -> Vec<Cmd> {
         MoveFileRight,
         MoveToNewWindow,
         CloseWindow,
+        SplitRight,
+        SplitDown,
+        FocusOtherPane,
+        CloseSplit,
         FontLarger,
         FontSmaller,
         FontReset,
         ToggleMinimap,
+        ToggleRulers,
         ToggleWordWrap,
         ToggleCentered,
         ToggleWhitespace,
@@ -91,6 +96,7 @@ fn command_list() -> Vec<Cmd> {
         ToggleTheme,
         SelectSyntax,
         SelectLanguage,
+        OpenSettings,
         PageUp,
         PageDown,
         Home,
@@ -233,6 +239,9 @@ impl App {
                     )
                     .left()
             });
+        if !text_w.is_finite() || text_w <= 0.0 {
+            return;
+        }
         if x < t.buf.scroll_x {
             t.buf.scroll_x = x.max(0.0);
         } else if x > t.buf.scroll_x + text_w - glyph_w * 2.0 {
@@ -261,6 +270,23 @@ impl App {
 
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
         use Cmd::*;
+        if self.run_settings_command(&cmd, ctx) {
+            return;
+        }
+        let preference = match &cmd {
+            FontLarger | FontSmaller | FontReset => Some("font_size"),
+            ToggleMinimap => Some("hide_minimap"),
+            ToggleRulers => Some("show_rulers"),
+            ToggleWordWrap => Some("word_wrap"),
+            ToggleCentered => Some("draw_centered"),
+            ToggleWhitespace => Some("draw_white_space"),
+            ToggleIndentGuides => Some("show_indent_guides"),
+            ToggleTheme => Some("theme"),
+            ToggleSideBar => Some("side_bar_visible"),
+            TogglePanel => Some("panel_visible"),
+            SetLanguage(_) => Some("interface_language"),
+            _ => None,
+        };
         let now = self.time * 1000.0;
         if self.is_saving() && matches!(cmd, Save | SaveAs | SaveAll) {
             self.set_message("status-other-save");
@@ -271,6 +297,7 @@ impl App {
             return;
         }
         match cmd {
+            OpenSettings => self.open_settings(ctx),
             New => {
                 self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
                 self.cur = self.tabs.len() - 1;
@@ -581,11 +608,19 @@ impl App {
                 self.move_to_new_window(self.tabs[self.cur].id, ctx);
             }
             CloseWindow => self.request_close_window(ctx),
+            SplitRight => self.split_editor(crate::ui::split::Direction::Right, ctx),
+            SplitDown => self.split_editor(crate::ui::split::Direction::Down, ctx),
+            FocusOtherPane => {
+                if let Some(split) = &self.split {
+                    self.activate_split_pane(1 - split.active, ctx);
+                }
+            }
+            CloseSplit => self.split = None,
             MoveFileRight => self.move_tab(1),
             FontLarger => self.zoom_font(1.0, ctx),
             FontSmaller => self.zoom_font(-1.0, ctx),
             FontReset => {
-                self.settings.font_size = 12.0;
+                self.settings.font_size = crate::prefs::Settings::default().font_size;
                 self.zoom_font(0.0, ctx);
             }
             ToggleMinimap => {
@@ -597,6 +632,7 @@ impl App {
                     "status-minimap-shown"
                 });
             }
+            ToggleRulers => self.settings.show_rulers = !self.settings.show_rulers,
             ToggleWordWrap => {
                 self.settings.word_wrap = if self.settings.wrap_enabled() {
                     "off".to_string()
@@ -625,12 +661,7 @@ impl App {
                 };
             }
             ToggleIndentGuides => {
-                self.settings.indent_guide_options =
-                    if self.settings.indent_guide_options.is_empty() {
-                        vec!["boundary".to_string()]
-                    } else {
-                        Vec::new()
-                    };
+                self.settings.show_indent_guides = Some(!self.settings.indent_guides_enabled());
             }
             ToggleFold => {
                 let line = self.tabs[self.cur].buf.head().line;
@@ -655,13 +686,7 @@ impl App {
             }
             SelectSyntax => self.open_overlay(OverlayMode::Syntax, ctx),
             SelectLanguage => self.open_overlay(OverlayMode::Language, ctx),
-            SetLanguage(language) => {
-                self.apply_language(language);
-                if let Err(error) = crate::prefs::save_language(language) {
-                    eprintln!("could not save interface language: {error}");
-                    self.set_message("language-not-saved");
-                }
-            }
+            SetLanguage(language) => self.apply_language(language),
             SetSyntax(selection) => {
                 let tab = &mut self.tabs[self.cur];
                 tab.syntax = selection;
@@ -696,6 +721,13 @@ impl App {
             WordRightSelect => self.caret_word(1, true),
             Quit => self.request_quit(ctx),
         }
+        if let (Some(key), Some(path)) = (preference, &self.preferences_path) {
+            if let Err(error) = self.settings.save_override(path, key) {
+                eprintln!("could not save {} to {}: {error}", key, path.display());
+                self.set_message("preferences-not-saved");
+            }
+        }
+        self.sync_split();
         ctx.request_repaint();
     }
 

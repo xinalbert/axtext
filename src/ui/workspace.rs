@@ -5,6 +5,7 @@ mod persistence;
 mod tests;
 
 use super::files::CloseKind;
+use super::settings_page::Close as SettingsClose;
 use super::{App, Tab};
 use crate::buffer::Buffer;
 #[cfg(target_os = "macos")]
@@ -13,11 +14,12 @@ use crate::session::{SavedWorkspace, WorkspaceStore};
 use egui::{Context, ViewportBuilder, ViewportCommand, ViewportId};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::{io, path::PathBuf};
+use std::io;
 
 pub(super) enum WindowRequest {
     Close,
     Quit,
+    CancelQuit,
     Move(u64),
 }
 
@@ -82,13 +84,11 @@ pub struct Workspace {
     interface_language: crate::i18n::Language,
     can_hide_root: bool,
     store: Option<WorkspaceStore>,
-    preferences_dir: Option<PathBuf>,
     committed: Option<SavedWorkspace>,
     ignored_drafts: BTreeSet<String>,
     quit: Option<Quit>,
     last_checkpoint: f64,
     last_snapshot: f64,
-    last_preferences: f64,
     #[cfg(target_os = "macos")]
     menu: Option<crate::menu::macos::NativeMenu>,
     #[cfg(target_os = "macos")]
@@ -208,7 +208,7 @@ impl Workspace {
             }
         }
         for (id, request) in requests {
-            if self.quit.is_some() {
+            if self.quit.is_some() && !matches!(request, WindowRequest::CancelQuit) {
                 continue;
             }
             let viewport = self.viewport_id(id);
@@ -216,14 +216,16 @@ impl Workspace {
                 WindowRequest::Move(tab) => self.move_tab(id, tab, ctx),
                 WindowRequest::Close => {
                     let accepted = self.with_editor(id, |editor| {
-                        editor.begin_window_close(CloseKind::Window, ctx)
+                        editor.prepare_settings_close(SettingsClose::Window)
+                            .then(|| editor.begin_window_close(CloseKind::Window, ctx))
                     });
-                    if accepted == Some(false) {
+                    if accepted == Some(Some(false)) {
                         self.with_editor(id, |editor| editor.set_message("status-window-busy"));
                     }
                     ctx.request_repaint_of(viewport);
                 }
                 WindowRequest::Quit => self.quit = Some(Quit::Waiting),
+                WindowRequest::CancelQuit => self.quit = None,
             }
         }
     }
@@ -316,7 +318,6 @@ impl Workspace {
         });
         if id == self.root_id {
             if self.children.is_empty() {
-                self.save_preferences();
                 self.root.approve_exit(ctx);
                 return;
             }
@@ -340,9 +341,6 @@ impl Workspace {
                 }
             }
         } else {
-            if !self.root_open && self.children.len() == 1 {
-                self.save_preferences();
-            }
             self.children.retain(|child| child.id != id);
             if !self.root_open && self.children.is_empty() {
                 self.root.approve_exit(ctx);
@@ -374,6 +372,25 @@ impl Workspace {
                 self.quit = Some(quit);
                 return;
             }
+            let mut dirty_settings = None;
+            self.for_editors(|id, editor| {
+                if dirty_settings.is_none() && editor.settings_dirty() {
+                    dirty_settings = Some(id);
+                    editor.prepare_settings_close(SettingsClose::Quit);
+                }
+            });
+            if let Some(id) = dirty_settings {
+                let viewport = self.viewport_id(id);
+                if self.focused != id {
+                    ctx.send_viewport_cmd_to(viewport, ViewportCommand::Focus);
+                }
+                ctx.request_repaint_of(viewport);
+                self.quit = Some(quit);
+                return;
+            }
+            self.for_editors(|_, editor| {
+                editor.prepare_settings_close(SettingsClose::Quit);
+            });
             if self.root.settings.hot_exit && self.store.is_some() {
                 self.for_editors(|_, editor| {
                     editor.cancel_composition();
@@ -436,7 +453,6 @@ impl Workspace {
                 }
             }
         });
-        self.save_preferences();
         self.root.approve_exit(ctx);
     }
 
@@ -540,10 +556,6 @@ impl eframe::App for Workspace {
                 }
             }
         }
-        if time - self.last_preferences >= 30.0 {
-            self.last_preferences = time;
-            self.save_preferences();
-        }
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
 
@@ -588,14 +600,15 @@ impl eframe::App for Workspace {
                     editor.menu_commands_active(),
                     editor.tabs[editor.cur].is_read_only(),
                     editor.native_field_focused,
+                    editor.settings_open(),
                 )
             });
-            if let (Some(menu), Some((locale, active, read_only, field))) = (&self.menu, status) {
+            if let (Some(menu), Some((locale, active, read_only, field, settings))) = (&self.menu, status) {
                 if locale != self.menu_locale {
                     menu.localize(locale);
                     self.menu_locale = locale;
                 }
-                menu.update(active, read_only, field);
+                menu.update(active, read_only, field, settings);
             }
         }
     }
@@ -633,6 +646,7 @@ fn viewport(editor: &App, root: bool) -> ViewportBuilder {
 impl App {
     fn fork(&self, folder: Option<std::path::PathBuf>) -> Self {
         let mut target = Self::new(self.settings.clone(), &[], folder, None);
+        target.preferences_path = self.preferences_path.clone();
         target.grammars = Arc::clone(&self.grammars);
         target.workspace_managed = self.workspace_managed;
         target.side_open = self.side_open;

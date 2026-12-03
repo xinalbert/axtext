@@ -9,7 +9,6 @@ use crate::session::{
 use crate::ui::{files, NEXT_TAB_ID};
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
 use std::sync::{atomic::Ordering, Arc, Mutex};
 
 impl Workspace {
@@ -18,7 +17,6 @@ impl Workspace {
         store: Option<WorkspaceStore>,
         saved: Option<SavedWorkspace>,
         restore: bool,
-        preferences_dir: Option<PathBuf>,
     ) -> Self {
         root.workspace_managed = store.is_some();
         let drafts = store
@@ -107,13 +105,11 @@ impl Workspace {
             interface_language,
             can_hide_root: true,
             store,
-            preferences_dir,
             committed: saved,
             ignored_drafts,
             quit: None,
             last_checkpoint: 0.0,
             last_snapshot: 0.0,
-            last_preferences: 0.0,
             #[cfg(target_os = "macos")]
             menu: None,
             #[cfg(target_os = "macos")]
@@ -134,7 +130,11 @@ impl Workspace {
         };
         let mut ready = Ok(true);
         self.for_editors(|_, editor| {
+            let settings_tabs = editor.settings_page.as_ref().map(|page| page.tabs);
             for tab in &mut editor.tabs {
+                if settings_tabs.is_some_and(|ids| ids.contains(&tab.id)) {
+                    continue;
+                }
                 match tab.checkpoint(&directory) {
                     Err(error) if ready.is_ok() => ready = Err(error),
                     Ok(false) if ready.is_ok() => ready = Ok(false),
@@ -195,14 +195,6 @@ impl Workspace {
             });
         }
         Ok(())
-    }
-
-    pub(super) fn save_preferences(&mut self) {
-        if let Some(directory) = self.preferences_dir.clone() {
-            self.with_editor(self.focused, |editor| {
-                editor.settings.save_to_disk(&directory)
-            });
-        }
     }
 }
 
@@ -285,6 +277,7 @@ impl App {
             .iter()
             .position(|tab| Some(tab.id) == window.active_tab)
             .unwrap_or(0);
+        self.split = window.split.and_then(|split| super::super::split::Split::restore(split, &self.tabs, self.cur));
         self.recent = self
             .tabs
             .iter()
@@ -295,11 +288,23 @@ impl App {
     }
 
     pub(super) fn snapshot(&self, id: u64, discarded: &BTreeSet<u64>) -> SavedWindow {
+        let settings = self.settings_page.as_ref();
         let tabs: Vec<_> = self
             .tabs
             .iter()
+            .filter(|tab| settings.is_none_or(|page| !page.tabs.contains(&tab.id)))
             .map(|tab| tab.snapshot(discarded.contains(&tab.id)))
             .collect();
+        let active_tab = if let Some(page) = settings {
+            Some(page.previous_tab)
+        } else {
+            self.tabs.get(self.cur).map(|tab| tab.id)
+        };
+        let split = if let Some(page) = settings {
+            page.previous_split.as_ref()
+        } else {
+            self.split.as_ref()
+        };
         SavedWindow {
             id,
             position: self.geometry.position,
@@ -308,7 +313,8 @@ impl App {
             folder: self.folder.clone(),
             sidebar: Some(self.side_open),
             sidebar_width: Some(self.side_width),
-            active_tab: self.tabs.get(self.cur).map(|tab| tab.id),
+            active_tab,
+            split: split.map(super::super::split::Split::snapshot),
             tabs,
         }
     }

@@ -90,11 +90,11 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Widget content margin | 4 px | `Default.sublime-theme` `text_widget` / `overlay_control:1282` |
 | UI font sizes | 11 / 12 / 13 / 24 (sm / base / lg / title) | `Default.sublime-theme:5-8` |
 | Minimap text size | 1/3 of the editor font, gutter = 6 px | `SkylineMinimap::draw()` `0x10032547c` |
-| Ruler | single column at 80 | `Preferences.sublime-settings:46` |
+| Ruler | Visible at column 80, 1 logical point wide, theme color. Enable, columns, width and color are configurable. | [axtext defaults](data/Preferences.default.jsonc), initial column from `Preferences.sublime-settings:46` |
 | Scroll speed | 1.0 | `Preferences.sublime-settings:250` |
 | `overlay_scroll_bars` (macOS) | `enabled` | `Preferences (OSX).sublime-settings:6` |
 | `gpu_window` (macOS) | false | `Preferences (OSX).sublime-settings:5` |
-| Window default size | 1100 × 700 logical points | axtext default in `src/prefs.rs` and `src/main.rs`. The initial reference value was estimated. |
+| Window default size | 1100 × 700 logical points | [axtext defaults](data/Preferences.default.jsonc). The initial reference value was estimated. |
 | Minimap width | 90 logical points when available | `MINIMAP_W` in `src/ui.rs`. The minimap is hidden when the editor area is at most 360 points wide or uses the simplified layout. |
 | Editor scrollbar track | 10 logical points | `src/view.rs` editor layout |
 

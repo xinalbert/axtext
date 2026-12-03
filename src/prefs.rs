@@ -1,56 +1,22 @@
 //! Settings for the editor.
 //!
-//! The keys, defaults and value shapes mirror the settings file of the studied
-//! editor (see `MECHANICS.md` for every source), so a settings file written for
-//! it loads here unchanged and vice versa.
+//! The bundled configuration supplies defaults for keys absent from the user file.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde_json::{Map, Value};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-fn d_font_face() -> String {
-    "Menlo".into()
-}
-fn d_font_size() -> f32 {
-    12.0
-}
-fn d_tab_size() -> usize {
-    4
-}
-fn d_margin() -> usize {
-    4
-}
-fn d_line_spacing() -> f32 {
-    1.0
-}
-fn d_caret_style() -> String {
-    "smooth".into()
-}
-fn d_word_wrap() -> String {
-    "auto".into()
-}
-fn d_utf8() -> String {
-    "UTF-8".into()
-}
-fn d_lf() -> String {
-    "LF".into()
-}
-fn d_dark() -> String {
-    "Mariana".into()
-}
-fn d_light() -> String {
-    "Breakers".into()
-}
-fn d_none() -> String {
-    "none".into()
-}
-fn d_one() -> f32 {
-    1.0
-}
-fn d_delay() -> f32 {
-    0.2
-}
+pub(crate) const DEFAULT_PREFERENCES: &str = include_str!("../data/Preferences.default.jsonc");
+const PREFERENCES_NAME: &str = "Preferences.json";
+
+static DEFAULTS: LazyLock<Settings> = LazyLock::new(|| {
+    let defaults = serde_json_lenient(DEFAULT_PREFERENCES).expect("parse bundled preferences");
+    serde_json::from_value(defaults).expect("decode bundled preferences")
+});
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Settings {
     pub interface_language: crate::i18n::Language,
     // --- typography (Preferences.sublime-settings) ---
@@ -76,6 +42,10 @@ pub struct Settings {
     pub margin: usize,
     #[serde(rename = "rulers")]
     pub rulers: Vec<usize>,
+    pub show_rulers: bool,
+    #[serde(deserialize_with = "positive_width")]
+    pub ruler_width: f32,
+    pub ruler_color: Option<String>,
     #[serde(rename = "draw_centered")]
     pub draw_centered: bool,
     #[serde(rename = "word_wrap")]
@@ -104,6 +74,7 @@ pub struct Settings {
     pub caret_extra_bottom: f32,
     #[serde(rename = "highlight_line")]
     pub highlight_line: bool,
+    pub highlight_line_color: Option<String>,
 
     // --- behaviour ---
     #[serde(rename = "hot_exit")]
@@ -124,6 +95,10 @@ pub struct Settings {
     pub draw_white_space: String,
     #[serde(rename = "indent_guide_options")]
     pub indent_guide_options: Vec<String>,
+    pub show_indent_guides: Option<bool>,
+    #[serde(deserialize_with = "positive_width")]
+    pub indent_guide_width: f32,
+    pub indent_guide_color: Option<String>,
     #[serde(rename = "scroll_speed")]
     pub scroll_speed: f32,
     #[serde(rename = "overlay_scroll_bars")]
@@ -160,150 +135,131 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings {
-            interface_language: crate::i18n::Language::System,
-            font_face: d_font_face(),
-            font_size: d_font_size(),
-            line_spacing: d_line_spacing(),
-            font_options: vec![],
-            draw_whitespace_options: vec!["selection".into()],
-            tab_size: d_tab_size(),
-            translate_tabs_to_spaces: false,
-            detect_indentation: true,
-            margin: d_margin(),
-            rulers: vec![80],
-            draw_centered: false,
-            word_wrap: d_word_wrap(),
-            wrap_width: 0,
-            word_wrap_at_preceding_space: false,
-            show_line_numbers: true,
-            hide_minimap: false,
-            line_padding_top: 0.0,
-            line_padding_bottom: 0.0,
-            caret_style: d_caret_style(),
-            caret_extra_width: 0.0,
-            caret_extra_top: 0.0,
-            caret_extra_bottom: 0.0,
-            highlight_line: true,
-            hot_exit: true,
-            copy_with_empty_selection: true,
-            find_selected_text: true,
-            trim_trailing_white_space_on_save: false,
-            ensure_newline_at_eof_on_save: false,
-            default_line_ending: d_lf(),
-            fallback_encoding: d_utf8(),
-            draw_white_space: d_none(),
-            indent_guide_options: vec!["draw_normal".into()],
-            scroll_speed: d_one(),
-            overlay_scroll_bars: d_enabled(),
-            incremental_find_delay: d_delay(),
-            gpu_window: false,
-            show_tab_close_buttons: true,
-            tab_overdraw: true,
-            theme: "Default".into(),
-            color_scheme: d_dark(),
-            color_scheme_dark: d_dark(),
-            color_scheme_light: d_light(),
-            window_width: 1100.0,
-            window_height: 700.0,
-            side_bar_visible: true,
-            panel_visible: false,
-        }
+        DEFAULTS.clone()
     }
-}
-
-fn d_enabled() -> String {
-    "enabled".into()
 }
 
 impl Settings {
-    /// Where settings live: `<cwd>/data/` next to the app, then the usual user
-    /// config directory, so an existing settings file is picked up.
-    pub fn load_from_disk(start: &std::path::Path) -> (Settings, Vec<PathBuf>) {
-        let mut loaded = vec![];
-        let mut s = Settings::default();
-        for p in Self::candidate_paths(start) {
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                match serde_json_lenient(&text) {
-                    Ok(v) => {
-                        if let Ok(ok) = serde_json::from_value::<Settings>(v) {
-                            s = ok;
-                            loaded.push(p);
-                        }
-                    }
-                    Err(e) => eprintln!("ignoring {}: {e}", p.display()),
-                }
+    pub fn load_from_disk(start: &Path) -> (Self, Vec<PathBuf>, PathBuf) {
+        let legacy = start.join("data").join(PREFERENCES_NAME);
+        let user = crate::session::session_dir().map(|path| path.with_file_name(PREFERENCES_NAME));
+        let (settings, loaded) = Self::load_layers(&legacy, user.as_deref());
+        (settings, loaded, user.unwrap_or(legacy))
+    }
+
+    fn load_layers(legacy: &Path, user: Option<&Path>) -> (Self, Vec<PathBuf>) {
+        let mut values = setting_values(&DEFAULTS);
+        let mut loaded = Vec::new();
+        if Some(legacy) != user {
+            load_overrides(legacy, &mut values, &mut loaded);
+        }
+        if let Some(user) = user {
+            let language = user.with_file_name("InterfaceLanguage.json");
+            if let Some(value) = read_legacy_language(&language) {
+                values.insert("interface_language".to_owned(), value);
             }
+            load_overrides(user, &mut values, &mut loaded);
         }
-        if let Some(language) = language_path().and_then(|path| read_language(&path)) {
-            s.interface_language = language;
-        }
-        (s, loaded)
+        let settings =
+            serde_json::from_value(Value::Object(values)).expect("decode validated preferences");
+        (settings, loaded)
     }
 
-    pub fn candidate_paths(start: &std::path::Path) -> Vec<PathBuf> {
-        let mut v = vec![start.join("data").join("Preferences.json")];
-        if let Some(path) = crate::session::session_dir() {
-            v.push(path.with_file_name("Preferences.json"));
+    pub fn save_override(&self, path: &Path, key: &str) -> io::Result<()> {
+        let value = setting_values(self).remove(key).expect("known setting key");
+        let expected = crate::file_io::FileStamp::at(path)?;
+        let mut overrides = read_overrides(path)?.unwrap_or_default();
+        if overrides.get(key) == Some(&value) {
+            return Ok(());
         }
-        v
-    }
-
-    pub fn save_to_disk(&self, start: &std::path::Path) -> Option<PathBuf> {
-        let p = start.join("data").join("Preferences.json");
-        crate::file_io::create_parent(&p).ok()?;
-        let expected = crate::file_io::FileStamp::at(&p).ok()?;
-        crate::file_io::atomic_write(&p, expected.as_ref(), |writer| {
-            serde_json::to_writer_pretty(writer, self).map_err(std::io::Error::other)
-        })
-        .ok()?;
-        Some(p)
+        overrides.insert(key.to_owned(), value);
+        crate::file_io::create_parent(path)?;
+        crate::file_io::atomic_write(path, expected.as_ref(), |writer| {
+            serde_json::to_writer_pretty(writer, &overrides).map_err(io::Error::other)
+        })?;
+        Ok(())
     }
 
     pub fn wrap_enabled(&self) -> bool {
-        match self.word_wrap.as_str() {
-            "off" | "false" => false,
-            _ => true,
-        }
+        !matches!(self.word_wrap.as_str(), "off" | "false")
+    }
+
+    pub fn indent_guides_enabled(&self) -> bool {
+        self.show_indent_guides.unwrap_or_else(|| {
+            self.indent_guide_options
+                .iter()
+                .any(|value| value != "none")
+        })
     }
 }
 
-fn language_path() -> Option<std::path::PathBuf> {
-    Some(crate::session::session_dir()?.with_file_name("InterfaceLanguage.json"))
+fn positive_width<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let width = f32::deserialize(deserializer)?;
+    if width.is_finite() && width > 0.0 {
+        Ok(width)
+    } else {
+        Err(serde::de::Error::custom(
+            "expected a positive, finite line width",
+        ))
+    }
 }
 
-fn read_language(path: &std::path::Path) -> Option<crate::i18n::Language> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+fn setting_values(settings: &Settings) -> Map<String, Value> {
+    match serde_json::to_value(settings).expect("encode preferences") {
+        Value::Object(values) => values,
+        _ => unreachable!("preferences must serialize to an object"),
+    }
 }
 
-pub fn save_language(language: crate::i18n::Language) -> std::io::Result<()> {
-    let path = language_path().ok_or_else(|| std::io::Error::other("config directory unavailable"))?;
-    write_language(&path, language)
+fn read_legacy_language(path: &Path) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    let language: crate::i18n::Language = serde_json::from_slice(&bytes).ok()?;
+    serde_json::to_value(language).ok()
 }
 
-fn write_language(path: &std::path::Path, language: crate::i18n::Language) -> std::io::Result<()> {
-    crate::file_io::create_parent(path)?;
-    let expected = crate::file_io::FileStamp::at(path)?;
-    crate::file_io::atomic_write(path, expected.as_ref(), |writer| {
-        serde_json::to_writer(writer, &language).map_err(std::io::Error::other)
-    })?;
+fn read_overrides(path: &Path) -> io::Result<Option<Map<String, Value>>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    parse_overrides(&text).map(Some)
+}
+
+fn parse_overrides(text: &str) -> io::Result<Map<String, Value>> {
+    match serde_json_lenient(text.trim_start_matches('\u{feff}')).map_err(io::Error::other)? {
+        Value::Object(overrides) => Ok(overrides),
+        _ => Err(io::Error::other("expected an object")),
+    }
+}
+
+pub(crate) fn validate_user_preferences(text: &str) -> io::Result<()> {
+    let mut values = setting_values(&DEFAULTS);
+    values.extend(parse_overrides(text)?);
+    serde_json::from_value::<Settings>(Value::Object(values)).map_err(io::Error::other)?;
     Ok(())
 }
 
-#[cfg(test)]
-mod language_tests {
-    use super::*;
-    use crate::i18n::Language;
-
-    #[test]
-    fn manual_language_and_follow_system_round_trip() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("axtext/InterfaceLanguage.json");
-        for language in [Language::SimplifiedChinese, Language::English, Language::System] {
-            write_language(&path, language).unwrap();
-            assert_eq!(read_language(&path), Some(language));
+fn load_overrides(path: &Path, values: &mut Map<String, Value>, loaded: &mut Vec<PathBuf>) {
+    let overrides = match read_overrides(path) {
+        Ok(Some(overrides)) => overrides,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("ignoring {}: {error}", path.display());
+            return;
+        }
+    };
+    for (key, value) in overrides {
+        let Some(previous) = values.get_mut(&key) else {
+            continue;
+        };
+        let previous = std::mem::replace(previous, value);
+        if let Err(error) = serde_json::from_value::<Settings>(Value::Object(values.clone())) {
+            eprintln!("ignoring {} in {}: {error}", key, path.display());
+            values.insert(key, previous);
         }
     }
+    loaded.push(path.to_path_buf());
 }
 
 /// The original's settings files are JSON with `//` comments and trailing
@@ -358,21 +314,105 @@ pub fn serde_json_lenient(text: &str) -> Result<serde_json::Value, String> {
 
 fn strip_trailing_commas(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let b: Vec<char> = s.chars().collect();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == ',' {
-            let mut j = i + 1;
-            while j < b.len() && b[j].is_whitespace() {
-                j += 1;
+    let mut chars = s.chars();
+    let mut in_string = false;
+    let mut escaped = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            if c == '"' && !escaped {
+                in_string = false;
             }
-            if j < b.len() && (b[j] == '}' || b[j] == ']') {
-                i += 1;
-                continue;
-            }
+            escaped = c == '\\' && !escaped;
+        } else if c == '"' {
+            in_string = true;
+        } else if c == ',' && chars.as_str().trim_start().starts_with(['}', ']']) {
+            continue;
         }
-        out.push(b[i]);
-        i += 1;
+        out.push(c);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Language;
+    use std::fs;
+
+    #[test]
+    fn user_keys_override_legacy_and_bundled_defaults_individually() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("legacy.json");
+        let user = dir.path().join(PREFERENCES_NAME);
+        let (defaults, sources) = Settings::load_layers(&legacy, Some(&user));
+        assert!(sources.is_empty());
+        assert!(defaults.show_rulers);
+        assert_eq!(defaults.rulers, vec![80]);
+        assert_eq!(defaults.ruler_width, 1.0);
+        assert!(defaults.indent_guides_enabled());
+
+        fs::write(
+            &legacy,
+            r#"{"font_size": 15, "hot_exit": false, "indent_guide_options": []}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("InterfaceLanguage.json"), r#""zh-CN""#).unwrap();
+        fs::write(
+            &user,
+            r#"{
+          // A malformed width does not hide the rest of the user settings.
+          "font_size": 18,
+          "show_rulers": false,
+          "ruler_width": 0.0,
+          "interface_language": "en-US",
+        }"#,
+        )
+        .unwrap();
+        let (settings, sources) = Settings::load_layers(&legacy, Some(&user));
+        assert_eq!(sources, vec![legacy.clone(), user.clone()]);
+        assert_eq!(settings.interface_language, Language::English);
+        assert_eq!(settings.font_size, 18.0);
+        assert!(!settings.hot_exit);
+        assert!(!settings.show_rulers);
+        assert_eq!(settings.rulers, vec![80]);
+        assert_eq!(settings.ruler_width, 1.0);
+        assert!(!settings.indent_guides_enabled());
+        fs::remove_file(&user).unwrap();
+        assert_eq!(
+            Settings::load_layers(&legacy, Some(&user))
+                .0
+                .interface_language,
+            Language::SimplifiedChinese
+        );
+    }
+
+    #[test]
+    fn saving_one_override_preserves_other_keys_and_rejects_malformed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PREFERENCES_NAME);
+        fs::write(&path, r##"{"ruler_color": "#80aaff", "unknown": ",}"}"##).unwrap();
+        for language in [
+            Language::SimplifiedChinese,
+            Language::English,
+            Language::System,
+        ] {
+            let settings = Settings {
+                interface_language: language,
+                ..Settings::default()
+            };
+            settings.save_override(&path, "interface_language").unwrap();
+            let (loaded, _) = Settings::load_layers(&dir.path().join("legacy.json"), Some(&path));
+            assert_eq!(loaded.interface_language, language);
+            assert_eq!(loaded.ruler_color.as_deref(), Some("#80aaff"));
+        }
+        let overrides = read_overrides(&path).unwrap().unwrap();
+        assert_eq!(overrides.len(), 3);
+        assert_eq!(overrides["unknown"], ",}");
+        let malformed = "{ broken";
+        fs::write(&path, malformed).unwrap();
+        assert!(Settings::default()
+            .save_override(&path, "show_rulers")
+            .is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), malformed);
+    }
 }

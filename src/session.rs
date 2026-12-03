@@ -30,6 +30,8 @@ pub struct SavedWindow {
     pub sidebar: Option<bool>,
     pub sidebar_width: Option<f32>,
     pub active_tab: Option<u64>,
+    #[serde(default)]
+    pub(crate) split: Option<crate::ui::split::SavedSplit>,
     pub tabs: Vec<SavedTab>,
 }
 

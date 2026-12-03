@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (settings, loaded) = prefs::Settings::load_from_disk(&start);
+    let (settings, loaded, preferences_path) = prefs::Settings::load_from_disk(&start);
     let restore = shot.is_none() && files.is_empty();
     for l in &loaded {
         eprintln!("using settings from {}", l.display());
@@ -74,7 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut editor = ui::App::new(settings, &files, None, shot.clone());
     editor.grammars = Arc::new(grammars::Catalog::for_installation(&start));
-    let workspace = ui::workspace::Workspace::new(editor, store, saved, restore, Some(start));
+    editor.preferences_path = shot.is_none().then_some(preferences_path);
+    let workspace = ui::workspace::Workspace::new(editor, store, saved, restore);
     let opts = eframe::NativeOptions {
         viewport: workspace.viewport(),
         // In screenshot mode there is nobody to type to.

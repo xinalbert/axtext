@@ -1470,11 +1470,15 @@ impl Buffer {
         }
         self.apply_file_rules(&result.rules);
         self.path = Some(path.to_path_buf());
-        self.disk_stamp = Some(result.stamp);
         self.read_only = false;
+        self.mark_saved(result.stamp);
+        self.lang = Lang::from_path(&path.to_string_lossy());
+    }
+
+    pub(crate) fn mark_saved(&mut self, stamp: FileStamp) {
+        self.disk_stamp = Some(stamp);
         self.saved_version = self.version;
         self.dirty = false;
-        self.lang = Lang::from_path(&path.to_string_lossy());
     }
 
     #[cfg(test)]
