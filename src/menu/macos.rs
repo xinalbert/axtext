@@ -2,6 +2,7 @@
 
 use super::GROUPS;
 use crate::cmd::Cmd;
+use crate::i18n::Locale;
 use egui::{Event, Key, Modifiers};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
@@ -9,7 +10,7 @@ use objc2_app_kit::{
     NSApplication, NSEventModifierFlags as Flags, NSMenu, NSMenuItem, NSMenuItemValidation,
     NSPasteboard, NSPasteboardTypeString,
 };
-use objc2_foundation::{ns_string, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 use std::cell::{Cell, RefCell};
 
 struct MenuState {
@@ -64,17 +65,18 @@ define_class!(
 
 pub(crate) struct NativeMenu {
     target: Retained<MenuTarget>,
+    labels: Vec<(Retained<NSMenuItem>, &'static str)>,
 }
 
 impl NativeMenu {
-    pub(crate) fn install(ctx: &egui::Context) -> Option<Self> {
+    pub(crate) fn install(ctx: &egui::Context, locale: Locale) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let application = NSApplication::sharedApplication(mtm);
         // winit installs the application menu before eframe creates the editor.
         let menubar = application.mainMenu()?;
         let app_menu = menubar.itemAtIndex(0)?.submenu()?;
-        let quit = app_menu
-            .itemArray()
+        let application_items = app_menu.itemArray();
+        let quit = application_items
             .iter()
             .find(|item| item.action() == Some(sel!(terminate:)))?;
 
@@ -93,12 +95,31 @@ impl NativeMenu {
         });
         // SAFETY: NSObject's initializer takes no arguments.
         let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
+        let mut labels = Vec::new();
+        for item in application_items.iter() {
+            let action = item.action();
+            let id = if action == Some(sel!(terminate:)) {
+                Cmd::Quit.describe().0
+            } else if action == Some(sel!(orderFrontStandardAboutPanel:)) {
+                "native-about"
+            } else if action == Some(sel!(hide:)) {
+                "native-hide"
+            } else if action == Some(sel!(hideOtherApplications:)) {
+                "native-hide-others"
+            } else if action == Some(sel!(unhideAllApplications:)) {
+                "native-show-all"
+            } else if item.submenu().is_some() {
+                "native-services"
+            } else {
+                continue;
+            };
+            labels.push((item, id));
+        }
         bind(&quit, &target, quit_index);
-        quit.setTitle(ns_string!("Quit axtext"));
 
         let mut index = 0;
-        for &(name, commands) in GROUPS {
-            let title = NSString::from_str(name);
+        for &(id, commands) in GROUPS {
+            let title = NSString::from_str(&locale.text(id));
             let menu = NSMenu::initWithTitle(mtm.alloc(), &title);
             let heading = NSMenuItem::new(mtm);
             heading.setTitle(&title);
@@ -109,7 +130,7 @@ impl NativeMenu {
                     let item = unsafe {
                         NSMenuItem::initWithTitle_action_keyEquivalent(
                             mtm.alloc(),
-                            &NSString::from_str(cmd.describe().0),
+                            &NSString::from_str(&locale.text(cmd.describe().0)),
                             Some(sel!(axtextPerformMenuCommand:)),
                             &NSString::from_str(key),
                         )
@@ -117,14 +138,28 @@ impl NativeMenu {
                     item.setKeyEquivalentModifierMask(flags);
                     bind(&item, &target, index);
                     menu.addItem(&item);
+                    labels.push((item, cmd.describe().0));
                 }
                 index += 1;
             }
             heading.setSubmenu(Some(&menu));
             menubar.addItem(&heading);
+            labels.push((heading, id));
         }
 
-        Some(Self { target })
+        let menu = Self { target, labels };
+        menu.localize(locale);
+        Some(menu)
+    }
+
+    pub(crate) fn localize(&self, locale: Locale) {
+        for (item, id) in &self.labels {
+            let title = NSString::from_str(&locale.text(id));
+            item.setTitle(&title);
+            if let Some(submenu) = item.submenu() {
+                submenu.setTitle(&title);
+            }
+        }
     }
 
     pub(crate) fn take_commands(&self) -> Vec<Cmd> {

@@ -34,6 +34,7 @@ type Hit = (std::ops::Range<Pt>, bool);
 /// Everything the text painter needs, snapshotted before painting so the draw
 /// helpers can keep borrowing the tab they were handed.
 struct Geo {
+    locale: crate::i18n::Locale,
     text: Rect,
     gutter: f32,
     row_h: f32,
@@ -80,8 +81,10 @@ fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         )
         .show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                for &(name, commands) in crate::menu::GROUPS {
-                    ui.menu_button(name, |ui| command_buttons(app, ui, ctx, commands));
+                for &(id, commands) in crate::menu::GROUPS {
+                    ui.menu_button(app.locale.text(id).into_owned(), |ui| {
+                        command_buttons(app, ui, ctx, commands);
+                    });
                 }
             });
         });
@@ -91,7 +94,10 @@ fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, comman
     for cmd in commands {
         let enabled = !cmd.edits_document() || !app.tabs[app.cur].is_read_only();
         if ui
-            .add_enabled(enabled, egui::Button::new(cmd.describe().0))
+            .add_enabled(
+                enabled,
+                egui::Button::new(app.locale.text(cmd.describe().0).into_owned()),
+            )
             .clicked()
         {
             ui.close();
@@ -130,7 +136,8 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     };
     let pal = app.pal;
     let active = app.tabs.get(app.cur).map(|tab| tab.id);
-    let names: Vec<_> = app.tabs.iter().map(|tab| tab.buf.name()).collect();
+    let locale = app.locale;
+    let names: Vec<_> = app.tabs.iter().map(|tab| tab.display_name(locale)).collect();
     let tabs: Vec<_> = app
         .tabs
         .iter()
@@ -188,7 +195,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 },
                 |ui| {
                     let button = ui.add(
-                        egui::Button::new("Sidebar")
+                        egui::Button::new(locale.text("sidebar").into_owned())
                             .selected(app.side_open)
                             .frame_when_inactive(app.side_open)
                             .stroke(Stroke::NONE)
@@ -201,7 +208,10 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         // The right side is laid out first, so the tab list shrinks before this gap.
                         ui.add_space(drag_width);
                     }
-                    (button.on_hover_text("Toggle side bar").clicked(), left)
+                    let toggled = button
+                        .on_hover_text(locale.text("cmd-toggle-side-bar").into_owned())
+                        .clicked();
+                    (toggled, left)
                 },
             );
             if drag_width > 0.0 && tabs_right < sidebar_left {
@@ -329,15 +339,24 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         NextPage,
     }
     let pal = app.pal;
+    let locale = app.locale;
+    let saving = locale.text("status-saving");
+    let opening = locale.text("status-opening");
+    let changed = locale.text("status-changed");
+    let read_only = locale.text("status-read-only");
+    let previous = locale.text("previous");
+    let next = locale.text("next");
+    let plain = locale.text("syntax-plain");
+    let mixed = locale.text("status-mixed-endings");
     let mut message = Vec::new();
     if app.is_saving() {
-        message.push(StatusItem::text("Saving…").color(pal.caret));
+        message.push(StatusItem::text(&saving).color(pal.caret));
     } else if app.is_loading() {
-        message.push(StatusItem::button("Opening… Cancel", Action::CancelOpen).color(pal.caret));
+        message.push(StatusItem::button(&opening, Action::CancelOpen).color(pal.caret));
     } else if app.time < app.status_until {
         message.push(StatusItem::text(app.status.as_str()).color(pal.caret));
     } else if app.tabs.get(app.cur).is_some_and(|tab| tab.external_change) {
-        message.push(StatusItem::button("Changed on disk", Action::Reload).color(pal.caret));
+        message.push(StatusItem::button(&changed, Action::Reload).color(pal.caret));
     }
     let mut right = Vec::new();
     let tab_info;
@@ -345,42 +364,54 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     if let Some(buffer) = app.buf() {
         let head = buffer.head();
         tab_info = (
-            format!(
-                "{}: {}",
+            locale.with(
                 if buffer.translate_tabs_to_spaces {
-                    "Spaces"
+                    "status-spaces"
                 } else {
-                    "Tabs"
+                    "status-tabs"
                 },
-                buffer.tab_size
+                [("count", buffer.tab_size.into())],
             ),
-            format!("Ln {}, Col {}", head.line + 1, head.col + 1),
+            locale.with(
+                "status-position",
+                [("line", (head.line + 1).into()), ("column", (head.col + 1).into())],
+            ),
         );
         if buffer.dirty {
             right.push(StatusItem::text("●").color(pal.caret));
         }
         if app.tabs[app.cur].is_read_only() {
-            right.push(StatusItem::text("Read-only"));
+            right.push(StatusItem::text(&read_only));
         }
         if let Some(page) = app.tabs[app.cur].page {
-            page_info = format!(
-                "MiB {} / {}",
-                page.offset / crate::file_io::PAGE_BYTES + 1,
-                page.len.div_ceil(crate::file_io::PAGE_BYTES)
+            page_info = locale.with(
+                "status-page",
+                [
+                    ("page", (page.offset / crate::file_io::PAGE_BYTES + 1).into()),
+                    ("total", page.len.div_ceil(crate::file_io::PAGE_BYTES).into()),
+                ],
             );
             right.extend([
-                StatusItem::button("Previous", Action::PreviousPage),
+                StatusItem::button(&previous, Action::PreviousPage),
                 StatusItem::text(&page_info),
-                StatusItem::button("Next", Action::NextPage),
+                StatusItem::button(&next, Action::NextPage),
             ]);
         }
         right.extend([
             StatusItem::button(
-                app.grammars.name(app.tabs[app.cur].grammar_scope(&app.grammars)),
+                app.tabs[app.cur].grammar_scope(&app.grammars)
+                    .map_or(plain.as_ref(), |scope| app.grammars.name(Some(scope))),
                 Action::Syntax,
             ),
             StatusItem::text(&tab_info.0),
-            StatusItem::button(buffer.line_ending_label(), Action::Ending),
+            StatusItem::button(
+                if buffer.format.mixed_endings.is_some() {
+                    mixed.as_ref()
+                } else {
+                    buffer.line_ending_label()
+                },
+                Action::Ending,
+            ),
             StatusItem::button(buffer.format.encoding.label(), Action::Encoding),
             StatusItem::button(&tab_info.1, Action::Line),
         ]);
@@ -445,7 +476,7 @@ fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         .color(pal.panel_fg),
                 );
                 ui.label(
-                    RichText::new("Find in Files is not rebuilt in this version.")
+                    RichText::new(app.locale.text("find-files-unavailable"))
                         .font(mono(theme::UI_FONT_SM))
                         .color(pal.text_dim),
                 );
@@ -455,6 +486,7 @@ fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) {
+    let locale = app.locale;
     let replacing = matches!(app.panel, PanelKind::Replace);
     let font = app.ui_font.clone();
     let find_id = crate::ui::find_id();
@@ -474,26 +506,26 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
     let (query_changed, navigation) = Sides::new().height(22.0).shrink_left().show(
         ui,
         |ui| {
-            ui.label(RichText::new("Find").font(font.clone()).color(pal.panel_fg));
+            ui.label(RichText::new(locale.text("cmd-find")).font(font.clone()).color(pal.panel_fg));
             let field = TextEdit::singleline(&mut app.find_text)
                 .font(font.clone())
                 .background_color(pal.widget_bg)
-                .hint_text("Search document")
+                .hint_text(locale.text("find-placeholder").into_owned())
                 .desired_width(ui.available_width())
                 .return_key(None)
                 .id(find_id);
             ui.add(field).changed()
         },
         |ui| {
-            let close = find_button(ui, "×", "Close search (Esc)", true);
+            let close = find_button(ui, "×", &locale.text("find-close"), true);
             let select = find_button(
                 ui,
-                "Select All",
-                "Select all matches in the document",
+                &locale.text("find-select-all"),
+                &locale.text("find-select-matches"),
                 can_select_all,
             );
-            let next = find_button(ui, "↓", "Next match (Enter)", has_query);
-            let previous = find_button(ui, "↑", "Previous match (Shift+Enter)", has_query);
+            let next = find_button(ui, "↓", &locale.text("find-next-tip"), has_query);
+            let previous = find_button(ui, "↑", &locale.text("find-previous-tip"), has_query);
             if close {
                 Some(Cmd::HidePanel)
             } else if select {
@@ -518,19 +550,19 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
 
     ui.horizontal(|ui| {
         let options = [
-            ("Aa", "Match case", app.find_case, Cmd::ToggleCaseSensitive),
+            ("Aa".into(), "find-case", app.find_case, Cmd::ToggleCaseSensitive),
             (
-                "Word",
-                "Match whole word",
+                locale.text("find-word"),
+                "find-word-tip",
                 app.find_word,
                 Cmd::ToggleWholeWord,
             ),
-            (".*", "Regular expression", app.find_regex, Cmd::ToggleRegex),
+            (".*".into(), "find-regex", app.find_regex, Cmd::ToggleRegex),
         ];
         for (label, description, selected, cmd) in options {
             if ui
-                .add(egui::Button::new(label).selected(selected))
-                .on_hover_text(description)
+                .add(egui::Button::new(label.into_owned()).selected(selected))
+                .on_hover_text(locale.text(description).into_owned())
                 .clicked()
             {
                 app.run(cmd, ctx);
@@ -539,8 +571,8 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
         }
         if replacing
             && ui
-                .add(egui::Button::new("Preserve Case").selected(app.preserve_case))
-                .on_hover_text("Match the capitalization of replaced text")
+                .add(egui::Button::new(locale.text("find-preserve").into_owned()).selected(app.preserve_case))
+                .on_hover_text(locale.text("find-preserve-tip").into_owned())
                 .clicked()
         {
             app.run(Cmd::TogglePreserveCase, ctx);
@@ -553,29 +585,29 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
             .as_ref()
             .map_or(0, |matches| matches.items.len());
         let status = if app.search.is_running() {
-            if ui.button("Cancel search").clicked() {
+            if ui.button(locale.text("find-cancel").into_owned()).clicked() {
                 app.search.cancel();
             }
-            "Searching…".to_owned()
+            locale.text("find-searching")
         } else if app.search.cancelled {
-            "Search cancelled".to_owned()
+            locale.text("find-cancelled")
         } else if app.search.error.is_some() {
-            "Invalid pattern".to_owned()
+            locale.text("find-invalid")
         } else if app.find_text.is_empty() {
-            String::new()
+            "".into()
         } else if app
             .search
             .matches
             .as_ref()
             .is_some_and(|matches| matches.limited)
         {
-            format!("{total}+ matches")
+            locale.with("find-limited", [("total", total.into())])
         } else if let Some(index) = app.search.current_index(app.tabs[app.cur].buf.regions()) {
-            format!("{} of {total}", index + 1)
+            locale.with("find-current", [("index", (index + 1).into()), ("total", total.into())])
         } else if total == 0 {
-            "No matches".to_owned()
+            locale.text("find-none")
         } else {
-            format!("{total} matches")
+            locale.with("find-count", [("total", total.into())])
         };
         if !status.is_empty() {
             let label = ui.label(RichText::new(status).font(font.clone()).color(pal.text_dim));
@@ -605,26 +637,25 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
                 ui,
                 |ui| {
                     ui.label(
-                        RichText::new("Replace")
+                        RichText::new(locale.text("cmd-replace"))
                             .font(font.clone())
                             .color(pal.panel_fg),
                     );
                     let field = TextEdit::singleline(&mut app.replace_text)
                         .font(font.clone())
                         .background_color(pal.widget_bg)
-                        .hint_text("Replacement text")
+                        .hint_text(locale.text("replace-placeholder").into_owned())
                         .desired_width(ui.available_width())
                         .return_key(None)
                         .id(replace_id);
                     ui.add(field);
                 },
                 |ui| {
-                    let all =
-                        find_button(ui, "Replace All", "Replace all matches", can_replace_all);
+                    let all = find_button(ui, &locale.text("cmd-replace-all"), &locale.text("replace-all-tip"), can_replace_all);
                     let current = find_button(
                         ui,
-                        "Replace",
-                        "Replace current match and move to the next",
+                        &locale.text("cmd-replace"),
+                        &locale.text("replace-next-tip"),
                         can_replace,
                     );
                     if all {
@@ -662,6 +693,7 @@ fn console(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) 
     let font = mono(theme::UI_FONT);
     let cid = crate::ui::console_id();
     let lines = app.console_lines.clone();
+    let help = ["console-help-palette", "console-help-navigation"].map(|id| app.locale.text(id));
     let h = (ui.available_size().y - 26.0).max(16.0);
     ScrollArea::vertical()
         .id_salt("console_log")
@@ -669,7 +701,7 @@ fn console(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) 
         .max_height(h)
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            for l in lines {
+            for l in help.into_iter().chain(lines.into_iter().map(std::borrow::Cow::Owned)) {
                 ui.label(RichText::new(l).font(font.clone()).color(pal.panel_fg));
             }
         });
@@ -696,11 +728,12 @@ fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         return;
     }
     let pal = app.pal;
+    let locale = app.locale;
     let what = match app.prompt {
-        Prompt::GotoLine => "Go to Line:",
-        Prompt::SaveAs(_) => "Save As:",
-        Prompt::OpenEncoded(_) => "Open File:",
-        Prompt::None => "",
+        Prompt::GotoLine => "prompt-line",
+        Prompt::SaveAs(_) => "prompt-save-as",
+        Prompt::OpenEncoded(_) => "prompt-open",
+        Prompt::None => return,
     };
     let pid = crate::ui::prompt_id();
     let frame = Frame::new()
@@ -711,16 +744,16 @@ fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         .frame(frame)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(what).font(mono(theme::UI_FONT)).color(pal.panel_fg));
+                ui.label(RichText::new(locale.text(what)).font(mono(theme::UI_FONT)).color(pal.panel_fg));
                 let te = TextEdit::singleline(&mut app.prompt_text)
                     .font(mono(theme::UI_FONT))
                     .desired_width(340.0)
                     .id(pid);
                 ui.add(te);
                 if matches!(app.prompt, Prompt::SaveAs(_) | Prompt::OpenEncoded(_))
-                    && ui.button("Browse…").clicked()
+                    && ui.button(locale.text("browse").into_owned()).clicked()
                 {
-                    let dialog = rfd::FileDialog::new();
+                    let dialog = rfd::FileDialog::new().set_title(locale.text(what));
                     let path = if matches!(app.prompt, Prompt::SaveAs(_)) {
                         dialog.save_file()
                     } else {
@@ -746,6 +779,8 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(dialog) = app.file_dialog() else {
         return;
     };
+    let locale = app.locale;
+    let cancel = locale.text("cancel");
     let modal = egui::Modal::new(Id::unique("axtext.file_dialog"));
     match dialog {
         FileDialog::Conflict {
@@ -754,22 +789,22 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
             exists,
         } => {
             let title = if same_file {
-                "File changed on disk"
+                "file-changed"
             } else {
-                "File already exists"
+                "file-exists"
             };
             let response = modal.show(ctx, |ui| {
-                ui.heading(title);
+                ui.heading(locale.text(title).into_owned());
                 ui.label(path.display().to_string());
                 ui.horizontal(|ui| {
-                    let action = if exists { "Overwrite" } else { "Recreate" };
-                    if ui.button(action).clicked() {
+                    let action = if exists { "file-overwrite" } else { "file-recreate" };
+                    if ui.button(locale.text(action).into_owned()).clicked() {
                         return Some(0);
                     }
-                    if ui.button("Save As…").clicked() {
+                    if ui.button(locale.text("cmd-save-as").into_owned()).clicked() {
                         return Some(1);
                     }
-                    ui.button("Cancel").clicked().then_some(2)
+                    ui.button(cancel.as_ref()).clicked().then_some(2)
                 })
                 .inner
             });
@@ -783,9 +818,12 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
         }
         FileDialog::Reload => {
             let response = modal.show(ctx, |ui| {
-                ui.heading("Reload from disk?");
-                ui.label("Reloading discards the unsaved edits in this tab.");
-                ui.horizontal(|ui| (ui.button("Reload").clicked(), ui.button("Cancel").clicked()))
+                ui.heading(locale.text("file-reload-title").into_owned());
+                ui.label(locale.text("file-reload-body").into_owned());
+                ui.horizontal(|ui| (
+                    ui.button(locale.text("file-reload").into_owned()).clicked(),
+                    ui.button(cancel.as_ref()).clicked(),
+                ))
                     .inner
             });
             if response.inner.0 || response.inner.1 || response.should_close() {
@@ -795,10 +833,10 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
         FileDialog::Format => {
             let readonly = app.tabs[app.cur].is_read_only();
             let response = modal.show(ctx, |ui| {
-                ui.heading("File format");
+                ui.heading(locale.text("file-format").into_owned());
                 let mut close = false;
                 ui.add_enabled_ui(!readonly, |ui| {
-                    ui.menu_button("Convert encoding on next save", |ui| {
+                    ui.menu_button(locale.text("file-format-convert-encoding").into_owned(), |ui| {
                         for encoding in Encoding::ALL {
                             if ui.button(encoding.label()).clicked() {
                                 app.convert_encoding(encoding);
@@ -807,7 +845,7 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                     });
-                    ui.menu_button("Convert line endings on next save", |ui| {
+                    ui.menu_button(locale.text("file-format-convert-ending").into_owned(), |ui| {
                         for ending in LineEnding::ALL {
                             if ui.button(ending.label()).clicked() {
                                 app.convert_line_ending(ending);
@@ -818,7 +856,7 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
                     });
                 });
                 if app.buf().is_some_and(|buffer| buffer.path.is_some()) {
-                    ui.menu_button("Reopen this file with encoding", |ui| {
+                    ui.menu_button(locale.text("file-format-reopen").into_owned(), |ui| {
                         for encoding in Encoding::ALL {
                             if ui.button(encoding.label()).clicked() {
                                 app.request_reload(Some(encoding), ctx);
@@ -828,7 +866,7 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
                         }
                     });
                 }
-                ui.menu_button("Open a path with encoding", |ui| {
+                ui.menu_button(locale.text("file-format-open").into_owned(), |ui| {
                     for encoding in Encoding::ALL {
                         if ui.button(encoding.label()).clicked() {
                             app.open_prompt(Prompt::OpenEncoded(encoding), ctx);
@@ -837,7 +875,7 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
                         }
                     }
                 });
-                close || ui.button("Done").clicked()
+                close || ui.button(locale.text("done").into_owned()).clicked()
             });
             if response.inner || response.should_close() {
                 app.set_file_format_open(false);
@@ -845,22 +883,22 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
         }
         FileDialog::Close(tab) => {
             let response = modal.show(ctx, |ui| {
-                ui.heading("Save changes?");
-                ui.label(tab.buf.name());
+                ui.heading(locale.text("file-save-changes").into_owned());
+                ui.label(tab.display_name(locale));
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!tab.is_saving(), egui::Button::new("Save"))
+                        .add_enabled(!tab.is_saving(), egui::Button::new(locale.text("cmd-save").into_owned()))
                         .clicked()
                     {
                         return Some(0);
                     }
                     if ui
-                        .add_enabled(!tab.is_saving(), egui::Button::new("Discard"))
+                        .add_enabled(!tab.is_saving(), egui::Button::new(locale.text("discard").into_owned()))
                         .clicked()
                     {
                         return Some(1);
                     }
-                    ui.button("Cancel").clicked().then_some(2)
+                    ui.button(cancel.as_ref()).clicked().then_some(2)
                 })
                 .inner
             });
@@ -878,6 +916,7 @@ fn file_dialog(app: &mut App, ctx: &egui::Context) {
 // ------------------------------------------------------------------- editor
 
 fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let locale = app.locale;
     let pal = app.pal;
     let frame = Frame::new()
         .fill(pal.background)
@@ -909,7 +948,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
         let resp = ui.interact(text, crate::ui::edit_id(), Sense::click_and_drag());
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, "Document editor")
+            egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, locale.text("editor-accessibility"))
         });
         if app.tabs[app.cur].is_read_only() {
             ctx.accesskit_node_builder(crate::ui::edit_id(), |node| node.set_read_only());
@@ -936,7 +975,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
         if app.tabs.is_empty() {
             ui.label(
-                RichText::new("no documents open — ⌘N for a new one")
+                RichText::new(locale.text("editor-empty"))
                     .font(mono(theme::UI_FONT))
                     .color(pal.text_dim),
             );
@@ -1030,6 +1069,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             Vec::new()
         };
         let geo = Geo {
+            locale,
             text,
             gutter,
             row_h,
@@ -1347,7 +1387,7 @@ fn paint_text(
                     control,
                     egui::Button::new(if folded { "+" } else { "-" }).frame(false),
                 )
-                .on_hover_text(if folded { "Expand" } else { "Fold" });
+                .on_hover_text(g.locale.text(if folded { "editor-expand" } else { "editor-fold" }).into_owned());
             if button.clicked() {
                 fold_clicked = Some(line);
             }
@@ -1510,7 +1550,7 @@ fn prompt_text(mode: OverlayMode) -> &'static str {
         OverlayMode::Files => "> ",
         OverlayMode::Commands => ": ",
         OverlayMode::Symbols => "@",
-        OverlayMode::Syntax => "",
+        OverlayMode::Syntax | OverlayMode::Language => "",
         OverlayMode::Projects => "# ",
     }
 }

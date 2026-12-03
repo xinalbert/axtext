@@ -88,6 +88,7 @@ fn command_list() -> Vec<Cmd> {
         ToggleFold,
         ToggleTheme,
         SelectSyntax,
+        SelectLanguage,
         PageUp,
         PageDown,
         Home,
@@ -136,7 +137,7 @@ impl App {
                         | Intent::Enter
                 )
             {
-                self.status = "Document is read-only".to_owned();
+                self.status = self.locale.text("status-document-read-only").into_owned();
                 self.status_until = self.time + 3.0;
                 continue;
             }
@@ -263,11 +264,11 @@ impl App {
         use Cmd::*;
         let now = self.time * 1000.0;
         if self.is_saving() && matches!(cmd, Save | SaveAs | SaveAll) {
-            self.set_status("Another document is being saved.");
+            self.set_message("status-other-save");
             return;
         }
         if cmd.edits_document() && self.tabs.get(self.cur).is_some_and(Tab::is_read_only) {
-            self.set_status("Document is read-only");
+            self.set_message("status-document-read-only");
             return;
         }
         match cmd {
@@ -275,10 +276,10 @@ impl App {
                 self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
                 self.cur = self.tabs.len() - 1;
                 self.after_edit(ctx);
-                self.set_status("new file");
+                self.set_message("status-new");
             }
             Open => {
-                let mut dialog = rfd::FileDialog::new();
+                let mut dialog = rfd::FileDialog::new().set_title(self.locale.text("cmd-open"));
                 if let Some(parent) = self
                     .buf()
                     .and_then(|buffer| buffer.path.as_deref())
@@ -292,7 +293,7 @@ impl App {
             }
             OpenFolder(name) => {
                 if name.is_empty() {
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    if let Some(path) = rfd::FileDialog::new().set_title(self.locale.text("cmd-open-folder")).pick_folder() {
                         self.open_path(&path, ctx);
                     }
                 } else {
@@ -305,9 +306,9 @@ impl App {
                         self.side_open = true;
                         self.settings.side_bar_visible = true;
                         self.refresh_side();
-                        self.set_status("folder shown in the side bar");
+                        self.set_message("status-show-folder");
                     } else {
-                        self.set_status("that folder does not exist");
+                        self.set_message("status-missing-folder");
                     }
                 }
             }
@@ -324,10 +325,10 @@ impl App {
                 let tab = &mut self.tabs[self.cur];
                 tab.locked = !tab.locked;
                 let locked = tab.is_read_only();
-                self.set_status(if locked {
-                    "Document is read-only"
+                self.set_message(if locked {
+                    "status-document-read-only"
                 } else {
-                    "Editing enabled"
+                    "status-edit-enabled"
                 });
             }
             Close => self.close_tab(self.cur, ctx),
@@ -377,7 +378,7 @@ impl App {
                     return;
                 };
                 if t.buf.find_under_expand(false).is_none() {
-                    self.set_status("no more occurrences");
+                    self.set_message("status-no-more");
                 }
             }
             SkipOccurrence => {
@@ -385,7 +386,7 @@ impl App {
                     return;
                 };
                 if t.buf.find_under_expand(true).is_none() {
-                    self.set_status("nothing to skip");
+                    self.set_message("status-nothing-skip");
                 }
             }
             ToggleComment => {
@@ -477,7 +478,7 @@ impl App {
                 self.run_find(ctx);
                 if let Some(results) = &self.search.matches {
                     if results.limited {
-                        self.set_status("Narrow the search before selecting all matches");
+                        self.set_message("status-select-narrow");
                     } else if !results.items.is_empty() {
                         let count = results.items.len();
                         let tab = &mut self.tabs[self.cur];
@@ -485,7 +486,7 @@ impl App {
                             .set_regions(results.items.iter().map(|hit| hit.region).collect());
                         self.search.index = Option::None;
                         self.focus_editor(ctx);
-                        self.set_status(&format!("Selected {count} occurrences"));
+                        self.set_status(&self.locale.with("status-selected", [("count", count.into())]));
                     }
                 }
             }
@@ -494,19 +495,19 @@ impl App {
             ToggleCaseSensitive => {
                 self.find_case = !self.find_case;
                 self.preview_find(ctx);
-                self.set_status(if self.find_case {
-                    "match case on"
+                self.set_message(if self.find_case {
+                    "status-case-on"
                 } else {
-                    "match case off"
+                    "status-case-off"
                 });
             }
             ToggleWholeWord => {
                 self.find_word = !self.find_word;
                 self.preview_find(ctx);
-                self.set_status(if self.find_word {
-                    "whole word on"
+                self.set_message(if self.find_word {
+                    "status-word-on"
                 } else {
-                    "whole word off"
+                    "status-word-off"
                 });
             }
             ToggleRegex => {
@@ -515,10 +516,10 @@ impl App {
             }
             TogglePreserveCase => {
                 self.preserve_case = !self.preserve_case;
-                self.set_status(if self.preserve_case {
-                    "preserve case on"
+                self.set_message(if self.preserve_case {
+                    "status-preserve-on"
                 } else {
-                    "preserve case off"
+                    "status-preserve-off"
                 });
             }
             NextResult => self.find_step(true, ctx),
@@ -557,11 +558,11 @@ impl App {
                 self.panel_open = true;
                 self.panel = PanelKind::Console;
                 self.settings.panel_visible = true;
-                self.log_line(&format!(
-                    "view: {} lines, {}",
-                    self.buf().map(|b| b.lines().len()).unwrap_or(0),
-                    self.buf().map(|b| b.name()).unwrap_or_default()
-                ));
+                let tab = &self.tabs[self.cur];
+                self.log_line(&self.locale.with("console-view", [
+                    ("count", tab.buf.lines().len().into()),
+                    ("name", tab.display_name(self.locale).into()),
+                ]));
                 self.focus(ctx, crate::ui::console_id());
             }
             NextFile => {
@@ -587,10 +588,10 @@ impl App {
             ToggleMinimap => {
                 self.settings.hide_minimap = !self.settings.hide_minimap;
                 self.layout_dirty = true;
-                self.set_status(if self.settings.hide_minimap {
-                    "overview hidden"
+                self.set_message(if self.settings.hide_minimap {
+                    "status-minimap-hidden"
                 } else {
-                    "overview shown"
+                    "status-minimap-shown"
                 });
             }
             ToggleWordWrap => {
@@ -603,10 +604,10 @@ impl App {
                 for t in &mut self.tabs {
                     t.doc = crate::paint::new_doc();
                 }
-                self.set_status(if self.settings.wrap_enabled() {
-                    "word wrap on"
+                self.set_message(if self.settings.wrap_enabled() {
+                    "status-wrap-on"
                 } else {
-                    "word wrap off"
+                    "status-wrap-off"
                 });
             }
             ToggleCentered => {
@@ -644,14 +645,28 @@ impl App {
                     t.doc = crate::paint::new_doc();
                 }
                 self.layout_dirty = true;
-                self.set_status(&format!("{} theme", self.settings.theme));
+                self.set_message(match self.pal.appearance {
+                    crate::theme::Scheme::Light => "status-light-theme",
+                    crate::theme::Scheme::Dark => "status-dark-theme",
+                });
             }
             SelectSyntax => self.open_overlay(OverlayMode::Syntax, ctx),
+            SelectLanguage => self.open_overlay(OverlayMode::Language, ctx),
+            SetLanguage(language) => {
+                self.apply_language(language);
+                if let Err(error) = crate::prefs::save_language(language) {
+                    eprintln!("could not save interface language: {error}");
+                    self.set_message("language-not-saved");
+                }
+            }
             SetSyntax(selection) => {
                 let tab = &mut self.tabs[self.cur];
                 tab.syntax = selection;
-                let name = self.grammars.name(tab.grammar_scope(&self.grammars));
-                self.set_status(&format!("Syntax: {name}"));
+                let name = tab.grammar_scope(&self.grammars).map_or_else(
+                    || self.locale.text("syntax-plain"),
+                    |scope| std::borrow::Cow::Borrowed(self.grammars.name(Some(scope))),
+                );
+                self.set_status(&self.locale.with("status-syntax", [("name", name.as_ref().into())]));
             }
             CopyPath => {
                 if let Some(b) = self.buf() {
@@ -661,7 +676,7 @@ impl App {
                         .map(|x| x.display().to_string())
                         .unwrap_or_else(|| b.name());
                     ctx.copy_text(p);
-                    self.set_status("copied the file path");
+                    self.set_message("status-copied-path");
                 }
             }
             PageUp => self.page(1, false),
@@ -724,7 +739,7 @@ impl App {
             t.doc = crate::paint::new_doc();
         }
         self.measure(ctx);
-        self.set_status(&format!("font {}", self.settings.font_size));
+        self.set_status(&self.locale.with("status-font", [("size", self.settings.font_size.into())]));
     }
 
     pub(crate) fn goto_line(&mut self, line: usize) {
@@ -749,13 +764,13 @@ impl App {
                 let head = b.head();
                 let text = b.line_text(head.line).to_string();
                 ctx.copy_text(text);
-                self.set_status("copied the line");
+                self.set_message("status-copied-line");
             }
             return;
         }
         let text = b.selection_text();
         ctx.copy_text(text);
-        self.set_status("copied");
+        self.set_message("status-copied");
     }
 
     fn caret_edge(&mut self, to_end: bool, extend: bool) {
@@ -905,16 +920,17 @@ impl App {
             }
         }
         let want = line.trim_start_matches('>');
-        let found = self
-            .command_items()
-            .into_iter()
-            .find(|i| i.label.eq_ignore_ascii_case(want));
+        let found = command_list().into_iter().find(|cmd| {
+            let (id, _) = cmd.describe();
+            [self.locale, crate::i18n::Locale::English].into_iter().any(|locale| {
+                let label = locale.text(id);
+                label.eq_ignore_ascii_case(want)
+                    || format!("{label}  ·  {}", locale.text(cmd.group())).eq_ignore_ascii_case(want)
+            })
+        });
         match found {
-            Some(i) => {
-                let cmd = i.cmd.clone();
-                self.run(cmd, ctx);
-            }
-            None => self.log_line(&format!("unknown command: {want}")),
+            Some(cmd) => self.run(cmd, ctx),
+            None => self.log_line(&self.locale.with("console-unknown", [("input", want.into())])),
         }
     }
 
@@ -1017,7 +1033,7 @@ impl App {
             .as_ref()
             .is_some_and(|matches| matches.items.is_empty())
         {
-            self.set_status("No matches");
+            self.set_message("find-none");
             return;
         }
         let regions = self.tabs[self.cur].buf.regions();
@@ -1041,11 +1057,11 @@ impl App {
             return;
         };
         if results.items.is_empty() {
-            self.set_status("No matches");
+            self.set_message("find-none");
             return;
         }
         if all && results.limited {
-            self.set_status("Narrow the search before replacing all matches");
+            self.set_message("status-replace-narrow");
             return;
         }
         let tab = &mut self.tabs[self.cur];
@@ -1079,7 +1095,7 @@ impl App {
         if !all {
             tab.buf.set_single_caret(end);
         }
-        self.set_status(&format!("Replaced {count} occurrence(s)"));
+        self.set_status(&self.locale.with("status-replaced", [("count", count.into())]));
         self.after_edit(ctx);
         self.run_find(ctx);
         if !all {
@@ -1111,17 +1127,29 @@ impl App {
                     .collect();
                 choices.sort_by(|left, right| left.label.cmp(&right.label));
                 let automatic = Item {
-                    label: "Automatic".to_owned(),
+                    label: self.locale.text("syntax-automatic").into_owned(),
                     detail: String::new(),
                     cmd: Cmd::SetSyntax(Selection::Auto),
                 };
                 let plain = Item {
-                    label: "Plain Text".to_owned(),
+                    label: self.locale.text("syntax-plain").into_owned(),
                     detail: String::new(),
                     cmd: Cmd::SetSyntax(Selection::Plain),
                 };
                 [automatic, plain].into_iter().chain(choices).collect()
             }
+            OverlayMode::Language => crate::i18n::Language::CHOICES
+                .into_iter()
+                .map(|language| Item {
+                    label: self.locale.text(language.label()).into_owned(),
+                    detail: if self.settings.interface_language == language {
+                        self.locale.text("language-current").into_owned()
+                    } else {
+                        String::new()
+                    },
+                    cmd: Cmd::SetLanguage(language),
+                })
+                .collect(),
         };
         let mut overlay = Overlay::new(mode, all);
         overlay.state.request_focus();
@@ -1165,11 +1193,12 @@ impl App {
         command_list()
             .iter()
             .map(|c| {
-                let (label, key) = c.describe();
-                let group = c.group();
+                let (id, key) = c.describe();
+                let label = self.locale.text(id);
+                let group = self.locale.text(c.group());
                 Item {
                     label: if group.is_empty() {
-                        label.to_string()
+                        label.into_owned()
                     } else {
                         format!("{label}  ·  {group}")
                     },
@@ -1221,7 +1250,7 @@ impl App {
             if named {
                 out.push(Item {
                     label: t.to_string(),
-                    detail: format!("line {}", i + 1),
+                    detail: self.locale.with("item-line", [("line", (i + 1).into())]).into_owned(),
                     cmd: Cmd::GotoLineNum(i),
                 });
             }
@@ -1285,7 +1314,7 @@ impl App {
             out.retain(|i| i.cmd != Cmd::OpenPath(abs.clone()));
             out.push(Item {
                 label: name,
-                detail: format!("recent {abs}"),
+                detail: self.locale.with("item-recent", [("path", abs.as_str().into())]).into_owned(),
                 cmd: Cmd::OpenPath(abs),
             });
         }
@@ -1304,7 +1333,7 @@ impl App {
             .collect();
         if !opened.is_empty() {
             rows.push(SideRow {
-                label: "OPEN FILES".to_owned(),
+                label: self.locale.text("open-files").into_owned(),
                 path: None,
                 depth: 0,
                 dir: false,

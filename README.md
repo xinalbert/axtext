@@ -52,6 +52,18 @@ tab. The editor reads `.tmLanguage.json` files at startup. See the
 [grammar directory](grammars/README.md) for how to add files and deploy them
 with a standalone executable.
 
+## Interface language
+
+Choose **View → Interface Language…** or open the command palette and search
+for **Interface Language**. The choices are **Follow System**, **English (US)**,
+and **简体中文**. The interface updates immediately and axtext remembers your
+selection across launches. Missing messages fall back to English.
+
+The application's messages live in [en-US.ftl](locales/en-US.ftl) and
+[zh-CN.ftl](locales/zh-CN.ftl). Windows, Linux, and macOS use the same message
+IDs for axtext's menus. Document encoding, fonts, and input methods continue to
+use their own settings.
+
 ## Keyboard shortcuts
 
 On macOS, the system menu bar contains File, Edit, and View. The window buttons
@@ -82,6 +94,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/ui.rs` | Application state, input and focus |
 | `src/view.rs` | Editor and panel layout |
 | `src/menu.rs` and `src/menu/macos.rs` | Menu commands and macOS AppKit integration |
+| `src/i18n.rs` and `locales/` | Interface language resolution and Fluent resources |
 | `src/buffer.rs` | Text model, multi-caret edits and undo |
 | `src/cmd.rs` and `src/commands.rs` | Command and input types, dispatch, navigation, and find/replace |
 | [`src/ui/files.rs`](src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |

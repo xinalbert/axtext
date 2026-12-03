@@ -108,6 +108,12 @@
    "source": "Default.sublime-theme:625 tab_height"
   },
   {
+   "name": "interface language",
+   "group": "layout",
+   "value": {"default": "system", "languages": ["en-US", "zh-CN"], "fallback": "en-US"},
+   "source": "src/i18n.rs and src/prefs.rs"
+  },
+  {
    "name": "menu placement",
    "group": "layout",
    "value": {"macOS": "system menu bar", "Windows": "window top", "Linux": "window top"},

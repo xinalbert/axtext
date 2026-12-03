@@ -7,7 +7,7 @@ pub(crate) mod macos;
 
 pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
     (
-        "File",
+        "menu-file",
         &[
             Cmd::New,
             Cmd::Open,
@@ -22,7 +22,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
         ],
     ),
     (
-        "Edit",
+        "menu-edit",
         &[
             Cmd::Undo,
             Cmd::Redo,
@@ -36,7 +36,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
         ],
     ),
     (
-        "View",
+        "menu-view",
         &[
             Cmd::CommandPalette,
             Cmd::ToggleSideBar,
@@ -46,6 +46,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::ToggleIndentGuides,
             Cmd::ToggleReadOnly,
             Cmd::ToggleTheme,
+            Cmd::SelectLanguage,
             Cmd::FontLarger,
             Cmd::FontSmaller,
         ],

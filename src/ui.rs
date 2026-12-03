@@ -167,6 +167,14 @@ impl Tab {
         self.locked || self.buf.read_only || self.saving
     }
 
+    pub fn display_name(&self, locale: crate::i18n::Locale) -> String {
+        if self.buf.path.is_none() {
+            locale.text("untitled").into_owned()
+        } else {
+            self.buf.name()
+        }
+    }
+
     pub fn grammar_scope<'a>(&'a self, catalog: &'a crate::grammars::Catalog) -> Option<&'a str> {
         catalog.scope(&self.syntax, self.buf.path.as_deref(), self.buf.line_text(0))
     }
@@ -354,6 +362,7 @@ impl Default for Reg {
 }
 
 pub struct App {
+    pub locale: crate::i18n::Locale,
     pub grammars: crate::grammars::Catalog,
     /// False until the first frame has run (fonts need it).
     started: bool,
@@ -452,7 +461,9 @@ impl App {
             folder.iter().cloned().collect();
         let panel_open = settings.panel_visible;
         let font_id = FontId::new(settings.font_size, egui::FontFamily::Monospace);
+        let locale = settings.interface_language.resolve();
         let mut app = App {
+            locale,
             grammars: crate::grammars::Catalog::default(),
             settings,
             pal,
@@ -482,10 +493,7 @@ impl App {
             preserve_case: false,
             search: crate::search::Search::default(),
             find_actions: Vec::new(),
-            console_lines: vec![
-                "axtext — ⌘⇧P lists every command this build implements".to_string(),
-                "⌘P goes to a file, ⌘R to a symbol, ⌃G to a line, ⌃` to here".to_string(),
-            ],
+            console_lines: Vec::new(),
             console_text: String::new(),
             chord: None,
             drag_base: None,
@@ -541,7 +549,7 @@ impl App {
         {
             use raw_window_handle::HasWindowHandle as _;
 
-            self.native_menu = crate::menu::macos::NativeMenu::install(&cc.egui_ctx);
+            self.native_menu = crate::menu::macos::NativeMenu::install(&cc.egui_ctx, self.locale);
             self.traffic_lights_width = cc
                 .window_handle()
                 .ok()
@@ -594,7 +602,7 @@ impl App {
                 self.tabs.push(tab);
                 self.cur = self.tabs.len() - 1;
             }
-            self.set_status("Recovered unsaved document. Review it before saving.");
+            self.set_message("status-recovered");
         }
         self.refresh_side();
     }
@@ -640,6 +648,22 @@ impl App {
     pub fn set_status(&mut self, text: &str) {
         self.status = text.to_string();
         self.status_until = self.time + 5.0;
+    }
+
+    pub fn set_message(&mut self, id: &'static str) {
+        self.set_status(&self.locale.text(id));
+    }
+
+    pub fn apply_language(&mut self, language: crate::i18n::Language) {
+        self.settings.interface_language = language;
+        self.locale = language.resolve();
+        self.status.clear();
+        self.status_until = 0.0;
+        self.refresh_side();
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.native_menu {
+            menu.localize(self.locale);
+        }
     }
 
     pub fn log_line(&mut self, text: &str) {
@@ -1189,7 +1213,7 @@ impl App {
             };
             match cmd {
                 Some(c) => self.intents.push(Intent::Cmd(c)),
-                Option::None => self.set_status("that ⌘K chord is not bound in this build"),
+                Option::None => self.set_message("status-unbound-chord"),
             }
             ctx.request_repaint();
             return;
@@ -1248,7 +1272,7 @@ impl App {
             (true, true, false, egui::Key::F) => Replace,
             (true, false, true, egui::Key::F) => FindAll,
             (true, true, true, egui::Key::F) => {
-                self.set_status("find in files is not rebuilt in this version");
+                self.set_message("find-files-unavailable");
                 return;
             }
             (true, false, false, egui::Key::I) => IncrementalFind,
@@ -1725,9 +1749,35 @@ mod component_tests {
     }
 
     #[test]
-    fn command_palette_executes_once_and_returns_editing_focus() {
+    fn changing_interface_language_refreshes_commands_without_editing_the_document() {
+        use crate::i18n::{Language, Locale};
+
         let ctx = Context::default();
         let mut app = App::new(Settings::default(), &[], None, None);
+        app.apply_language(Language::English);
+        app.run(Cmd::SelectLanguage, &ctx);
+        let choices = &app.overlay.as_ref().unwrap().candidates;
+        assert_eq!(choices.get(0).unwrap().label, "Follow System");
+        assert_eq!(choices.get(2).unwrap().cmd, Cmd::SetLanguage(Language::SimplifiedChinese));
+        app.close_overlay(&ctx);
+        let text = app.buf().unwrap().lines().clone();
+
+        app.apply_language(Language::SimplifiedChinese);
+        assert_eq!(app.locale, Locale::SimplifiedChinese);
+        assert!(app.command_items().iter().any(|item| item.label == "新建文件  ·  文件"));
+        assert_eq!(app.buf().unwrap().lines(), &text);
+        assert_eq!(app.locale.with("find-current", [("index", 1.into()), ("total", 2.into())]),
+            "第 1 项，共 2 项");
+    }
+
+    #[test]
+    fn command_palette_executes_once_and_returns_editing_focus() {
+        let ctx = Context::default();
+        let settings = Settings {
+            interface_language: crate::i18n::Language::English,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
         frame(&mut app, &ctx, vec![]);
         app.run(Cmd::SelectAll, &ctx);
         let original_text = app.buf().unwrap().lines().clone();

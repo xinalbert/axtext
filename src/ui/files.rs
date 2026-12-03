@@ -94,7 +94,7 @@ impl App {
 
     pub(crate) fn cancel_loads(&mut self) {
         self.files.loads.clear();
-        self.set_status("Open cancelled");
+        self.set_message("status-open-cancelled");
     }
 
     fn cancel_tab_loads(&mut self, id: u64) {
@@ -113,7 +113,7 @@ impl App {
             self.side_open = true;
             self.settings.side_bar_visible = true;
             self.refresh_side();
-            self.set_status("folder shown in the side bar");
+            self.set_message("status-show-folder");
             return;
         }
         // Reuse a tab that already shows this file.
@@ -127,7 +127,7 @@ impl App {
                 self.request_reload(encoding, ctx);
             }
             self.after_edit(ctx);
-            self.set_status(&format!("switched to {}", file_name(path)));
+            self.set_status(&self.locale.with("status-switch-file", [("name", file_name(path).into())]));
             return;
         }
         if should_load_in_background(path) {
@@ -144,13 +144,15 @@ impl App {
                     self.goto_line(p.line);
                 }
                 self.after_edit(ctx);
-                self.set_status(&format!("opened {}", file_name(path)));
+                self.set_status(&self.locale.with("status-open-file", [("name", file_name(path).into())]));
             }
             Err(e) => {
                 self.log_line(&format!("could not open {}: {e}", path.display()));
                 self.panel_open = true;
                 self.panel = PanelKind::Console;
-                self.set_status(&e.to_string());
+                self.set_status(&self.locale.with("status-open-error", [
+                    ("name", file_name(path).into()), ("error", e.to_string().into()),
+                ]));
             }
         }
     }
@@ -207,9 +209,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|stamp| loaded.buffer.disk_stamp.as_ref() != Some(stamp))
                     {
-                        self.set_status(
-                            "The preview source has changed. Reload before changing pages.",
-                        );
+                        self.set_message("status-preview-changed");
                         continue;
                     }
                     if let Some(version) = load.replace {
@@ -218,7 +218,7 @@ impl App {
                                 && tab.buf.path.as_ref() == Some(&load.path)
                                 && !tab.saving
                         }) else {
-                            self.set_status("Reload skipped because the document changed");
+                            self.set_message("status-reload-skipped");
                             continue;
                         };
                         tab.replace_buffer(loaded.buffer, loaded.page);
@@ -244,14 +244,14 @@ impl App {
                         }
                         self.remember(&load.path);
                     }
-                    self.set_status(&format!("Opened {}", file_name(&load.path)));
+                    self.set_status(&self.locale.with("status-open-file", [("name", file_name(&load.path).into())]));
                     self.after_edit(ctx);
                 }
                 Err(error) => {
-                    self.report_file_error(&format!(
-                        "Could not open {}: {error}",
-                        file_name(&load.path)
-                    ));
+                    self.report_file_error(&self.locale.with("status-open-error", [
+                        ("name", file_name(&load.path).into()),
+                        ("error", error.to_string().into()),
+                    ]));
                 }
             }
         }
@@ -283,7 +283,7 @@ impl App {
             return;
         };
         if tab.saving {
-            self.set_status("Wait for the document to finish saving.");
+            self.set_message("status-wait-save");
             return;
         }
         if tab.buf.dirty {
@@ -317,7 +317,7 @@ impl App {
     pub fn request_quit(&mut self, ctx: &egui::Context) {
         if self.files.saving.is_some() {
             self.files.queued_quit = true;
-            self.set_status("Finishing the save before closing.");
+            self.set_message("status-close-wait-save");
             return;
         }
         if self.files.close_request.is_some()
@@ -443,16 +443,16 @@ impl App {
             return false;
         };
         if self.files.saving.is_some() {
-            return self.report_file_error("Another document is being saved.");
+            return self.report_file_error(&self.locale.text("status-other-save"));
         }
         if tab.page.is_some() {
-            return self.report_file_error(
-                "The paged preview is read-only. Copy a selection to a new document.",
-            );
+            return self.report_file_error(&self.locale.text("status-preview-read-only"));
         }
         let observed = match FileStamp::at(&path) {
             Ok(observed) => observed,
-            Err(error) => return self.report_file_error(&error.to_string()),
+            Err(error) => return self.report_file_error(&self.locale.with("file-system-error", [
+                ("error", error.to_string().into()),
+            ])),
         };
         let canonical = observed
             .is_some()
@@ -474,7 +474,7 @@ impl App {
         };
         let same_file = aliases_target(tab);
         if same_file && tab.is_read_only() {
-            return self.report_file_error("Document is read-only. Use Save As to write a copy.");
+            return self.report_file_error(&self.locale.text("status-copy-read-only"));
         }
         let expected = if same_file {
             tab.buf.disk_stamp.as_ref()
@@ -486,7 +486,7 @@ impl App {
             .iter()
             .any(|other| other.id != id && aliases_target(other))
         {
-            return self.report_file_error("This file is already open in another tab.");
+            return self.report_file_error(&self.locale.text("status-file-open-elsewhere"));
         }
         if observed.as_ref() != expected {
             self.files.save_conflict = Some(SaveConflict {
@@ -581,12 +581,12 @@ impl App {
                 path: path.to_owned(),
                 result,
             });
-            self.set_status("Saving…");
+            self.set_message("status-saving");
             return false;
         }
         match tab.buf.prepare_save(path, &self.settings, expected) {
             Ok(result) => self.commit_saved_tab(id, path, result),
-            Err(error) => self.report_file_error(&format!("Save failed: {error}")),
+            Err(error) => self.report_file_error(&self.locale.with("status-save-error", [("error", error.to_string().into())])),
         }
     }
 
@@ -600,7 +600,7 @@ impl App {
         // Saving can replace the backing file or rebind the tab without editing its text.
         self.cancel_tab_loads(id);
         self.remember(path);
-        self.set_status(&format!("Saved {}", file_name(path)));
+        self.set_status(&self.locale.with("status-saved", [("name", file_name(path).into())]));
         true
     }
 
@@ -629,7 +629,7 @@ impl App {
                 self.continue_save_all(ctx);
             }
             Err(error) => {
-                self.report_file_error(&format!("Save failed: {error}"));
+                self.report_file_error(&self.locale.with("status-save-error", [("error", error.to_string().into())]));
                 self.files.save_queue.clear();
             }
         }
@@ -656,9 +656,9 @@ impl App {
     pub fn request_reload(&mut self, encoding: Option<Encoding>, ctx: &egui::Context) {
         let tab = &self.tabs[self.cur];
         if tab.saving {
-            self.set_status("Wait for the document to finish saving.");
+            self.set_message("status-wait-save");
         } else if tab.buf.path.is_none() {
-            self.set_status("Save this document before reloading it.");
+            self.set_message("status-save-before-reload");
         } else if tab.buf.dirty {
             self.files.reload_request = Some((tab.document_version(), encoding));
         } else {
@@ -685,7 +685,7 @@ impl App {
             .iter_mut()
             .find(|t| t.document_version() == version && !t.saving)
         else {
-            self.set_status("Reload skipped because the document changed");
+            self.set_message("status-reload-skipped");
             return;
         };
         let Some(path) = tab.buf.path.clone() else {
@@ -702,11 +702,11 @@ impl App {
                 buffer.set_single_caret(tab.buf.head());
                 tab.replace_buffer(buffer, None);
                 self.cancel_tab_loads(version.tab);
-                self.set_status(&format!("Reloaded {}", file_name(&path)));
+                self.set_status(&self.locale.with("status-reloaded", [("name", file_name(&path).into())]));
                 self.after_edit(ctx);
             }
             Err(error) => {
-                self.report_file_error(&format!("Reload failed: {error}"));
+                self.report_file_error(&self.locale.with("status-reload-error", [("error", error.to_string().into())]));
             }
         }
     }
@@ -732,7 +732,7 @@ impl App {
         let changed = observed != tab.buf.disk_stamp;
         if changed && !tab.external_change {
             tab.external_change = true;
-            self.set_status("File changed on disk. Reload or use Save As to keep your edits.");
+            self.set_message("status-file-conflict");
             ctx.request_repaint();
         } else if !changed {
             tab.external_change = false;
@@ -808,7 +808,7 @@ impl App {
             return true;
         }
         self.files.save_queue.clear();
-        self.set_status("Save skipped because the document changed");
+        self.set_message("status-save-skipped");
         false
     }
 }

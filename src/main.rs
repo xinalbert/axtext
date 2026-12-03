@@ -14,6 +14,7 @@ mod commands;
 mod editorconfig;
 mod file_io;
 mod grammars;
+mod i18n;
 mod loading;
 mod menu;
 mod paint;
@@ -80,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size(window_size)
-        .with_title("axtext");
+        .with_title(app.locale.text("app-name"));
     #[cfg(target_os = "macos")]
     let viewport = viewport
         .with_fullsize_content_view(true)

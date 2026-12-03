@@ -59,6 +59,7 @@ fn d_auto() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub interface_language: crate::i18n::Language,
     // --- typography (Preferences.sublime-settings) ---
     #[serde(rename = "font_face")]
     pub font_face: String,
@@ -167,6 +168,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            interface_language: crate::i18n::Language::System,
             font_face: d_font_face(),
             font_size: d_font_size(),
             line_spacing: d_line_spacing(),
@@ -240,6 +242,9 @@ impl Settings {
                 }
             }
         }
+        if let Some(language) = language_path().and_then(|path| read_language(&path)) {
+            s.interface_language = language;
+        }
         (s, loaded)
     }
 
@@ -266,6 +271,44 @@ impl Settings {
         match self.word_wrap.as_str() {
             "off" | "false" => false,
             _ => true,
+        }
+    }
+}
+
+fn language_path() -> Option<std::path::PathBuf> {
+    Some(crate::session::session_dir()?.with_file_name("InterfaceLanguage.json"))
+}
+
+fn read_language(path: &std::path::Path) -> Option<crate::i18n::Language> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+pub fn save_language(language: crate::i18n::Language) -> std::io::Result<()> {
+    let path = language_path().ok_or_else(|| std::io::Error::other("config directory unavailable"))?;
+    write_language(&path, language)
+}
+
+fn write_language(path: &std::path::Path, language: crate::i18n::Language) -> std::io::Result<()> {
+    crate::file_io::create_parent(path)?;
+    let expected = crate::file_io::FileStamp::at(path)?;
+    crate::file_io::atomic_write(path, expected.as_ref(), |writer| {
+        serde_json::to_writer(writer, &language).map_err(std::io::Error::other)
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+    use crate::i18n::Language;
+
+    #[test]
+    fn manual_language_and_follow_system_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("axtext/InterfaceLanguage.json");
+        for language in [Language::SimplifiedChinese, Language::English, Language::System] {
+            write_language(&path, language).unwrap();
+            assert_eq!(read_language(&path), Some(language));
         }
     }
 }
