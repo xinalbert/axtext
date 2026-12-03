@@ -15,7 +15,7 @@
 
 | Path | Purpose | Open When | Notes |
 | --- | --- | --- | --- |
-| `<repo-root>` | Cargo 工程和使用文档 | 构建、查默认值和仓库规则 | `Cargo.toml` 通过相对路径引用同级仓库 `axeguiponent` |
+| `<repo-root>` | Cargo 工程和使用文档 | 构建、查默认值和仓库规则 | `Cargo.toml` 固定 [axeguiponent](https://github.com/xinalbert/axeguiponent) 的 GitHub 提交 |
 | `src/` | 应用源码与内联测试 | 查功能入口、数据流和回归点 | 每个标签持有 `Buffer` 与独立排版缓存 |
 | `grammars/` | 运行时 TextMate 语法与 VS Code 语言注册数据 | 添加语言或准备独立安装 | [语法文件使用说明](../../grammars/README.md) |
 | `locales/` | axtext 应用界面文案 | 添加或维护译文 | 英文为回退语言 |

@@ -5,10 +5,10 @@ It supports multi-caret editing, regex search and replace, code folding, and syn
 
 ## Quick start
 
-The egui dependencies require Rust 1.95 or newer. Keep the
-`axeguiponent` repository in
-`../axeguiponent` alongside this checkout. It provides the tab bar, command
-palette and status bar. Run these commands from the axtext repository root.
+The egui dependencies require Rust 1.95 or newer. Cargo fetches the tab bar,
+command palette and status bar from the `axeguiponent` GitHub repository at the
+revision pinned in `Cargo.toml`. Run these commands from the axtext repository
+root. [axeguiponent](https://github.com/xinalbert/axeguiponent)
 
 ```sh
 cargo run --locked

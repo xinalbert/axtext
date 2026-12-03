@@ -5,7 +5,7 @@ edition = "2021"
 description = "An independent multi-tab code editor in the spirit of the studied target"
 
 [dependencies]
-axeguiponent = { path = "../axeguiponent" }
+axeguiponent = { git = "https://github.com/xinalbert/axeguiponent.git", rev = "d13a5a90e112aba472a416c69209e35809a0f704" }
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
 editorconfig-core = "0.1"
 egui = "0.37.0"
