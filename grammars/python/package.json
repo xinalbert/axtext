@@ -1,0 +1,40 @@
+{
+  "name": "python",
+  "contributes": {
+    "languages": [
+      {
+        "id": "python",
+        "aliases": [
+          "Python",
+          "py"
+        ],
+        "extensions": [
+          ".py",
+          ".rpy",
+          ".pyw",
+          ".cpy",
+          ".gyp",
+          ".gypi",
+          ".pyi",
+          ".ipy",
+          ".pyt"
+        ],
+        "filenames": [
+          "SConstruct",
+          "SConscript"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "python",
+        "scopeName": "source.python",
+        "path": "./syntaxes/MagicPython.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.regexp.python",
+        "path": "./syntaxes/MagicRegExp.tmLanguage.json"
+      }
+    ]
+  }
+}

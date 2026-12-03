@@ -1,11 +1,5 @@
-//! A small hand-written tokenizer.
-//!
-//! The original gets its highlighting from `.sublime-syntax` files inside the
-//! `Python`, `HTML`, `JavaScript`, … packages; the *colours* those syntax
-//! definitions select come from the colour scheme, which is what is reproduced
-//! here (`MECHANICS.md` §1). Rather than re-implement the syntax engine, this
-//! recognises the same handful of scopes with per-language rules and maps them
-//! onto the scheme's colours.
+//! Language modes for code editing and lexical checks for comments and literals.
+//! Editor coloring uses the TextMate grammar catalog.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -52,19 +46,6 @@ impl Default for Lang {
     }
 }
 
-pub const LANGS: [(&str, Lang); 10] = [
-    ("Plain Text", Lang::Plain),
-    ("Rust", Lang::Rust),
-    ("Python", Lang::Python),
-    ("JavaScript", Lang::JavaScript),
-    ("C/C++", Lang::C),
-    ("JSON", Lang::Json),
-    ("HTML", Lang::Html),
-    ("Markdown", Lang::Markdown),
-    ("Shell Script", Lang::Shell),
-    ("YAML", Lang::Yaml),
-];
-
 impl Lang {
     pub fn from_path(p: &str) -> Lang {
         let ext = p.rsplit('.').next().unwrap_or("").to_lowercase();
@@ -81,14 +62,6 @@ impl Lang {
             "yaml" | "yml" => Lang::Yaml,
             _ => Lang::Plain,
         }
-    }
-
-    pub fn name(self) -> &'static str {
-        LANGS
-            .iter()
-            .find(|(_, l)| *l == self)
-            .map(|(n, _)| *n)
-            .unwrap_or("Plain Text")
     }
 
     fn line_comment(self) -> Option<&'static str> {

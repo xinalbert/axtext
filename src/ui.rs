@@ -127,6 +127,7 @@ pub struct Tab {
     pub id: u64,
     pub buf: Buffer,
     pub doc: paint::Doc,
+    pub syntax: crate::grammars::Selection,
     pub locked: bool,
     saving: bool,
     pub external_change: bool,
@@ -147,6 +148,7 @@ impl Tab {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             buf,
             doc: paint::new_doc(),
+            syntax: crate::grammars::Selection::Auto,
             locked: false,
             saving: false,
             external_change: false,
@@ -163,6 +165,10 @@ impl Tab {
 
     pub fn is_read_only(&self) -> bool {
         self.locked || self.buf.read_only || self.saving
+    }
+
+    pub fn grammar_scope<'a>(&'a self, catalog: &'a crate::grammars::Catalog) -> Option<&'a str> {
+        catalog.scope(&self.syntax, self.buf.path.as_deref(), self.buf.line_text(0))
     }
 
     pub fn is_saving(&self) -> bool {
@@ -348,6 +354,7 @@ impl Default for Reg {
 }
 
 pub struct App {
+    pub grammars: crate::grammars::Catalog,
     /// False until the first frame has run (fonts need it).
     started: bool,
     pub settings: Settings,
@@ -446,6 +453,7 @@ impl App {
         let panel_open = settings.panel_visible;
         let font_id = FontId::new(settings.font_size, egui::FontFamily::Monospace);
         let mut app = App {
+            grammars: crate::grammars::Catalog::default(),
             settings,
             pal,
             tabs,
@@ -1175,7 +1183,7 @@ impl App {
                 (egui::Key::K, egui::Key::U) => Some(DeleteLine),
                 (egui::Key::K, egui::Key::L) => Some(DeleteToWordEnd),
                 (egui::Key::K, egui::Key::M) => Some(ToggleMinimap),
-                (egui::Key::K, egui::Key::T) => Some(SetSyntax(crate::syntax::Lang::Plain)),
+                (egui::Key::K, egui::Key::T) => Some(SetSyntax(crate::grammars::Selection::Plain)),
                 (egui::Key::K, egui::Key::O) => Some(OpenFolder(String::new())),
                 _ => Option::None,
             };
@@ -1678,6 +1686,42 @@ mod component_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn file_grammar_colors_the_editor_and_can_be_turned_off_per_tab() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.R");
+        std::fs::write(&path, "# 中文\n\"open\n42\"").unwrap();
+        let mut app = App::new(Settings::default(), &[path], None, None);
+        app.grammars = crate::grammars::Catalog::load([
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("grammars"),
+        ]);
+
+        frame(&mut app, &ctx, vec![]);
+        let tab = &app.tabs[0];
+        assert_eq!(tab.grammar_scope(&app.grammars), Some("source.r"));
+        let job = &tab.doc.galley(0).unwrap().job;
+        assert_eq!(job.text, "# 中文");
+        assert!(job.sections.iter().any(|section| section.format.color == app.pal.comment));
+        let continued = &tab.doc.galley(2).unwrap().job;
+        assert_eq!(continued.sections[0].format.color, app.pal.string);
+
+        app.tabs[0].buf.set_single_caret(Pt::new(1, 0));
+        app.tabs[0].buf.delete_forward(1.0);
+        frame(&mut app, &ctx, vec![]);
+        let edited = &app.tabs[0].doc.galley(2).unwrap().job;
+        assert_eq!(edited.sections[0].format.color, app.pal.number);
+        let revision = app.tabs[0].buf.revision();
+
+        app.run(Cmd::SelectSyntax, &ctx);
+        // Automatic and Plain Text are offered even when no grammars match the filename.
+        app.overlay_activate(Some(1), &ctx);
+        frame(&mut app, &ctx, vec![]);
+        let job = &app.tabs[0].doc.galley(0).unwrap().job;
+        assert!(job.sections.iter().all(|section| section.format.color == app.pal.foreground));
+        assert_eq!(app.tabs[0].buf.revision(), revision);
     }
 
     #[test]

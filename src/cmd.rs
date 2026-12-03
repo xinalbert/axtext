@@ -1,7 +1,7 @@
 //! Commands, overlay model and input intents.
 
 use crate::buffer::Pt;
-use crate::syntax;
+use crate::grammars::Selection;
 use axeguiponent::{CommandPaletteState, PaletteItem};
 
 /// A command the editor can run; the goto overlay lists these.
@@ -71,7 +71,8 @@ pub enum Cmd {
     ToggleFold,
     FoldAt(usize),
     ToggleTheme,
-    SetSyntax(syntax::Lang),
+    SelectSyntax,
+    SetSyntax(Selection),
     TogglePanel,
     CopyPath,
     DeleteToWordEnd,
@@ -171,7 +172,7 @@ impl Cmd {
             ToggleIndentGuides => ("Toggle Indent Guides", ""),
             ToggleFold | FoldAt(_) => ("Toggle Code Fold", ""),
             ToggleTheme => ("Toggle Light / Dark", ""),
-            SetSyntax(_) => ("Set Syntax", ""),
+            SelectSyntax | SetSyntax(_) => ("Set Syntax…", ""),
             TogglePanel => ("Show / Hide Panel", "⌃`"),
             CopyPath => ("Copy File Path", ""),
             DeleteToWordEnd => ("Delete to Word End", "⌘⌦"),
@@ -254,6 +255,7 @@ impl Cmd {
             ToggleWhitespace => "white space tabs visible dot",
             ToggleIndentGuides => "indent guides line vertical",
             ToggleTheme => "theme light dark colour scheme",
+            SelectSyntax => "syntax language grammar highlighting",
             _ => "",
         }
     }
@@ -361,6 +363,7 @@ pub enum OverlayMode {
     Files,
     Commands,
     Symbols,
+    Syntax,
     Projects,
 }
 

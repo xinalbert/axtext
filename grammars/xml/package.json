@@ -1,0 +1,102 @@
+{
+  "name": "xml",
+  "contributes": {
+    "languages": [
+      {
+        "id": "xml",
+        "aliases": [
+          "XML",
+          "xml"
+        ],
+        "extensions": [
+          ".xml",
+          ".xsd",
+          ".ascx",
+          ".atom",
+          ".axml",
+          ".axaml",
+          ".bpmn",
+          ".cpt",
+          ".csl",
+          ".csproj",
+          ".csproj.user",
+          ".dita",
+          ".ditamap",
+          ".dtd",
+          ".ent",
+          ".mod",
+          ".dtml",
+          ".fsproj",
+          ".fxml",
+          ".iml",
+          ".isml",
+          ".jmx",
+          ".launch",
+          ".menu",
+          ".mxml",
+          ".nuspec",
+          ".opml",
+          ".owl",
+          ".proj",
+          ".props",
+          ".pt",
+          ".publishsettings",
+          ".pubxml",
+          ".pubxml.user",
+          ".rbxlx",
+          ".rbxmx",
+          ".rdf",
+          ".rng",
+          ".rss",
+          ".shproj",
+          ".slnx",
+          ".storyboard",
+          ".svg",
+          ".targets",
+          ".tld",
+          ".tmx",
+          ".vbproj",
+          ".vbproj.user",
+          ".vcxproj",
+          ".vcxproj.filters",
+          ".wixproj",
+          ".wsdl",
+          ".wxi",
+          ".wxl",
+          ".wxs",
+          ".xaml",
+          ".xbl",
+          ".xib",
+          ".xlf",
+          ".xliff",
+          ".xpdl",
+          ".xul",
+          ".xoml"
+        ]
+      },
+      {
+        "id": "xsl",
+        "aliases": [
+          "XSL",
+          "xsl"
+        ],
+        "extensions": [
+          ".xsl",
+          ".xslt"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "xml",
+        "scopeName": "text.xml",
+        "path": "./syntaxes/xml.tmLanguage.json"
+      },
+      {
+        "language": "xsl",
+        "scopeName": "text.xml.xsl",
+        "path": "./syntaxes/xsl.tmLanguage.json"
+      }
+    ]
+  }
+}

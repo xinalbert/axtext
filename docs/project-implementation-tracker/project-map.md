@@ -17,6 +17,7 @@
 | --- | --- | --- | --- |
 | `<repo-root>` | Cargo 工程和使用文档 | 构建、查默认值和仓库规则 | `Cargo.toml` 通过相对路径引用同级仓库 `axeguiponent` |
 | `src/` | 应用源码与内联测试 | 查功能入口、数据流和回归点 | 每个标签持有 `Buffer` 与独立排版缓存 |
+| `grammars/` | 运行时 TextMate 语法与 VS Code 语言注册数据 | 添加语言或准备独立安装 | [语法文件使用说明](../../grammars/README.md) |
 | `docs/project-implementation-tracker/` | 功能盘点和实施计划 | 查看里程碑与验收条件 | [当前计划](current.md) · [功能基线](notes/editor-capabilities/audit.md) |
 
 ## 关键文件
@@ -30,7 +31,8 @@
 | `src/buffer.rs` | 文本、选择和历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、编辑事务、缓冲区内联测试 |
 | `src/view.rs`、`src/paint.rs` | 窗口布局及文本排版 | `status_bar`、`editor`、`paint_text`、`Doc::sync` | 滚动、折行、命中测试、缩略图和状态栏 |
 | `src/accessibility.rs` | 编辑器正文的无障碍表示 | `DocumentText::update`、`DocumentText::selection` | AccessKit 文本、屏幕坐标、选区和文档版本校验 |
-| `src/syntax.rs` | 语言识别和词法着色 | `Lang::from_path`、`tokenize` | 扩展名、语法支持和多行上下文 |
+| `src/grammars.rs`、`src/grammars/highlight.rs` | 语法文件注册、识别与增量高亮 | `Catalog`、`Highlight` | 文件关联、引用和注入、跨行状态、主题配色 |
+| `src/syntax.rs` | 编辑命令的语言模式和词法检查 | `Lang::from_path`、`tokenize` | 折叠、括号、注释及代码编辑上下文 |
 | `src/file_io.rs`、`src/loading.rs`、`src/editorconfig.rs` | 文件持久化、后台打开和配置规则 | 编解码、磁盘版本、原子提交、后台加载 | 文件格式、覆盖防护与分页预览 |
 | `src/search.rs`、`src/code.rs` | 搜索和代码结构 | 查询键、匹配范围、括号和折叠 | 替换与语言级交互 |
 | `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedSession` | 配置加载、保存、会话恢复和恢复草稿的接入点 |
@@ -50,8 +52,8 @@
 ## 刷新规则
 
 - 刷新触发：入口、文件职责、运行路径或项目范围发生变化。
-- 最近依据：2026-12-02 工作树的 `Cargo.toml`、`README.md`、`src/` 和仓库规则。
+- 最近依据：2026-12-03 工作树的 `Cargo.toml`、`README.md`、`src/`、`grammars/` 和仓库规则。
 
 ## 最后更新时间
 
-- 2026-12-02 16:33 +0800
+- 2026-12-03 11:49 +0800

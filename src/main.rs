@@ -13,6 +13,7 @@ mod code;
 mod commands;
 mod editorconfig;
 mod file_io;
+mod grammars;
 mod loading;
 mod menu;
 mod paint;
@@ -73,6 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings.window_height.max(240.0),
     ];
     let mut app = ui::App::new(settings, &files, folder, shot.clone());
+    app.grammars = grammars::Catalog::for_installation(&start);
     if restore_drafts {
         app.restore_drafts();
     }

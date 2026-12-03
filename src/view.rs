@@ -322,6 +322,7 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         Line,
         Encoding,
         Ending,
+        Syntax,
         Reload,
         CancelOpen,
         PreviousPage,
@@ -374,7 +375,10 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             ]);
         }
         right.extend([
-            StatusItem::text(buffer.lang.name()),
+            StatusItem::button(
+                app.grammars.name(app.tabs[app.cur].grammar_scope(&app.grammars)),
+                Action::Syntax,
+            ),
             StatusItem::text(&tab_info.0),
             StatusItem::button(buffer.line_ending_label(), Action::Ending),
             StatusItem::button(buffer.format.encoding.label(), Action::Encoding),
@@ -403,6 +407,7 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     match panel.inner {
         Some(Action::Line) => app.run(Cmd::GotoLine, ctx),
         Some(Action::Encoding | Action::Ending) => app.run(Cmd::FileFormat, ctx),
+        Some(Action::Syntax) => app.run(Cmd::SelectSyntax, ctx),
         Some(Action::Reload) => app.run(Cmd::Reload, ctx),
         Some(Action::CancelOpen) => app.run(Cmd::CancelOpen, ctx),
         Some(Action::PreviousPage) => app.run(Cmd::PreviousPage, ctx),
@@ -948,6 +953,12 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             && matches!(app.panel, PanelKind::Find | PanelKind::Replace);
         let tab = &mut app.tabs[app.cur];
         tab.update_folds();
+        let grammar_scope = app.grammars.scope(
+            &tab.syntax,
+            tab.buf.path.as_deref(),
+            tab.buf.line_text(0),
+        );
+        let grammar = grammar_scope.map(|scope| (&app.grammars, scope));
         let gutter = gutter_width(glyph_w, tab.buf.lines().len());
         let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
         let wrap_width = if settings.wrap_width > 0 {
@@ -958,6 +969,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut scroll = Vec2::new(if wrap { 0.0 } else { tab.buf.scroll_x }, tab.buf.scroll_y);
         tab.doc.sync(
             &tab.buf,
+            grammar,
             ctx,
             &pal,
             &font_id,
@@ -975,6 +987,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             tab.buf.scroll_y = max_y;
             tab.doc.sync(
                 &tab.buf,
+                grammar,
                 ctx,
                 &pal,
                 &font_id,
@@ -1497,6 +1510,7 @@ fn prompt_text(mode: OverlayMode) -> &'static str {
         OverlayMode::Files => "> ",
         OverlayMode::Commands => ": ",
         OverlayMode::Symbols => "@",
+        OverlayMode::Syntax => "",
         OverlayMode::Projects => "# ",
     }
 }

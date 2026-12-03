@@ -1,0 +1,425 @@
+//! Runtime TextMate grammars and their file associations.
+
+pub mod highlight;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use irosashi::{Highlighter, HighlighterBuilder, Session};
+use serde::Deserialize;
+use serde_json::Value;
+
+const SUFFIX: &str = ".tmLanguage.json";
+
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Selection {
+    #[default]
+    Auto,
+    Plain,
+    Grammar(String),
+}
+
+#[derive(Default)]
+pub struct Catalog {
+    highlighter: Option<Highlighter>,
+    names: BTreeMap<String, String>,
+    extensions: BTreeMap<String, String>,
+    filenames: BTreeMap<String, String>,
+}
+
+impl Catalog {
+    pub fn for_installation(start: &Path) -> Self {
+        let executable = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(|parent| parent.join("grammars")));
+        let user = crate::session::session_dir()
+            .and_then(|path| path.parent().map(|parent| parent.join("grammars")));
+        Self::load(
+            executable
+                .into_iter()
+                .chain([start.join("grammars")])
+                .chain(user),
+        )
+    }
+
+    pub fn load(roots: impl IntoIterator<Item = PathBuf>) -> Self {
+        let mut assets = Assets::default();
+        let mut visited = BTreeSet::new();
+        for root in roots {
+            if let Ok(root) = root.canonicalize() {
+                if visited.insert(root.clone()) {
+                    assets.read(&root);
+                    for path in entries(&root).into_iter().filter(|path| path.is_dir()) {
+                        assets.read(&path);
+                    }
+                }
+            }
+        }
+        assets.build()
+    }
+
+    pub fn scope<'a>(
+        &'a self,
+        selection: &'a Selection,
+        path: Option<&Path>,
+        first_line: &str,
+    ) -> Option<&'a str> {
+        match selection {
+            Selection::Auto => path
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .and_then(|name| self.scope_for_name(name))
+                .or_else(|| {
+                    let registry = self.highlighter.as_ref()?.registry();
+                    self.names
+                        .get_key_value(registry.detect_by_first_line(first_line)?)
+                })
+                .map(|(scope, _)| scope.as_str()),
+            Selection::Plain => None,
+            Selection::Grammar(scope) => self.names.contains_key(scope).then_some(scope.as_str()),
+        }
+    }
+
+    fn scope_for_name(&self, name: &str) -> Option<(&String, &String)> {
+        let scope = self.filenames.get(name).or_else(|| {
+            let name = name.to_ascii_lowercase();
+            name.match_indices('.')
+                .find_map(|(dot, _)| self.extensions.get(&name[dot + 1..]))
+        })?;
+        self.names.get_key_value(scope)
+    }
+
+    pub fn name(&self, scope: Option<&str>) -> &str {
+        scope
+            .and_then(|scope| self.names.get(scope))
+            .map_or("Plain Text", String::as_str)
+    }
+
+    pub fn choices(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.names
+            .iter()
+            .map(|(scope, name)| (scope.as_str(), name.as_str()))
+    }
+
+    pub fn session(&self, scope: &str) -> Option<Session> {
+        match self.highlighter.as_ref()?.session(scope) {
+            Ok(session) => Some(session),
+            Err(error) => {
+                eprintln!("TextMate grammar {scope}: {error}");
+                None
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Assets {
+    grammars: BTreeMap<String, Value>,
+    names: BTreeMap<String, String>,
+    extensions: BTreeMap<String, String>,
+    filenames: BTreeMap<String, String>,
+}
+
+impl Assets {
+    fn read(&mut self, root: &Path) {
+        for path in entries(root).into_iter().filter(|path| is_grammar(path)) {
+            self.add(&path, None, &[], None);
+        }
+        let manifest = root.join("package.json");
+        if !manifest.is_file() {
+            return;
+        }
+        let package: Package = match read_json(&manifest) {
+            Ok(package) => package,
+            Err(error) => {
+                eprintln!("TextMate package {}: {error}", manifest.display());
+                return;
+            }
+        };
+        for grammar in package.contributes.grammars {
+            let path = root.join(&grammar.path);
+            if !is_grammar(&path) {
+                continue;
+            }
+            let Ok(path) = path.canonicalize() else {
+                eprintln!("TextMate grammar missing: {}", path.display());
+                continue;
+            };
+            if !path.starts_with(root) {
+                eprintln!("TextMate grammar outside package: {}", path.display());
+                continue;
+            }
+            let language = package
+                .contributes
+                .languages
+                .iter()
+                .find(|language| Some(&language.id) == grammar.language.as_ref());
+            self.add(
+                &path,
+                Some(&grammar.scope_name),
+                &grammar.inject_to,
+                language,
+            );
+        }
+    }
+
+    fn add(
+        &mut self,
+        path: &Path,
+        expected_scope: Option<&str>,
+        inject_to: &[String],
+        language: Option<&Language>,
+    ) {
+        let mut grammar: Value = match read_json(path) {
+            Ok(grammar) => grammar,
+            Err(error) => {
+                eprintln!("TextMate grammar {}: {error}", path.display());
+                return;
+            }
+        };
+        let fields = match GrammarFields::deserialize(&grammar) {
+            Ok(fields)
+                if !fields.scope_name.is_empty()
+                    && expected_scope.is_none_or(|scope| scope == fields.scope_name) =>
+            {
+                fields
+            }
+            _ => {
+                eprintln!("TextMate grammar {} has invalid metadata", path.display());
+                return;
+            }
+        };
+        let scope = fields.scope_name;
+        let injections: BTreeSet<_> = fields
+            .inject_to
+            .into_iter()
+            .chain(inject_to.iter().cloned())
+            .collect();
+        let name = language
+            .and_then(|lang| lang.aliases.first().cloned())
+            .or(fields.name)
+            .unwrap_or_else(|| scope.clone());
+        let extensions = language
+            .into_iter()
+            .flat_map(|lang| lang.extensions.iter().cloned());
+        let package_entry = expected_scope.is_some();
+        if let Some(lang) = language {
+            for filename in &lang.filenames {
+                self.filenames.insert(filename.clone(), scope.clone());
+            }
+        }
+        if injections.is_empty()
+            && (!package_entry || language.is_some() || !fields.file_types.is_empty())
+        {
+            for ext in fields.file_types.into_iter().chain(extensions) {
+                self.extensions.insert(
+                    ext.trim_start_matches('.').to_ascii_lowercase(),
+                    scope.clone(),
+                );
+            }
+            self.names.insert(scope.clone(), name);
+        }
+        grammar["injectTo"] = serde_json::json!(injections);
+        grammar["firstLineMatch"] = serde_json::json!(fields.first_line_match);
+        self.grammars.insert(scope, grammar);
+    }
+
+    fn build(self) -> Catalog {
+        let mut builder = HighlighterBuilder::without_bundled_assets();
+        for (scope, grammar) in self.grammars {
+            let json = grammar.to_string().into_bytes();
+            match builder.grammar(&scope, json) {
+                Ok(updated) => builder = updated,
+                Err(error) => {
+                    eprintln!("TextMate catalog: {error}");
+                    return Catalog::default();
+                }
+            }
+        }
+        match builder.build() {
+            Ok(highlighter) => Catalog {
+                highlighter: Some(highlighter),
+                names: self.names,
+                extensions: self.extensions,
+                filenames: self.filenames,
+            },
+            Err(error) => {
+                eprintln!("TextMate catalog: {error}");
+                Catalog::default()
+            }
+        }
+    }
+}
+
+fn entries(root: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    paths.sort_unstable();
+    paths
+}
+
+fn is_grammar(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(SUFFIX))
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> std::io::Result<T> {
+    let bytes = fs::read(path)?;
+    serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+        .map_err(std::io::Error::other)
+}
+
+#[derive(Deserialize)]
+struct Package {
+    #[serde(default)]
+    contributes: Contributions,
+}
+
+#[derive(Deserialize, Default)]
+struct Contributions {
+    #[serde(default)]
+    languages: Vec<Language>,
+    #[serde(default)]
+    grammars: Vec<Grammar>,
+}
+
+#[derive(Deserialize)]
+struct Language {
+    id: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    extensions: Vec<String>,
+    #[serde(default)]
+    filenames: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Grammar {
+    scope_name: String,
+    path: PathBuf,
+    language: Option<String>,
+    #[serde(default)]
+    inject_to: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GrammarFields {
+    scope_name: String,
+    name: Option<String>,
+    first_line_match: Option<String>,
+    #[serde(default)]
+    file_types: Vec<String>,
+    #[serde(default)]
+    inject_to: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use irosashi::TokenizeOptions;
+
+    #[test]
+    fn vscode_grammars_resolve_multiline_rules_embedded_languages_and_injections() {
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        for (file, expected) in [
+            ("test.R", "source.r"),
+            ("test.py", "source.python"),
+            ("test.rs", "source.rust"),
+            ("test.html", "text.html.derivative"),
+            ("test.md", "text.html.markdown"),
+            ("test.cpp", "source.cpp"),
+        ] {
+            assert_eq!(
+                catalog.scope(&Selection::Auto, Some(Path::new(file)), ""),
+                Some(expected)
+            );
+        }
+
+        let mut r = catalog.session("source.r").unwrap();
+        let first = r.tokenize_line(
+            "message(\"一",
+            &r.initial_state(),
+            true,
+            TokenizeOptions::default(),
+        );
+        let second = r.tokenize_line("二\")", &first.state, false, TokenizeOptions::default());
+        assert!(second.tokens.iter().any(|token| {
+            token.text("二\")").contains('二')
+                && r.scope_names(token.scopes)
+                    .iter()
+                    .any(|scope| scope.starts_with("string."))
+        }));
+
+        let mut html = catalog.session("text.html.derivative").unwrap();
+        let tag = html.tokenize_line(
+            "<script>",
+            &html.initial_state(),
+            true,
+            TokenizeOptions::default(),
+        );
+        let embedded = html.tokenize_line(
+            "const n = 42;",
+            &tag.state,
+            false,
+            TokenizeOptions::default(),
+        );
+        assert!(embedded.tokens.iter().any(|token| {
+            html.scope_names(token.scopes)
+                .iter()
+                .any(|scope| scope.starts_with("constant.numeric."))
+        }));
+
+        let mut markdown = catalog.session("text.html.markdown").unwrap();
+        let math = markdown.tokenize_line(
+            "Let $x$ be a number.",
+            &markdown.initial_state(),
+            true,
+            TokenizeOptions::default(),
+        );
+        assert!(math.tokens.iter().any(|token| {
+            markdown
+                .scope_names(token.scopes)
+                .iter()
+                .any(|scope| scope.contains("math"))
+        }));
+    }
+
+    #[test]
+    fn loose_grammar_uses_file_types_and_invalid_neighbors_are_ignored() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(
+            root.join("invalid.tmLanguage.json"),
+            r#"{"scopeName":"source.broken","fileTypes":123}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("example.tmLanguage.json"),
+            r#"{
+            "scopeName": "source.example", "name": "Example", "fileTypes": ["EX", "custom.json"],
+            "patterns": [{"match": "hello", "name": "keyword.example"}]
+        }"#,
+        )
+        .unwrap();
+        let catalog = Catalog::load([root.to_owned()]);
+        let scope = catalog.scope(&Selection::Auto, Some(Path::new("sample.Ex")), "");
+        assert_eq!(scope, Some("source.example"));
+        assert_eq!(catalog.name(scope), "Example");
+        assert!(catalog.session(scope.unwrap()).is_some());
+        assert_eq!(
+            catalog.scope(&Selection::Auto, Some(Path::new("test.custom.json")), ""),
+            scope
+        );
+        assert!(catalog
+            .scope(&Selection::Plain, Some(Path::new("sample.Ex")), "")
+            .is_none());
+    }
+}

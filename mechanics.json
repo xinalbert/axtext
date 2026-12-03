@@ -304,6 +304,12 @@
    "source": "Mariana var yellow = hsl(35,88%,56%)"
   },
   {
+   "name": "syntax highlighting",
+   "group": "colors",
+   "value": "External TextMate .tmLanguage.json files with automatic detection and a per-tab syntax choice",
+   "source": "src/grammars.rs and src/grammars/highlight.rs"
+  },
+  {
    "name": "comment color",
    "group": "colors",
    "value": "#7b8da3",

@@ -35,6 +35,10 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | Word-cycle colour | `#7cafc2` | binary `.rdata` `0x1006631e8` → `f1` (rule in scheme "Word Cycle") |
 | Multi-caret colour | `#9a4040` | binary `.rdata` `0x1006631ec` → `f5` (rule "Multi Highlight Caret") |
 
+axtext resolves highlighting scopes from external `.tmLanguage.json` files.
+The active theme maps those scopes to the palette above. Automatic syntax
+detection is the default, and each tab can select a grammar or Plain Text.
+
 **Chrome (UI) colours** — `Theme - Default/Default.sublime-theme` "variables" block
 (`base_hue = hsl(215, 10%, 50%)`; light appearance is `l(+30%)`, dark `l(-28%)`):
 

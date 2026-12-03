@@ -6,6 +6,7 @@
 
 use crate::buffer::{Buffer, Pt, Region};
 use crate::cmd::{Cmd, Intent, Item, Overlay, OverlayMode, PanelKind};
+use crate::grammars::Selection;
 use crate::search::Navigation;
 use crate::syntax::Lang;
 use crate::ui::{file_name, App, Prompt, SideRow, Tab, PAGE_ROWS};
@@ -86,6 +87,7 @@ fn command_list() -> Vec<Cmd> {
         ToggleIndentGuides,
         ToggleFold,
         ToggleTheme,
+        SelectSyntax,
         PageUp,
         PageDown,
         Home,
@@ -644,15 +646,12 @@ impl App {
                 self.layout_dirty = true;
                 self.set_status(&format!("{} theme", self.settings.theme));
             }
-            SetSyntax(lang) => {
-                if let Some(t) = self.tabs.get_mut(self.cur) {
-                    t.buf.lang = lang;
-                }
-                for t in &mut self.tabs {
-                    t.doc = crate::paint::new_doc();
-                }
-                self.layout_dirty = true;
-                self.set_status(&format!("syntax: {}", lang.name()));
+            SelectSyntax => self.open_overlay(OverlayMode::Syntax, ctx),
+            SetSyntax(selection) => {
+                let tab = &mut self.tabs[self.cur];
+                tab.syntax = selection;
+                let name = self.grammars.name(tab.grammar_scope(&self.grammars));
+                self.set_status(&format!("Syntax: {name}"));
             }
             CopyPath => {
                 if let Some(b) = self.buf() {
@@ -1100,6 +1099,29 @@ impl App {
             OverlayMode::Files | OverlayMode::Projects => self.file_items(),
             OverlayMode::Commands => self.command_items(),
             OverlayMode::Symbols => self.symbol_items(),
+            OverlayMode::Syntax => {
+                let mut choices: Vec<_> = self
+                    .grammars
+                    .choices()
+                    .map(|(scope, name)| Item {
+                        label: name.to_owned(),
+                        detail: scope.to_owned(),
+                        cmd: Cmd::SetSyntax(Selection::Grammar(scope.to_owned())),
+                    })
+                    .collect();
+                choices.sort_by(|left, right| left.label.cmp(&right.label));
+                let automatic = Item {
+                    label: "Automatic".to_owned(),
+                    detail: String::new(),
+                    cmd: Cmd::SetSyntax(Selection::Auto),
+                };
+                let plain = Item {
+                    label: "Plain Text".to_owned(),
+                    detail: String::new(),
+                    cmd: Cmd::SetSyntax(Selection::Plain),
+                };
+                [automatic, plain].into_iter().chain(choices).collect()
+            }
         };
         let mut overlay = Overlay::new(mode, all);
         overlay.state.request_focus();

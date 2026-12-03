@@ -10,11 +10,13 @@
 //! width, text revision) and cached, with a per-frame budget for first passes.
 
 use crate::buffer::{Buffer, Pt};
-use crate::syntax;
+use crate::grammars::highlight::{Highlight, Span};
+use crate::grammars::Catalog;
 use crate::theme::Palette;
 use egui::text::{CCursor, LayoutJob, TextWrapping};
 use egui::{Color32, FontId, Galley, Pos2, Rect, TextFormat, Vec2};
 use std::sync::Arc;
+use std::time::Instant;
 
 const EXTRA_ROWS: usize = 24;
 const MAX_GLYPHS: usize = 4096;
@@ -25,7 +27,6 @@ struct Key {
     wrap: bool,
     width: f32,
     tab_size: usize,
-    lang: syntax::Lang,
     revision: u64,
     theme_dark: bool,
     plain: bool,
@@ -36,6 +37,7 @@ struct Cell {
     column: usize,
     columns: Option<Vec<usize>>,
     len: usize,
+    pending_highlight: bool,
 }
 
 struct WrapHeight {
@@ -54,7 +56,8 @@ pub struct Doc {
     row_offsets: Vec<(usize, usize)>,
     widest_col: usize,
     hidden: Vec<std::ops::Range<usize>>,
-    lex_states: Vec<syntax::LexState>,
+    grammar_scope: Option<String>,
+    highlight: Option<Highlight>,
 }
 
 pub fn new_doc() -> Doc {
@@ -190,6 +193,7 @@ impl Doc {
     pub fn sync(
         &mut self,
         buf: &Buffer,
+        grammar: Option<(&Catalog, &str)>,
         ctx: &egui::Context,
         palette: &Palette,
         font: &FontId,
@@ -206,21 +210,29 @@ impl Doc {
             wrap,
             width,
             tab_size: buf.tab_size,
-            lang: buf.lang,
             revision: buf.revision(),
             theme_dark: palette.appearance == crate::theme::Scheme::Dark,
             plain,
         };
-        if self.key != Some(key) {
-            let lex_unchanged = self
-                .key
-                .is_some_and(|old| old.revision == key.revision && old.lang == key.lang);
-            if !lex_unchanged {
-                self.lex_states.clear();
+        let grammar = grammar.filter(|_| !plain);
+        let scope = grammar.map(|(_, scope)| scope);
+        let grammar_changed = self.grammar_scope.as_deref() != scope;
+        if grammar_changed {
+            self.grammar_scope = scope.map(str::to_owned);
+            self.highlight = grammar
+                .and_then(|(catalog, scope)| catalog.session(scope))
+                .map(Highlight::new);
+        } else if self.key.is_some_and(|old| old.revision != key.revision) {
+            if let Some(highlight) = &mut self.highlight {
+                highlight.retain_unchanged(buf);
             }
+        }
+        if self.key != Some(key) || grammar_changed {
             let previous = self.key.replace(key);
             self.cells.clear();
-            if let Some(old) = previous {
+            if grammar_changed {
+                self.extra_rows.clear();
+            } else if let Some(old) = previous {
                 if (Key {
                     revision: key.revision,
                     ..old
@@ -252,6 +264,7 @@ impl Doc {
             self.cells
                 .retain(|line, _| (first.saturating_sub(EXTRA_ROWS)..=last).contains(line));
         }
+        let highlight_started = Instant::now();
         for line in visible {
             let text = buf.line_text(line);
             let long = text.len() > MAX_GLYPHS;
@@ -266,7 +279,7 @@ impl Doc {
             if self
                 .cells
                 .get(&line)
-                .is_some_and(|cell| cell.column == column)
+                .is_some_and(|cell| cell.column == column && !cell.pending_highlight)
             {
                 continue;
             }
@@ -276,19 +289,17 @@ impl Doc {
                 text
             };
             let len = display.chars().count();
-            let state = if plain || long || buf.lang == syntax::Lang::Plain {
-                syntax::LexState::default()
-            } else {
-                self.state_at(buf, line)
-            };
+            let spans = self.highlight
+                .as_mut()
+                .filter(|_| !long)
+                .map(|highlight| highlight.spans(buf, line, highlight_started, MAX_GLYPHS));
+            let pending_highlight = spans.as_ref().is_some_and(Option::is_none);
+            if pending_highlight {
+                ctx.request_repaint();
+            }
             let mut job = style_job_text(
                 display,
-                if plain || long {
-                    syntax::Lang::Plain
-                } else {
-                    buf.lang
-                },
-                state,
+                spans.as_ref().and_then(Option::as_deref).unwrap_or_default(),
                 palette,
                 font,
                 glyph_width,
@@ -333,6 +344,7 @@ impl Doc {
                     column,
                     columns,
                     len,
+                    pending_highlight,
                 },
             );
         }
@@ -343,19 +355,6 @@ impl Doc {
                 ctx.request_repaint();
             }
         }
-    }
-
-    fn state_at(&mut self, buffer: &Buffer, line: usize) -> syntax::LexState {
-        if self.lex_states.is_empty() {
-            self.lex_states.push(syntax::LexState::default());
-        }
-        while self.lex_states.len() <= line {
-            let prior = self.lex_states.len() - 1;
-            let mut state = self.lex_states[prior].clone();
-            syntax::advance_state(buffer.line_text(prior), buffer.lang, &mut state);
-            self.lex_states.push(state);
-        }
-        self.lex_states[line].clone()
     }
 
     pub fn galley(&self, line: usize) -> Option<&Arc<Galley>> {
@@ -435,67 +434,38 @@ pub fn text_row_height(ctx: &egui::Context, font_id: &FontId) -> f32 {
 }
 
 /// Style one buffer line (syntax colours, tabs as spaces) into a layout job.
-/// The lexer reports character offsets; so does the galley.
+/// TextMate ranges use UTF-8 bytes. Appending slices preserves galley columns.
 fn style_job_text(
     text: &str,
-    lang: syntax::Lang,
-    mut state: syntax::LexState,
+    spans: &[Span],
     pal: &Palette,
     font_id: &FontId,
     glyph_w: f32,
     tab_size: usize,
 ) -> LayoutJob {
     let tab_w = tab_size.max(1) as f32 * glyph_w;
-    let toks = if lang == syntax::Lang::Plain {
-        Vec::new()
-    } else {
-        syntax::tokenize(text, lang, &mut state)
-    };
-    let chars: Vec<char> = text.chars().collect();
     let mut job = LayoutJob {
         text: String::new(),
         ..Default::default()
     };
     let mut last = 0usize;
-    for t in toks.iter() {
-        let s = t.start.min(chars.len());
-        let e = t.end.min(chars.len());
-        if s > last {
-            push(&mut job, &slice(&chars, last, s), font_id, pal.foreground, glyph_w, tab_w);
-        }
-        if e > s {
-            push(
-                &mut job,
-                &slice(&chars, s, e),
-                font_id,
-                pal.token(t.scope),
-                glyph_w,
-                tab_w,
-            );
-        }
-        last = e;
+    for span in spans {
+        let Some(before) = text.get(last..span.start) else {
+            continue;
+        };
+        let Some(token) = text.get(span.start..span.end) else {
+            continue;
+        };
+        push(&mut job, before, font_id, pal.foreground, glyph_w, tab_w);
+        push(&mut job, token, font_id, pal.token(span.scope), glyph_w, tab_w);
+        last = span.end;
     }
-    if last < chars.len() {
-        push(
-            &mut job,
-            &slice(&chars, last, chars.len()),
-            font_id,
-            pal.foreground,
-            glyph_w,
-            tab_w,
-        );
-    }
+    push(&mut job, &text[last..], font_id, pal.foreground, glyph_w, tab_w);
     if job.text.is_empty() {
         job.append(" ", 0.0, fmt(font_id, pal.foreground));
     }
     job.break_on_newline = false;
     job
-}
-
-fn slice(chars: &[char], a: usize, b: usize) -> String {
-    let a = a.min(chars.len());
-    let b = b.max(a).min(chars.len());
-    chars[a..b].iter().collect()
 }
 
 fn fmt(font_id: &FontId, color: Color32) -> TextFormat {
@@ -627,7 +597,7 @@ mod tests {
                 let advance = glyph_width(&context, &font);
                 let row = text_row_height(&context, &font);
                 document.sync(
-                    &buffer, &context, &palette, &font, advance, row, true, advance * 12.0,
+                    &buffer, None, &context, &palette, &font, advance, row, true, advance * 12.0,
                     false, Vec2::ZERO, 400.0,
                 );
                 assert!(document.rows_of(0) > 1);

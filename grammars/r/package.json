@@ -1,0 +1,27 @@
+{
+  "name": "r",
+  "contributes": {
+    "languages": [
+      {
+        "id": "r",
+        "aliases": [
+          "R",
+          "r"
+        ],
+        "extensions": [
+          ".R",
+          ".Rhistory",
+          ".Rprofile",
+          ".rt"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "r",
+        "scopeName": "source.r",
+        "path": "./syntaxes/r.tmLanguage.json"
+      }
+    ]
+  }
+}

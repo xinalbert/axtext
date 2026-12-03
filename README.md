@@ -43,6 +43,15 @@ Find highlights matches as you type. Enter goes to the next match, Shift+Enter g
 
 Alt-click adds or removes a caret. Alt+Shift-drag selects columns across lines. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
 
+## Syntax highlighting
+
+Open an R, Rust, Python, or other supported file to use its TextMate grammar.
+Click the language in the status bar or run **Set Syntax…** in the command
+palette to choose a grammar, **Automatic**, or **Plain Text** for the current
+tab. The editor reads `.tmLanguage.json` files at startup. See the
+[grammar directory](grammars/README.md) for how to add files and deploy them
+with a standalone executable.
+
 ## Keyboard shortcuts
 
 On macOS, the system menu bar contains File, Edit, and View. The window buttons
@@ -79,7 +88,8 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/file_io.rs`, `src/loading.rs` and `src/editorconfig.rs` | File format preservation, atomic writes, background opening and EditorConfig rules |
 | `src/search.rs` and `src/code.rs` | Search jobs, folding and bracket handling |
 | `src/paint.rs` | Glyph layout, soft wrapping and hit testing |
-| `src/theme.rs` and `src/syntax.rs` | Palette, layout metrics and syntax highlighting |
+| `src/grammars.rs` and `src/grammars/highlight.rs` | TextMate file loading, language detection, and incremental highlighting |
+| `src/theme.rs` and `src/syntax.rs` | Palette, layout metrics, and lexical checks for code editing |
 | `src/prefs.rs` and `src/session.rs` | Settings and session persistence |
 
 Project skills and development checks are listed in [AGENTS.md](AGENTS.md).
