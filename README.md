@@ -39,7 +39,9 @@ The layout metrics, colors and keybindings are documented in the
 - Saves replace the destination atomically. An existing Save As target or a change on disk requires confirmation. Unsaved tabs can be saved, discarded, or kept open when you close them. On startup without file arguments, the editor restores available recovery drafts.
 - Files starting at 8 MiB open and save in the background. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
 
-In Find and Replace, enable `.*` for regex, and use `$1` or `$name` for capture groups in replacement text. Alt-click adds or removes a caret. Alt+Shift-drag selects columns across lines. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
+Find highlights matches as you type. Enter goes to the next match, Shift+Enter goes to the previous one, and Escape returns focus to the document. In Replace, Tab moves from Find to the replacement field. Enter in the replacement field replaces the current match and moves to the next. **Replace All** is one undo step. Enable `.*` for regex and use `$1` or `$name` for capture groups in replacement text.
+
+Alt-click adds or removes a caret. Alt+Shift-drag selects columns across lines. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
 
 ## Keyboard shortcuts
 

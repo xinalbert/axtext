@@ -29,7 +29,7 @@ use egui::{
 };
 
 /// A find hit as the two columns it covers on one line.
-type Hit = std::ops::Range<crate::buffer::Pt>;
+type Hit = (std::ops::Range<Pt>, bool);
 
 /// Everything the text painter needs, snapshotted before painting so the draw
 /// helpers can keep borrowing the tab they were handed.
@@ -419,7 +419,8 @@ fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     let kind = app.panel.clone();
     let h = match kind {
-        PanelKind::Find | PanelKind::Replace => 74.0,
+        PanelKind::Find => 58.0,
+        PanelKind::Replace => 86.0,
         PanelKind::Console | PanelKind::Results(_) => PANEL_H,
     };
     let pal = app.pal;
@@ -449,69 +450,104 @@ fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) {
-    let replace = matches!(app.panel, PanelKind::Replace);
+    let replacing = matches!(app.panel, PanelKind::Replace);
     let font = app.ui_font.clone();
-    let fid = crate::ui::find_id();
-    let rid = crate::ui::replace_id();
+    let find_id = crate::ui::find_id();
+    let replace_id = crate::ui::replace_id();
+    let find_focus = app
+        .focused_field(ctx)
+        .filter(|id| *id == replace_id)
+        .unwrap_or(find_id);
+    let has_query = !app.find_text.is_empty();
+    let can_select_all = app
+        .search
+        .matches
+        .as_ref()
+        .is_some_and(|matches| !matches.limited && !matches.items.is_empty());
+    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
 
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(if replace { "Replace" } else { "Find" })
+    let (query_changed, navigation) = Sides::new().height(22.0).shrink_left().show(
+        ui,
+        |ui| {
+            ui.label(RichText::new("Find").font(font.clone()).color(pal.panel_fg));
+            let field = TextEdit::singleline(&mut app.find_text)
                 .font(font.clone())
-                .color(pal.panel_fg),
-        );
-        let te = TextEdit::singleline(&mut app.find_text)
-            .font(font.clone())
-            .hint_text("find")
-            .desired_width(220.0)
-            .return_key(None)
-            .id(fid);
-        if ui.add(te).changed() {
-            app.run_find(ctx);
-        }
-    });
+                .background_color(pal.widget_bg)
+                .hint_text("Search document")
+                .desired_width(ui.available_width())
+                .return_key(None)
+                .id(find_id);
+            ui.add(field).changed()
+        },
+        |ui| {
+            let close = find_button(ui, "×", "Close search (Esc)", true);
+            let select = find_button(
+                ui,
+                "Select All",
+                "Select all matches in the document",
+                can_select_all,
+            );
+            let next = find_button(ui, "↓", "Next match (Enter)", has_query);
+            let previous = find_button(ui, "↑", "Previous match (Shift+Enter)", has_query);
+            if close {
+                Some(Cmd::HidePanel)
+            } else if select {
+                Some(Cmd::FindAll)
+            } else if next {
+                Some(Cmd::FindNext)
+            } else if previous {
+                Some(Cmd::FindPrev)
+            } else {
+                None
+            }
+        },
+    );
+    if query_changed {
+        app.preview_find(ctx);
+    } else if !app
+        .search
+        .is_for_document(app.tabs[app.cur].document_version())
+    {
+        app.run_find(ctx);
+    }
 
     ui.horizontal(|ui| {
-        for (txt, label, on, cmd) in [
+        let options = [
             ("Aa", "Match case", app.find_case, Cmd::ToggleCaseSensitive),
-            ("≡", "Whole word", app.find_word, Cmd::ToggleWholeWord),
-            (".*", "Regular expression", app.find_regex, Cmd::ToggleRegex),
             (
-                "↩",
-                "Preserve case when replacing",
-                app.preserve_case,
-                Cmd::TogglePreserveCase,
+                "Word",
+                "Match whole word",
+                app.find_word,
+                Cmd::ToggleWholeWord,
             ),
-        ] {
-            let wt = RichText::new(txt)
-                .font(mono(theme::UI_FONT_SM))
-                .color(if on { pal.caret } else { pal.panel_fg });
-            let b = ui
-                .add(
-                    egui::Button::new(wt)
-                        .fill(if on {
-                            pal.widget_button_active
-                        } else {
-                            pal.widget_button
-                        })
-                        .stroke((1.0, pal.border))
-                        .min_size(Vec2::new(26.0, 20.0)),
-                )
-                .on_hover_text(label);
-            if b.clicked() {
+            (".*", "Regular expression", app.find_regex, Cmd::ToggleRegex),
+        ];
+        for (label, description, selected, cmd) in options {
+            if ui
+                .add(egui::Button::new(label).selected(selected))
+                .on_hover_text(description)
+                .clicked()
+            {
                 app.run(cmd, ctx);
+                app.focus(ctx, find_focus);
             }
         }
-        let document = app.tabs[app.cur].document_version();
-        if !app.search.is_for_document(document) {
-            app.run_find(ctx);
+        if replacing
+            && ui
+                .add(egui::Button::new("Preserve Case").selected(app.preserve_case))
+                .on_hover_text("Match the capitalization of replaced text")
+                .clicked()
+        {
+            app.run(Cmd::TogglePreserveCase, ctx);
+            app.focus(ctx, find_focus);
         }
+
         let total = app
             .search
             .matches
             .as_ref()
             .map_or(0, |matches| matches.items.len());
-        let pos = if app.search.is_running() {
+        let status = if app.search.is_running() {
             if ui.button("Cancel search").clicked() {
                 app.search.cancel();
             }
@@ -520,6 +556,8 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
             "Search cancelled".to_owned()
         } else if app.search.error.is_some() {
             "Invalid pattern".to_owned()
+        } else if app.find_text.is_empty() {
+            String::new()
         } else if app
             .search
             .matches
@@ -527,68 +565,92 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
             .is_some_and(|matches| matches.limited)
         {
             format!("{total}+ matches")
-        } else if let Some(index) = app.search.index {
-            format!("{}/{total}", index + 1)
+        } else if let Some(index) = app.search.current_index(app.tabs[app.cur].buf.regions()) {
+            format!("{} of {total}", index + 1)
+        } else if total == 0 {
+            "No matches".to_owned()
         } else {
             format!("{total} matches")
         };
-        let label = ui.label(RichText::new(pos).font(font.clone()).color(pal.text_dim));
-        if let Some(error) = &app.search.error {
-            label.on_hover_text(error);
-        }
-        for (txt, cmd) in [("‹", Cmd::FindPrev), ("›", Cmd::FindNext), ("⏎", Cmd::FindAll)] {
-            if ui
-                .add(
-                    egui::Button::new(txt)
-                        .fill(pal.widget_button)
-                        .min_size(Vec2::new(26.0, 20.0)),
-                )
-                .clicked()
-            {
-                app.run(cmd, ctx);
+        if !status.is_empty() {
+            let label = ui.label(RichText::new(status).font(font.clone()).color(pal.text_dim));
+            if let Some(error) = &app.search.error {
+                label.on_hover_text(error);
             }
-        }
-        if replace {
-            ui.label(RichText::new("with").font(font.clone()).color(pal.panel_fg));
-            let te = TextEdit::singleline(&mut app.replace_text)
-                .font(font.clone())
-                .hint_text("replace")
-                .desired_width(160.0)
-                .return_key(None)
-                .id(rid);
-            ui.add(te);
-            if ui
-                .add(
-                    egui::Button::new("Replace")
-                        .fill(pal.widget_button)
-                        .min_size(Vec2::new(64.0, 20.0)),
-                )
-                .clicked()
-            {
-                app.run(Cmd::ReplaceCurrent, ctx);
-            }
-            if ui
-                .add(
-                    egui::Button::new("All")
-                        .fill(pal.widget_button)
-                        .min_size(Vec2::new(40.0, 20.0)),
-                )
-                .clicked()
-            {
-                app.run(Cmd::ReplaceAll, ctx);
-            }
-        }
-        if ui
-            .add(
-                egui::Button::new("×")
-                    .fill(pal.widget_button)
-                    .min_size(Vec2::new(26.0, 20.0)),
-            )
-            .clicked()
-        {
-            app.run(Cmd::HidePanel, ctx);
         }
     });
+
+    let replacement = if replacing {
+        let can_replace = !app.tabs[app.cur].is_read_only()
+            && app
+                .search
+                .matches
+                .as_ref()
+                .is_some_and(|matches| !matches.items.is_empty());
+        let can_replace_all = can_replace
+            && app
+                .search
+                .matches
+                .as_ref()
+                .is_some_and(|matches| !matches.limited);
+        Sides::new()
+            .height(22.0)
+            .shrink_left()
+            .show(
+                ui,
+                |ui| {
+                    ui.label(
+                        RichText::new("Replace")
+                            .font(font.clone())
+                            .color(pal.panel_fg),
+                    );
+                    let field = TextEdit::singleline(&mut app.replace_text)
+                        .font(font.clone())
+                        .background_color(pal.widget_bg)
+                        .hint_text("Replacement text")
+                        .desired_width(ui.available_width())
+                        .return_key(None)
+                        .id(replace_id);
+                    ui.add(field);
+                },
+                |ui| {
+                    let all =
+                        find_button(ui, "Replace All", "Replace all matches", can_replace_all);
+                    let current = find_button(
+                        ui,
+                        "Replace",
+                        "Replace current match and move to the next",
+                        can_replace,
+                    );
+                    if all {
+                        Some(Cmd::ReplaceAll)
+                    } else if current {
+                        Some(Cmd::ReplaceCurrent)
+                    } else {
+                        None
+                    }
+                },
+            )
+            .1
+    } else {
+        None
+    };
+    if let Some(command) = navigation {
+        if matches!(command, Cmd::FindNext | Cmd::FindPrev) {
+            app.focus(ctx, find_focus);
+        }
+        app.run(command, ctx);
+    } else if let Some(command) = replacement {
+        app.focus(ctx, replace_id);
+        app.run(command, ctx);
+    }
+    app.apply_find_actions(ctx);
+}
+
+fn find_button(ui: &mut egui::Ui, label: &str, description: &str, enabled: bool) -> bool {
+    let response = ui.add_enabled(enabled, egui::Button::new(label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, description));
+    response.on_hover_text(description).clicked()
 }
 
 fn console(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) {
@@ -934,6 +996,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             glyph_w,
         );
         let hits: Vec<Hit> = if find_on && app.search.is_for_document(tab.document_version()) {
+            let current = app.search.current_index(tab.buf.regions());
             app.search
                 .matches
                 .as_ref()
@@ -946,7 +1009,8 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     matches.items[start..]
                         .iter()
                         .take_while(|hit| hit.region.range().start.line <= last)
-                        .map(|hit| hit.region.range())
+                        .enumerate()
+                        .map(|(index, hit)| (hit.region.range(), current == Some(start + index)))
                         .collect()
                 })
         } else {
@@ -1159,7 +1223,16 @@ fn paint_text(
             .iter()
             .filter(|region| !region.is_empty())
             .map(|region| (region.range(), selection))
-            .chain(hits.iter().cloned().map(|hit| (hit, pal.find_match)));
+            .chain(hits.iter().map(|(hit, current)| {
+                (
+                    hit.clone(),
+                    if *current {
+                        pal.find_staged
+                    } else {
+                        pal.find_match
+                    },
+                )
+            }));
         for (range, color) in shades {
             if line < range.start.line || line > range.end.line {
                 continue;
@@ -1175,7 +1248,7 @@ fn paint_text(
                 columns.end
             };
             if range.is_empty()
-                && color == pal.find_match
+                && (color == pal.find_match || color == pal.find_staged)
                 && (columns.start..=columns.end).contains(&first)
             {
                 let marker =

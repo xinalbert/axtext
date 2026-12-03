@@ -52,7 +52,47 @@ pub struct Matches {
     regex: Regex,
 }
 
+#[derive(Clone, Copy)]
+pub enum Navigation {
+    AtOrAfter(Pt),
+    After(Pt),
+    Before(Pt),
+}
+
 impl Matches {
+    pub fn index_of(&self, range: Range<Pt>) -> Option<usize> {
+        let index = self
+            .items
+            .partition_point(|hit| hit.region.range().start < range.start);
+        self.items
+            .get(index)
+            .filter(|hit| hit.region.range() == range)
+            .map(|_| index)
+    }
+
+    pub fn navigate(&self, direction: Navigation) -> Option<usize> {
+        let len = self.items.len();
+        if len == 0 {
+            return None;
+        }
+        let index = match direction {
+            Navigation::AtOrAfter(point) => self
+                .items
+                .partition_point(|hit| hit.region.range().start < point),
+            Navigation::After(point) => self
+                .items
+                .partition_point(|hit| hit.region.range().start <= point),
+            Navigation::Before(point) => {
+                let before = self.items.partition_point(|hit| {
+                    let range = hit.region.range();
+                    range.end <= point && range.start < point
+                });
+                before + len - 1
+            }
+        };
+        Some(index % len)
+    }
+
     pub fn replacement(
         &self,
         hit: &Match,
@@ -175,11 +215,27 @@ pub struct Search {
     pub error: Option<String>,
     pub index: Option<usize>,
     pub cancelled: bool,
+    navigation: Option<Navigation>,
     worker: Option<Worker>,
     pending: Option<Request>,
 }
 
 impl Search {
+    pub fn current_index(&self, regions: &[Region]) -> Option<usize> {
+        let [region] = regions else { return None };
+        let matches = self.matches.as_ref()?;
+        let range = region.range();
+        self.index
+            .filter(|&index| matches.items[index].region.range() == range)
+            .or_else(|| {
+                if region.is_empty() {
+                    None
+                } else {
+                    matches.index_of(range)
+                }
+            })
+    }
+
     pub fn is_for_document(&self, document: DocumentVersion) -> bool {
         self.key
             .as_ref()
@@ -232,10 +288,25 @@ impl Search {
 
     pub fn cancel(&mut self) {
         self.cancelled = self.is_running();
+        self.navigation = None;
         self.pending = None;
         if let Some(worker) = &self.worker {
             worker.stop.store(true, Ordering::Relaxed);
         }
+    }
+
+    pub fn request_navigation(&mut self, direction: Navigation) {
+        self.navigation = Some(direction);
+    }
+
+    pub fn take_navigation(&mut self) -> Option<(usize, Region)> {
+        if self.is_running() {
+            return None;
+        }
+        let direction = self.navigation.take()?;
+        let matches = self.matches.as_ref()?;
+        let index = matches.navigate(direction)?;
+        Some((index, matches.items[index].region))
     }
 
     pub fn is_running(&self) -> bool {

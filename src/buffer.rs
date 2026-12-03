@@ -475,16 +475,14 @@ impl Buffer {
         self.replace_ranges([(r, with)], now_ms);
     }
 
-    /// Ranges must be non-overlapping and in descending document order.
+    /// Apply non-overlapping ranges in descending document order and return the last replacement's end.
     pub fn replace_ranges<T: AsRef<str>>(
         &mut self,
         replacements: impl IntoIterator<Item = (Range<Pt>, T)>,
         now_ms: f64,
-    ) {
+    ) -> Option<Pt> {
         let mut replacements = replacements.into_iter().peekable();
-        if replacements.peek().is_none() {
-            return;
-        }
+        replacements.peek()?;
         self.begin_edit(now_ms, true);
         for (range, text) in replacements {
             let text = normalize_newlines(text.as_ref());
@@ -496,6 +494,7 @@ impl Buffer {
             self.reveal = Some(end);
         }
         self.normalize();
+        self.reveal
     }
 
     /// Delete every selection, leaving the carets.

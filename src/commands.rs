@@ -6,6 +6,7 @@
 
 use crate::buffer::{Buffer, Pt, Region};
 use crate::cmd::{Cmd, Intent, Item, Overlay, OverlayMode, PanelKind};
+use crate::search::Navigation;
 use crate::syntax::Lang;
 use crate::ui::{file_name, App, Prompt, SideRow, Tab, PAGE_ROWS};
 use std::path::{Path, PathBuf};
@@ -476,10 +477,13 @@ impl App {
                     if results.limited {
                         self.set_status("Narrow the search before selecting all matches");
                     } else if !results.items.is_empty() {
+                        let count = results.items.len();
                         let tab = &mut self.tabs[self.cur];
                         tab.buf
                             .set_regions(results.items.iter().map(|hit| hit.region).collect());
-                        self.set_status(&format!("Selected {} occurrences", results.items.len()));
+                        self.search.index = Option::None;
+                        self.focus_editor(ctx);
+                        self.set_status(&format!("Selected {count} occurrences"));
                     }
                 }
             }
@@ -487,7 +491,7 @@ impl App {
             ReplaceAll => self.replace_current(true, ctx),
             ToggleCaseSensitive => {
                 self.find_case = !self.find_case;
-                self.run_find(ctx);
+                self.preview_find(ctx);
                 self.set_status(if self.find_case {
                     "match case on"
                 } else {
@@ -496,7 +500,7 @@ impl App {
             }
             ToggleWholeWord => {
                 self.find_word = !self.find_word;
-                self.run_find(ctx);
+                self.preview_find(ctx);
                 self.set_status(if self.find_word {
                     "whole word on"
                 } else {
@@ -505,7 +509,7 @@ impl App {
             }
             ToggleRegex => {
                 self.find_regex = !self.find_regex;
-                self.run_find(ctx);
+                self.preview_find(ctx);
             }
             TogglePreserveCase => {
                 self.preserve_case = !self.preserve_case;
@@ -916,6 +920,17 @@ impl App {
     }
 
     fn open_find(&mut self, replace: bool, ctx: &egui::Context) {
+        if self.settings.find_selected_text && !self.find_regex && self.focused_field(ctx).is_none()
+        {
+            if let Some(buffer) = self.buf().filter(|buffer| buffer.regions().len() == 1) {
+                let range = buffer.regions()[0].range();
+                if range.start.line == range.end.line
+                    && (1..120).contains(&(range.end.col - range.start.col))
+                {
+                    self.find_text = buffer.selection_text();
+                }
+            }
+        }
         self.panel_open = true;
         self.settings.panel_visible = true;
         self.panel = if replace {
@@ -923,16 +938,17 @@ impl App {
         } else {
             PanelKind::Find
         };
-        if self.find_text.is_empty() && self.settings.find_selected_text {
-            if let Some(b) = self.buf() {
-                let sel = b.selection_text();
-                if !sel.is_empty() && !sel.contains('\n') && sel.chars().count() < 120 {
-                    self.find_text = sel;
-                }
-            }
-        }
-        self.run_find(ctx);
-        self.focus(ctx, crate::ui::find_id());
+        let id = crate::ui::find_id();
+        self.focus(ctx, id);
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(self.find_text.chars().count()),
+            )));
+        state.store(ctx, id);
+        self.preview_find(ctx);
     }
 
     pub fn run_find(&mut self, ctx: &egui::Context) {
@@ -958,6 +974,34 @@ impl App {
         self.search.key = None;
     }
 
+    pub fn preview_find(&mut self, ctx: &egui::Context) {
+        let point = self.tabs[self.cur]
+            .buf
+            .regions()
+            .last()
+            .unwrap()
+            .range()
+            .start;
+        self.run_find(ctx);
+        if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
+            self.search.request_navigation(Navigation::AtOrAfter(point));
+            self.apply_find_navigation(ctx);
+        }
+    }
+
+    pub fn apply_find_navigation(&mut self, ctx: &egui::Context) {
+        let tab = &mut self.tabs[self.cur];
+        if !self.search.is_for_document(tab.document_version()) {
+            return;
+        }
+        if let Some((index, region)) = self.search.take_navigation() {
+            tab.buf.set_regions(vec![region]);
+            self.search.index = Some(index);
+            self.scroll_to_caret();
+            ctx.request_repaint();
+        }
+    }
+
     fn find_step(&mut self, forward: bool, ctx: &egui::Context) {
         if self.find_text.is_empty() {
             self.open_find(false, ctx);
@@ -968,60 +1012,28 @@ impl App {
             self.search.key = None;
             self.run_find(ctx);
         }
-        let Some(results) = &self.search.matches else {
-            return;
-        };
-        if results.items.is_empty() {
+        if self
+            .search
+            .matches
+            .as_ref()
+            .is_some_and(|matches| matches.items.is_empty())
+        {
             self.set_status("No matches");
             return;
         }
-        let tab = &mut self.tabs[self.cur];
-        let region = tab
-            .buf
-            .regions()
-            .last()
-            .copied()
-            .unwrap_or_else(|| Region::caret(Pt::default()));
-        let len = results.items.len();
-        let here = self
-            .search
-            .index
-            .filter(|&i| results.items[i].region.range() == region.range())
-            .or_else(|| {
-                (!region.is_empty())
-                    .then(|| {
-                        let position = results
-                            .items
-                            .partition_point(|hit| hit.region.range().start < region.range().start);
-                        results
-                            .items
-                            .get(position)
-                            .filter(|hit| hit.region.range() == region.range())
-                            .map(|_| position)
-                    })
-                    .flatten()
-            });
-        let index = if let Some(here) = here {
-            if forward {
-                (here + 1) % len
-            } else {
-                (here + len - 1) % len
-            }
-        } else if forward {
-            results
-                .items
-                .partition_point(|hit| hit.region.range().start < region.head)
-                % len
+        let regions = self.tabs[self.cur].buf.regions();
+        let region = regions.last().unwrap();
+        let range = region.range();
+        let current_zero_width = region.is_empty() && self.search.current_index(regions).is_some();
+        let direction = if !forward {
+            Navigation::Before(range.start)
+        } else if current_zero_width {
+            Navigation::After(range.end)
         } else {
-            let before = results
-                .items
-                .partition_point(|hit| hit.region.range().end <= region.head);
-            (before + len - 1) % len
+            Navigation::AtOrAfter(range.end)
         };
-        tab.buf.set_regions(vec![results.items[index].region]);
-        self.search.index = Some(index);
-        self.scroll_to_caret();
-        ctx.request_repaint();
+        self.search.request_navigation(direction);
+        self.apply_find_navigation(ctx);
     }
 
     fn replace_current(&mut self, all: bool, ctx: &egui::Context) {
@@ -1038,28 +1050,18 @@ impl App {
             return;
         }
         let tab = &mut self.tabs[self.cur];
-        let head = tab.buf.head();
-        let index = self
-            .search
-            .index
-            .filter(|&i| {
-                tab.buf
-                    .regions()
-                    .last()
-                    .is_some_and(|r| r.range() == results.items[i].region.range())
-            })
-            .unwrap_or_else(|| {
-                results
-                    .items
-                    .partition_point(|hit| hit.region.range().end <= head)
-                    % results.items.len()
-            });
         let hits = if all {
             &results.items[..]
         } else {
+            let region = tab.buf.regions().last().unwrap();
+            let index = results
+                .index_of(region.range())
+                .or_else(|| results.navigate(Navigation::AtOrAfter(region.head)))
+                .unwrap();
             &results.items[index..=index]
         };
         let count = hits.len();
+        let zero_width = hits[0].region.is_empty();
         let replacements = hits.iter().rev().map(|hit| {
             (
                 hit.region.range(),
@@ -1071,10 +1073,24 @@ impl App {
                 ),
             )
         });
-        tab.buf.replace_ranges(replacements, self.time * 1000.0);
+        let end = tab
+            .buf
+            .replace_ranges(replacements, self.time * 1000.0)
+            .unwrap();
+        if !all {
+            tab.buf.set_single_caret(end);
+        }
         self.set_status(&format!("Replaced {count} occurrence(s)"));
         self.after_edit(ctx);
         self.run_find(ctx);
+        if !all {
+            self.search.request_navigation(if zero_width {
+                Navigation::After(end)
+            } else {
+                Navigation::AtOrAfter(end)
+            });
+            self.apply_find_navigation(ctx);
+        }
     }
 
     // --------------------------------------------------------------- overlay

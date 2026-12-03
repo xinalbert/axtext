@@ -377,6 +377,7 @@ pub struct App {
     pub find_regex: bool,
     pub preserve_case: bool,
     pub search: crate::search::Search,
+    find_actions: Vec<Cmd>,
     pub console_lines: Vec<String>,
     pub console_text: String,
     pub chord: Option<egui::Key>,
@@ -472,6 +473,7 @@ impl App {
             find_regex: false,
             preserve_case: false,
             search: crate::search::Search::default(),
+            find_actions: Vec::new(),
             console_lines: vec![
                 "axtext — ⌘⇧P lists every command this build implements".to_string(),
                 "⌘P goes to a file, ⌘R to a symbol, ⌃G to a line, ⌃` to here".to_string(),
@@ -737,6 +739,7 @@ impl App {
     /// change the focused field, active document, or modal state.
     fn process_input(&mut self, ctx: &egui::Context) {
         self.intents.clear();
+        self.find_actions.clear();
         let (events, time) = ctx.input(|i| (i.raw.events.clone(), i.time));
         self.time = time;
         if self.shot.is_some() || self.file_modal_visible() || egui::Popup::is_any_open(ctx) {
@@ -901,6 +904,13 @@ impl App {
             self.run_find(ctx);
         }
         self.search.poll();
+        self.apply_find_navigation(ctx);
+    }
+
+    pub(crate) fn apply_find_actions(&mut self, ctx: &egui::Context) {
+        for command in std::mem::take(&mut self.find_actions) {
+            self.run(command, ctx);
+        }
     }
 
     /// Clicks and drags inside the text area. A second click selects the word,
@@ -1035,6 +1045,23 @@ impl App {
                 .push(Intent::Cmd(if m.shift { PrevFile } else { NextFile }));
             return;
         }
+        if key == egui::Key::Tab
+            && !m.command
+            && !m.alt
+            && self.panel_open
+            && matches!(self.panel, PanelKind::Replace)
+        {
+            let (from, to) = if m.shift {
+                (replace_id(), find_id())
+            } else {
+                (find_id(), replace_id())
+            };
+            if field == Some(from) {
+                ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                self.focus(ctx, to);
+                return;
+            }
+        }
 
         // The focused palette consumes its own navigation and submit keys.
         if self.overlay.is_some() && field == Some(overlay_id()) {
@@ -1063,20 +1090,30 @@ impl App {
             return;
         }
 
-        // 3. The find / replace fields. Enter finds forward, ⇧Enter back.
+        // Apply search actions after the fields have consumed text from this frame.
         if self.panel_open && (field == Some(find_id()) || field == Some(replace_id())) {
-            match (m.command, m.shift, m.alt, key) {
-                (false, false, _, egui::Key::Enter) => self.intents.push(Intent::Cmd(FindNext)),
-                (false, true, _, egui::Key::Enter) => self.intents.push(Intent::Cmd(FindPrev)),
-                (false, false, _, egui::Key::Escape) => self.intents.push(Intent::Cmd(HidePanel)),
-                (true, false, _, egui::Key::G) => self.intents.push(Intent::Cmd(FindNext)),
-                (true, true, _, egui::Key::G) => self.intents.push(Intent::Cmd(FindPrev)),
-                (true, false, _, egui::Key::E) => self.intents.push(Intent::Cmd(FindAll)),
-                (true, false, true, egui::Key::Enter) => self.intents.push(Intent::Cmd(ReplaceAll)),
-                (true, true, false, egui::Key::Enter) => {
-                    self.intents.push(Intent::Cmd(ReplaceCurrent))
+            let replacing = matches!(self.panel, PanelKind::Replace);
+            let action = match (key, m.command, m.alt, m.shift) {
+                (egui::Key::F, true, false, false) => Some(Find),
+                (egui::Key::F, true, true, false) => Some(Replace),
+                (egui::Key::H, _, false, false) if !mac && m.ctrl => Some(Replace),
+                (egui::Key::Enter, false, false, false) if field == Some(replace_id()) => {
+                    Some(ReplaceCurrent)
                 }
-                _ => {}
+                (egui::Key::Enter | egui::Key::F3, false, false, false)
+                | (egui::Key::G, true, false, false) => Some(FindNext),
+                (egui::Key::Enter | egui::Key::F3, false, false, true)
+                | (egui::Key::G, true, false, true) => Some(FindPrev),
+                (egui::Key::E | egui::Key::F, true, false, true)
+                | (egui::Key::E, true, false, false) => Some(FindAll),
+                (egui::Key::Enter, true, true, false) if replacing => Some(ReplaceAll),
+                (egui::Key::Enter, true, false, true) if replacing => Some(ReplaceCurrent),
+                _ => Option::None,
+            };
+            match action {
+                Some(command @ (Find | Replace)) => self.intents.push(Intent::Cmd(command)),
+                Some(command) => self.find_actions.push(command),
+                Option::None => {}
             }
             return;
         }
@@ -1985,7 +2022,9 @@ mod component_tests {
         frame(&mut app, &ctx, vec![key(Key::F, Modifiers::COMMAND)]);
         frame(&mut app, &ctx, vec![Event::Text("needle".to_owned())]);
 
-        for line in 1..=2 {
+        assert_eq!(app.buf().unwrap().regions()[0].range().start.line, 1);
+        assert_eq!(app.search.index, Some(0));
+        for line in [2, 1, 2] {
             frame(
                 &mut app,
                 &ctx,
@@ -2014,6 +2053,50 @@ mod component_tests {
         );
         assert!(!app.panel_open);
         assert_eq!(app.buf().unwrap().line_text(2), "edited");
+    }
+
+    #[test]
+    fn reopening_find_selects_the_query_and_can_seed_from_document_selection() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.tabs[0].replace_buffer(Buffer::from_text("apple pear pear", &settings), None);
+        app.find_text = "apple".to_owned();
+        app.tabs[0]
+            .buf
+            .set_regions(vec![Region::sel(Pt::new(0, 6), Pt::new(0, 10))]);
+        app.focus_editor(&ctx);
+        frame(&mut app, &ctx, vec![key(Key::F, Modifiers::COMMAND)]);
+        assert_eq!(app.find_text, "pear");
+        frame(&mut app, &ctx, vec![Event::Text("apple".to_owned())]);
+        assert_eq!(app.find_text, "apple");
+        assert_eq!(app.buf().unwrap().selection_text(), "apple");
+    }
+
+    #[test]
+    fn replace_enter_uses_the_new_field_text_and_advances_to_the_next_match() {
+        let ctx = Context::default();
+        let settings = Settings::default();
+        let mut app = App::new(settings.clone(), &[], None, None);
+        app.tabs[0].replace_buffer(Buffer::from_text("one one one", &settings), None);
+        app.find_text = "one".to_owned();
+        app.run(Cmd::Replace, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![key(Key::Tab, Modifiers::NONE)]);
+        assert_eq!(app.focused_field(&ctx), Some(replace_id()));
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::Text("one!".to_owned()),
+                key(Key::Enter, Modifiers::NONE),
+            ],
+        );
+        assert_eq!(app.buf().unwrap().line_text(0), "one! one one");
+        assert_eq!(app.buf().unwrap().regions()[0].range().start, Pt::new(0, 5));
+        assert_eq!(app.focused_field(&ctx), Some(replace_id()));
+        app.run(Cmd::Undo, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(0), "one one one");
     }
 
     #[test]
