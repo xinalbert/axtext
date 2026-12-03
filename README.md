@@ -36,8 +36,18 @@ The layout metrics, colors and keybindings are documented in the
 
 - Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
 - The editor detects UTF-8 and Unicode BOMs. Choose GBK or a BOM-less UTF-16 encoding explicitly when necessary. Saving preserves the existing line endings, including mixed endings, unless you select a conversion or a matching `.editorconfig` specifies an ending.
-- Saves replace the destination atomically. An existing Save As target or a change on disk requires confirmation. Unsaved tabs can be saved, discarded, or kept open when you close them. On startup without file arguments, the editor restores available recovery drafts.
+- Saves replace the destination atomically. An existing Save As target or a change on disk requires confirmation.
 - Files starting at 8 MiB open and save in the background. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
+
+Use **File → Move Tab to New Window**, or drag a tab out of the tab bar and
+release it. The tab keeps its current text, undo history and selection.
+**Close File** and **Close Window** let you save, discard or cancel when there
+are unsaved changes. With `hot_exit` enabled, **Quit axtext** saves recovery
+drafts for unsaved tabs before exiting. Launch without file arguments to
+restore the windows, tab order, active tabs, selections and scroll positions.
+On Wayland, window placement is managed by the compositor. If the original
+window is closed while other editors are open, its native surface takes over
+one remaining editor.
 
 Find highlights matches as you type. Enter goes to the next match, Shift+Enter goes to the previous one, and Escape returns focus to the document. In Replace, Tab moves from Find to the replacement field. Enter in the replacement field replaces the current match and moves to the next. **Replace All** is one undo step. Enable `.*` for regex and use `$1` or `$name` for capture groups in replacement text.
 
@@ -91,7 +101,8 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | File | Role |
 | --- | --- |
 | `src/main.rs` | CLI parsing, window setup and screenshot mode |
-| `src/ui.rs` | Application state, input and focus |
+| `src/ui.rs` | Per-window editor state, input and focus |
+| [`src/ui/workspace.rs`](src/ui/workspace.rs) | Native windows, tab transfers and workspace lifecycle |
 | `src/view.rs` | Editor and panel layout |
 | `src/menu.rs` and `src/menu/macos.rs` | Menu commands and macOS AppKit integration |
 | `src/i18n.rs` and `locales/` | Interface language resolution and Fluent resources |

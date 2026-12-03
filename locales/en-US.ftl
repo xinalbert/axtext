@@ -239,3 +239,7 @@ console-view = View: { $count } lines, { $name }
 item-line = Line { $line }
 item-recent = Recent · { $path }
 file-system-error = File error: { $error }
+cmd-move-to-new-window = Move Tab to New Window
+cmd-close-window = Close Window
+status-window-busy = Finish the current file operation before moving the tab or closing the window.
+status-workspace-error = Could not save the workspace. { $error }

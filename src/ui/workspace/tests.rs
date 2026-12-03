@@ -1,0 +1,232 @@
+use super::*;
+use crate::buffer::{Pt, Region};
+use crate::cmd::Cmd;
+use crate::prefs::Settings;
+use std::fs;
+use std::time::{Duration, Instant};
+
+fn workspace(path: &std::path::Path) -> Workspace {
+    let (store, saved) = WorkspaceStore::open(path.join("session.json")).unwrap();
+    let root = App::new(Settings::default(), &[], None, None);
+    Workspace::new(root, Some(store), saved, true, None)
+}
+
+#[test]
+fn moving_an_untitled_tab_preserves_undo_and_restores_both_windows() {
+    let directory = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(directory.path());
+    app.root.tabs = vec![Tab::new(Buffer::untitled(&app.root.settings))];
+    let root_id = app.root.tabs[0].id;
+    app.root.tabs[0].buf.insert("first draft", 0.0);
+    app.root.run(Cmd::New, &ctx);
+    let moved_id = app.root.tabs[1].id;
+    app.root.tabs[1].buf.insert("second draft", 0.0);
+    app.root.run(Cmd::MoveToNewWindow, &ctx);
+    app.dispatch_requests(&ctx);
+    assert_eq!(app.root.tabs[0].id, root_id);
+    assert_eq!(app.children.len(), 1);
+    {
+        let mut child = app.children[0].editor.lock().unwrap();
+        assert_eq!(child.tabs[0].id, moved_id);
+        child.run(Cmd::Undo, &ctx);
+        assert!(child.tabs[0].buf.is_empty_file());
+        child.tabs[0].buf.insert("unsaved after move", 1000.0);
+        child.tabs[0].buf.set_regions(vec![
+            Region::sel(Pt::new(0, 4), Pt::new(0, 0)),
+            Region::caret(Pt::new(0, 7)),
+        ]);
+        child.tabs[0].buf.scroll_x = 3.0;
+        child.tabs[0].buf.scroll_y = 5.0;
+        child.side_open = true;
+        child.side_width = 230.0;
+    }
+    app.quit = Some(Quit::Waiting);
+    app.progress_quit(&ctx);
+    assert!(app.root.exit_approved);
+    drop(app);
+
+    let app = workspace(directory.path());
+    assert_eq!(app.root.tabs.len(), 1);
+    assert_eq!(app.root.tabs[0].id, root_id);
+    assert_eq!(app.root.tabs[0].buf.line_text(0), "first draft");
+    let child = app.children[0].editor.lock().unwrap();
+    assert_eq!(child.tabs[0].id, moved_id);
+    let buffer = &child.tabs[0].buf;
+    assert!(buffer.dirty);
+    assert_eq!(buffer.line_text(0), "unsaved after move");
+    assert_eq!(
+        buffer.regions(),
+        [
+            Region::sel(Pt::new(0, 4), Pt::new(0, 0)),
+            Region::caret(Pt::new(0, 7)),
+        ]
+    );
+    assert_eq!([buffer.scroll_x, buffer.scroll_y], [3.0, 5.0]);
+    assert!(child.side_open);
+    assert_eq!(child.side_width, 230.0);
+}
+
+#[test]
+fn legacy_workspace_reserves_slots_for_background_loads() {
+    let directory = tempfile::tempdir().unwrap();
+    let slow = directory.path().join("slow.txt");
+    let fast = directory.path().join("fast.txt");
+    let mut large = fs::File::create(&slow).unwrap();
+    use std::io::Write;
+    large.write_all(b"background document\n").unwrap();
+    large.set_len(crate::loading::BACKGROUND_BYTES).unwrap();
+    fs::write(&fast, "second document").unwrap();
+    fs::write(
+        directory.path().join("session.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "folders": [directory.path()],
+            "files": [&slow, &fast],
+            "settings": null
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut app = workspace(directory.path());
+    assert_eq!(app.root.tabs.len(), 2);
+    assert_eq!(app.root.tabs[0].buf.path.as_ref(), Some(&slow));
+    assert!(app.root.tabs[0].is_read_only());
+    assert_eq!(app.root.tabs[1].buf.line_text(0), "second document");
+    app.root.cur = 1;
+    let ctx = Context::default();
+    app.root.start_restored_loads(&ctx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.root.is_loading() {
+        assert!(Instant::now() < deadline);
+        app.root.finish_loads(&ctx);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.root.tabs[0].buf.line_text(0), "background document");
+    assert_eq!(app.root.tabs[0].buf.path.as_ref(), Some(&slow));
+    assert_eq!(app.root.cur, 1);
+    assert!(app.root.tabs[0].pending_view.is_none());
+}
+
+#[test]
+fn hot_exit_waits_for_the_latest_revision_and_preserves_edits_on_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = workspace(directory.path());
+    let ctx = Context::default();
+    app.root.tabs = vec![Tab::new(Buffer::untitled(&app.root.settings))];
+    app.root.tabs[0].buf.fast_layout = true;
+    app.root.tabs[0].buf.insert("old", 0.0);
+    assert!(!app.checkpoint().unwrap());
+    app.root.tabs[0].buf.insert(" + new", 1000.0);
+    app.quit = Some(Quit::Waiting);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.root.exit_approved {
+        assert!(Instant::now() < deadline);
+        app.progress_quit(&ctx);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(app);
+    let restored = workspace(directory.path());
+    assert_eq!(restored.root.tabs[0].buf.line_text(0), "old + new");
+
+    let failure = tempfile::tempdir().unwrap();
+    let mut app = workspace(failure.path());
+    let original = app.root.tabs[0].buf.line_text(0).to_owned();
+    app.root.tabs[0].buf.insert("kept ", 0.0);
+    fs::write(
+        failure.path().join("recovery"),
+        "blocks creating recovery directory",
+    )
+    .unwrap();
+    app.quit = Some(Quit::Waiting);
+    app.progress_quit(&ctx);
+    assert!(!app.root.exit_approved);
+    assert!(!app.root.suspended);
+    assert!(app.root.tabs[0].buf.dirty);
+    assert_eq!(
+        app.root.tabs[0].buf.line_text(0),
+        format!("kept {original}")
+    );
+    assert!(!failure.path().join("session.json").exists());
+}
+
+#[test]
+fn window_close_excludes_its_draft_even_if_cleanup_is_interrupted() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = workspace(directory.path());
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    app.root.tabs = vec![Tab::new(Buffer::untitled(&app.root.settings))];
+    app.root.tabs[0].buf.insert("discard me", 0.0);
+    app.move_tab(app.root_id, app.root.tabs[0].id, &ctx);
+    let id = app.children[0].id;
+    assert!(app.checkpoint().unwrap());
+    app.commit(None, &BTreeSet::new()).unwrap();
+    let draft_id = app.children[0].editor.lock().unwrap().tabs[0]
+        .draft_id
+        .clone()
+        .unwrap();
+    // Simulate interruption after the exclusion was committed, before unlinking the draft.
+    app.commit(Some(id), &BTreeSet::new()).unwrap();
+    drop(app);
+    assert!(directory
+        .path()
+        .join("recovery")
+        .join(format!("{draft_id}.json"))
+        .exists());
+    let restored = workspace(directory.path());
+    assert!(restored.children.is_empty());
+    assert_eq!(restored.root.tabs.len(), 1);
+    assert!(restored.root.tabs[0].buf.is_empty_file());
+    assert!(!directory
+        .path()
+        .join("recovery")
+        .join(format!("{draft_id}.json"))
+        .exists());
+}
+
+#[test]
+fn disabling_hot_exit_keeps_the_save_discard_cancel_flow() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = workspace(directory.path());
+    let ctx = Context::default();
+    app.root.settings.hot_exit = false;
+    app.root.tabs[0].buf.insert("uncommitted", 0.0);
+    app.root.run(Cmd::Quit, &ctx);
+    app.dispatch_requests(&ctx);
+    app.progress_quit(&ctx);
+    assert!(app.root.file_modal_visible());
+    app.root.cancel_close();
+    app.dispatch_requests(&ctx);
+    assert!(app.quit.is_none());
+    assert!(!app.root.exit_approved);
+    assert!(!app.root.suspended);
+    assert!(app.root.tabs[0].buf.dirty);
+    assert!(!directory.path().join("session.json").exists());
+}
+
+#[test]
+fn closing_root_without_window_hiding_promotes_a_live_editor() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = workspace(directory.path());
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    app.can_hide_root = false;
+    app.root.run(Cmd::New, &ctx);
+    app.root.tabs[1].buf.insert("still editable", 0.0);
+    let tab_id = app.root.tabs[1].id;
+    app.move_tab(app.root_id, tab_id, &ctx);
+    let child_id = app.children[0].id;
+    app.root.request_close_window(&ctx);
+    app.dispatch_requests(&ctx);
+    app.dispatch_requests(&ctx);
+    assert!(app.root_open);
+    assert!(!app.root.exit_approved);
+    assert_eq!(app.root_id, child_id);
+    assert!(app.children.is_empty());
+    assert_eq!(app.root.tabs[0].id, tab_id);
+    assert_eq!(app.root.tabs[0].buf.line_text(0), "still editable");
+    app.root.run(Cmd::Undo, &ctx);
+    assert!(app.root.tabs[0].buf.is_empty_file());
+}

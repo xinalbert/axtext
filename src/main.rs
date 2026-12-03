@@ -27,6 +27,7 @@ mod ui;
 mod view;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launched = std::time::Instant::now();
@@ -54,48 +55,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let (settings, loaded) = prefs::Settings::load_from_disk(&start);
-    let restore_drafts = shot.is_none() && files.is_empty() && settings.hot_exit;
+    let restore = shot.is_none() && files.is_empty();
     for l in &loaded {
         eprintln!("using settings from {}", l.display());
     }
 
-    // Restore the previous window when launched without file arguments.
-    let mut folder: Option<PathBuf> = None;
-    if files.is_empty() && shot.is_none() {
-        if let Some(p) = session::session_dir() {
-            if let Some(s) = session::load_session(&p) {
-                files = s.files;
-                folder = s.folders.into_iter().next();
+    let (store, saved) = if shot.is_none() {
+        match session::session_dir().map(session::WorkspaceStore::open) {
+            Some(Ok((store, saved))) => (Some(store), saved),
+            Some(Err(error)) => {
+                eprintln!("could not open workspace: {error}");
+                (None, None)
             }
+            None => (None, None),
         }
-    }
-
-    let window_size = [
-        settings.window_width.max(320.0),
-        settings.window_height.max(240.0),
-    ];
-    let mut app = ui::App::new(settings, &files, folder, shot.clone());
-    app.grammars = grammars::Catalog::for_installation(&start);
-    if restore_drafts {
-        app.restore_drafts();
-    }
-    let viewport = egui::ViewportBuilder::default()
-        .with_inner_size(window_size)
-        .with_title(app.locale.text("app-name"));
-    #[cfg(target_os = "macos")]
-    let viewport = viewport
-        .with_fullsize_content_view(true)
-        .with_titlebar_shown(false)
-        .with_title_shown(false)
-        .with_titlebar_buttons_shown(true);
+    } else {
+        (None, None)
+    };
+    let mut editor = ui::App::new(settings, &files, None, shot.clone());
+    editor.grammars = Arc::new(grammars::Catalog::for_installation(&start));
+    let workspace = ui::workspace::Workspace::new(editor, store, saved, restore, Some(start));
     let opts = eframe::NativeOptions {
-        viewport,
+        viewport: workspace.viewport(),
         // In screenshot mode there is nobody to type to.
         clipboard_shortcuts: shot.is_none(),
         ..Default::default()
     };
 
-    let result = eframe::run_native("axtext", opts, Box::new(move |cc| Ok(Box::new(app.start(cc)))));
+    let result = eframe::run_native("axtext", opts, Box::new(move |cc| Ok(Box::new(workspace.start(cc)))));
 
     let mut ok = true;
     if let Some(s) = shot.as_ref() {

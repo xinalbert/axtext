@@ -229,3 +229,7 @@ console-view = 视图：{ $count } 行，{ $name }
 item-line = 第 { $line } 行
 item-recent = 最近打开 · { $path }
 file-system-error = 文件错误：{ $error }
+cmd-move-to-new-window = 将标签页移到新窗口
+cmd-close-window = 关闭窗口
+status-window-busy = 请先完成当前文件操作，再移动标签页或关闭窗口。
+status-workspace-error = 无法保存工作区。{ $error }

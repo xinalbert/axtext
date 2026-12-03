@@ -177,6 +177,10 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         .show(ui, |ui| {
             let height = style.height;
             let top = ui.cursor().top();
+            let detach_bounds = Rect::from_min_max(
+                Pos2::new(ui.max_rect().left(), top),
+                Pos2::new(ui.max_rect().right(), top + height),
+            ).expand(12.0);
             let sides = Sides::new().height(height).shrink_left();
             let ((event, tabs_right), (toggle_sidebar, sidebar_left)) = sides.show(
                 ui,
@@ -190,6 +194,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     let event = TabBar::new(Id::unique("axtext.tabs"))
                         .style(style)
                         .connected()
+                        .detach_outside(detach_bounds)
                         .show(ui, &tabs, active);
                     (event, ui.min_rect().right().min(tabs_limit.right()))
                 },
@@ -243,6 +248,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.close_tab(index, ctx);
             }
         }
+        Some(TabBarEvent::Detach(id)) => app.move_to_new_window(id, ctx),
         Some(TabBarEvent::New) => app.run(Cmd::New, ctx),
         None => {}
     }
@@ -276,7 +282,7 @@ fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let max_width =
         (ui.available_width() * theme::SIDEBAR_MAX_FRACTION).min(theme::SIDEBAR_MAX_WIDTH);
     let ir = egui::Panel::left("side")
-        .default_size(theme::SIDEBAR_DEFAULT_WIDTH)
+        .default_size(app.side_width)
         .size_range(theme::SIDEBAR_MIN_WIDTH.min(max_width)..=max_width)
         .show_separator_line(false)
         .frame(frame)
@@ -326,6 +332,7 @@ fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 });
         });
     app.reg.side = ir.response.rect;
+    app.side_width = ir.response.rect.width();
 }
 
 // --------------------------------------------------------------- status bar
@@ -1009,7 +1016,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             tab.buf.path.as_deref(),
             tab.buf.line_text(0),
         );
-        let grammar = grammar_scope.map(|scope| (&app.grammars, scope));
+        let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
         let gutter = gutter_width(glyph_w, tab.buf.lines().len());
         let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
         let wrap_width = if settings.wrap_width > 0 {

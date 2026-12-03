@@ -1,39 +1,9 @@
 use crate::buffer::Buffer;
 use crate::file_io::{self, FileStamp, Format};
 use crate::prefs::Settings;
-use crate::theme::Palette;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
-
-#[derive(Clone)]
-pub struct Session {
-    pub tabs: Vec<Buffer>,
-    pub current: usize,
-    pub settings: Settings,
-    pub palette: Palette,
-    pub folder: Option<PathBuf>,
-}
-
-impl Session {
-    pub fn new(settings: Settings, tabs: Vec<Buffer>, folder: Option<PathBuf>) -> Self {
-        let palette = Palette::new(crate::theme::Scheme::Dark);
-        Session {
-            tabs,
-            current: 0,
-            settings,
-            palette,
-            folder,
-        }
-    }
-
-    pub fn tab(&self) -> Option<&Buffer> {
-        self.tabs.get(self.current)
-    }
-
-    pub fn tab_mut(&mut self) -> Option<&mut Buffer> {
-        self.tabs.get_mut(self.current)
-    }
-}
 
 /// The session file, written to the user's own data directory (never into the
 /// program folder). Best-effort: a session that can't be read is ignored.
@@ -48,40 +18,153 @@ pub fn session_dir() -> Option<PathBuf> {
     Some(base.join("axtext/session.json"))
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Default)]
-pub struct SavedSession {
-    pub folders: Vec<PathBuf>,
-    pub files: Vec<PathBuf>,
-    pub settings: Option<Settings>,
+const WORKSPACE_VERSION: u32 = 1;
+
+#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
+pub struct SavedWindow {
+    pub id: u64,
+    pub position: Option<[f32; 2]>,
+    pub size: Option<[f32; 2]>,
+    pub maximized: bool,
+    pub folder: Option<PathBuf>,
+    pub sidebar: Option<bool>,
+    pub sidebar_width: Option<f32>,
+    pub active_tab: Option<u64>,
+    pub tabs: Vec<SavedTab>,
 }
 
-pub fn save_session(path: &Path, folders: &[PathBuf], files: &[PathBuf], settings: &Settings) {
-    let s = SavedSession {
-        folders: folders.to_vec(),
-        files: files.to_vec(),
-        settings: Some(settings.clone()),
-    };
-    let result = file_io::create_parent(path).and_then(|()| {
-        let expected = FileStamp::at(path)?;
-        file_io::atomic_write(path, expected.as_ref(), |writer| {
-            serde_json::to_writer_pretty(writer, &s).map_err(io::Error::other)
-        })?;
-        Ok(())
-    });
-    if let Err(error) = result {
-        eprintln!("could not save session: {error}");
+#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
+pub struct SavedTab {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+    pub draft: Option<String>,
+    pub selections: Vec<crate::buffer::Region>,
+    pub scroll: [f32; 2],
+    pub page_offset: Option<u64>,
+    #[serde(default)]
+    pub encoding: Option<crate::file_io::Encoding>,
+}
+
+impl SavedTab {
+    pub fn restore_view(&self, buffer: &mut Buffer) {
+        if !self.selections.is_empty() {
+            buffer.set_regions(self.selections.clone());
+        }
+        buffer.scroll_x = self.scroll[0].max(0.0);
+        buffer.scroll_y = self.scroll[1].max(0.0);
     }
 }
 
-pub fn load_session(path: &Path) -> Option<SavedSession> {
-    let text = std::fs::read_to_string(path).ok()?;
-    crate::prefs::serde_json_lenient(&text)
-        .ok()
-        .and_then(|v| serde_json::from_value::<SavedSession>(v).ok())
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+pub struct SavedWorkspace {
+    version: u32,
+    pub windows: Vec<SavedWindow>,
+    pub active_window: Option<u64>,
+    pub ignored_drafts: Vec<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+impl SavedWorkspace {
+    pub fn new(
+        windows: Vec<SavedWindow>,
+        active_window: Option<u64>,
+        ignored_drafts: Vec<String>,
+    ) -> Self {
+        Self {
+            version: WORKSPACE_VERSION,
+            windows,
+            active_window,
+            ignored_drafts,
+        }
+    }
+
+    fn read(path: &Path) -> io::Result<Option<Self>> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let data = crate::prefs::serde_json_lenient(&text).map_err(io::Error::other)?;
+        if let Some(version) = data.get("version") {
+            if version.as_u64() != Some(u64::from(WORKSPACE_VERSION)) {
+                return Err(io::Error::other("unsupported workspace version"));
+            }
+            let workspace: Self = serde_json::from_value(data).map_err(io::Error::other)?;
+            let mut windows = std::collections::HashSet::new();
+            let mut tabs = std::collections::HashSet::new();
+            if workspace.windows.iter().any(|window| {
+                !windows.insert(window.id) || window.tabs.iter().any(|tab| !tabs.insert(tab.id))
+            }) {
+                return Err(io::Error::other("duplicate window or tab in workspace"));
+            }
+            return Ok(Some(workspace));
+        }
+        #[derive(Deserialize)]
+        struct Legacy {
+            folders: Vec<PathBuf>,
+            files: Vec<PathBuf>,
+        }
+        let old: Legacy = serde_json::from_value(data).map_err(io::Error::other)?;
+        let tabs: Vec<_> = old
+            .files
+            .into_iter()
+            .enumerate()
+            .map(|(index, path)| SavedTab {
+                id: index as u64,
+                path: Some(path),
+                ..Default::default()
+            })
+            .collect();
+        let window = SavedWindow {
+            active_tab: tabs.first().map(|tab| tab.id),
+            folder: old.folders.into_iter().next(),
+            tabs,
+            ..Default::default()
+        };
+        Ok(Some(Self::new(vec![window], Some(0), Vec::new())))
+    }
+}
+
+pub struct WorkspaceStore {
+    path: PathBuf,
+    pub recovery: PathBuf,
+    _lock: fs::File,
+}
+
+impl WorkspaceStore {
+    pub fn open(path: PathBuf) -> io::Result<(Self, Option<SavedWorkspace>)> {
+        file_io::create_parent(&path)?;
+        let lock = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        let saved = SavedWorkspace::read(&path)?;
+        let recovery = path.with_file_name("recovery");
+        Ok((
+            Self {
+                path,
+                recovery,
+                _lock: lock,
+            },
+            saved,
+        ))
+    }
+
+    pub fn save(&self, workspace: &SavedWorkspace) -> io::Result<()> {
+        let expected = FileStamp::at(&self.path)?;
+        file_io::atomic_write(&self.path, expected.as_ref(), |writer| {
+            serde_json::to_writer_pretty(writer, workspace).map_err(io::Error::other)
+        })?;
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 pub struct Draft {
+    #[serde(default)]
+    pub tab: Option<u64>,
     pub path: Option<PathBuf>,
     pub text: String,
     pub format: Format,
@@ -109,8 +192,17 @@ impl Recovery {
         })
     }
 
-    pub fn write(&self, buffer: &Buffer) -> io::Result<()> {
+    pub fn id(&self) -> String {
+        self.path
+            .file_stem()
+            .expect("draft file stem")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    pub fn write(&self, tab: Option<u64>, buffer: &Buffer) -> io::Result<()> {
         let draft = Draft {
+            tab,
             path: buffer.path.clone(),
             text: buffer.as_text(&Settings::default()),
             format: buffer.format.clone(),
@@ -124,7 +216,6 @@ impl Recovery {
     }
 
     pub fn discard(self) {
-        // If removing the draft fails, keep the lock file so it can still be recovered.
         if fs::remove_file(&self.path).is_ok() || !self.path.exists() {
             let lock_path = self.path.with_extension("lock");
             drop(self._lock);
@@ -182,7 +273,7 @@ mod tests {
         let mut buffer = Buffer::from_file(&original, &settings).unwrap();
         buffer.insert("unsaved ", 1.0);
         let recovery = Recovery::new(directory.path()).unwrap();
-        recovery.write(&buffer).unwrap();
+        recovery.write(None, &buffer).unwrap();
         assert!(recover(directory.path()).is_empty());
         drop(recovery);
         let (recovery, draft) = recover(directory.path()).pop().unwrap();
@@ -201,7 +292,7 @@ mod tests {
             let mut buffer = Buffer::untitled(&Settings::default());
             buffer.insert("unnamed draft 中文", 1.0);
             let recovery = Recovery::new(Path::new(&directory)).unwrap();
-            recovery.write(&buffer).unwrap();
+            recovery.write(None, &buffer).unwrap();
             std::process::exit(0);
         }
         let directory = tempfile::tempdir().unwrap();

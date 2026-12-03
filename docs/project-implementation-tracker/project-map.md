@@ -26,7 +26,8 @@
 | Path | Role | Key Symbols / Sections | Read For |
 | --- | --- | --- | --- |
 | `src/main.rs` | 启动和 CLI | `main` | 参数、会话恢复、窗口和截图入口 |
-| `src/ui.rs` | 应用状态、事件与焦点 | `App`、`process_input`、`on_key`、`save_state` | 原生关闭事件、IME、键盘映射和应用级测试 |
+| `src/ui.rs` | 单个编辑窗口的状态、事件与焦点 | `App`、`process_input`、`on_key` | IME、键盘映射和编辑回归 |
+| `src/ui/workspace.rs`、`src/ui/workspace/persistence.rs` | Workspace 窗口协调及状态恢复 | `Workspace`、`move_tab`、`progress_quit`、`commit` | 原生窗口关闭、拆窗、快照与草稿提交 |
 | `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`replace_current` | 编辑、查找、目录树和命令面板 |
 | `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、后台结果校验 |
 | `src/buffer.rs` | 文本、选择和历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、编辑事务、缓冲区内联测试 |
@@ -37,7 +38,7 @@
 | `src/syntax.rs` | 编辑命令的语言模式和词法检查 | `Lang::from_path`、`tokenize` | 折叠、括号、注释及代码编辑上下文 |
 | `src/file_io.rs`、`src/loading.rs`、`src/editorconfig.rs` | 文件持久化、后台打开和配置规则 | 编解码、磁盘版本、原子提交、后台加载 | 文件格式、覆盖防护与分页预览 |
 | `src/search.rs`、`src/code.rs` | 搜索和代码结构 | 查询键、匹配范围、括号和折叠 | 替换与语言级交互 |
-| `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedSession` | 配置加载、保存、会话恢复和恢复草稿的接入点 |
+| `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedWorkspace`、`WorkspaceStore` | 配置加载、版本迁移、快照文件和恢复草稿 |
 | `AGENTS.md`、`MECHANICS.md`、`mechanics.json` | 开发约定和编辑器机制 | 构建命令、指标、快捷键说明 | 默认行为变化时用于同步文档 |
 
 ## 常用定位
@@ -58,4 +59,4 @@
 
 ## 最后更新时间
 
-- 2026-12-03 12:05 +0800
+- 2026-12-03 14:40 +0800

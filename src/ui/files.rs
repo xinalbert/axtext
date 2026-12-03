@@ -1,6 +1,7 @@
 //! File operations and the lifecycle of documents open in tabs.
 
 use super::{App, Prompt, Tab};
+use super::workspace::{CloseDecision, WindowRequest};
 use crate::buffer::{Buffer, DocumentVersion, SaveResult};
 use crate::cmd::PanelKind;
 use crate::file_io::{Encoding, FileStamp, LineEnding};
@@ -15,7 +16,6 @@ pub(super) struct Files {
     save_conflict: Option<SaveConflict>,
     saving: Option<Saving>,
     save_queue: VecDeque<u64>,
-    queued_quit: bool,
     format_dialog: bool,
     reload_request: Option<(DocumentVersion, Option<Encoding>)>,
     last_disk_check: f64,
@@ -44,7 +44,14 @@ struct PendingLoad {
 struct CloseRequest {
     tabs: Vec<u64>,
     discarded: Vec<u64>,
-    quit: bool,
+    kind: CloseKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CloseKind {
+    Tab,
+    Window,
+    Quit,
 }
 
 struct SaveConflict {
@@ -60,7 +67,7 @@ struct Saving {
     result: std::sync::mpsc::Receiver<std::io::Result<SaveResult>>,
 }
 
-fn should_load_in_background(path: &Path) -> bool {
+pub(super) fn should_load_in_background(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.len() >= BACKGROUND_BYTES)
 }
 
@@ -89,15 +96,22 @@ impl App {
     }
 
     pub(crate) fn is_loading(&self) -> bool {
-        !self.files.loads.is_empty()
+        !self.files.loads.is_empty() || !self.startup_restore.is_empty()
+    }
+
+    pub(super) fn tab_is_loading(&self, id: u64) -> bool {
+        self.startup_restore.contains(&id) || self.files.loads.iter()
+            .any(|load| load.replace.is_some_and(|version| version.tab == id))
     }
 
     pub(crate) fn cancel_loads(&mut self) {
         self.files.loads.clear();
+        self.startup_restore.clear();
         self.set_message("status-open-cancelled");
     }
 
     fn cancel_tab_loads(&mut self, id: u64) {
+        self.startup_restore.retain(|queued| *queued != id);
         self.files
             .loads
             .retain(|load| load.replace.is_none_or(|version| version.tab != id));
@@ -123,7 +137,9 @@ impl App {
             .position(|t| t.buf.path.as_deref() == Some(path))
         {
             self.cur = i;
-            if encoding.is_some() {
+            if encoding.is_some()
+                || (self.tabs[i].pending_view.is_some() && !self.tab_is_loading(self.tabs[i].id))
+            {
                 self.request_reload(encoding, ctx);
             }
             self.after_edit(ctx);
@@ -159,6 +175,24 @@ impl App {
 
     pub(super) fn start_open(&mut self, path: PathBuf, ctx: &egui::Context) {
         self.start_load(path, None, None, None, ctx);
+    }
+
+    pub(super) fn start_restored_loads(&mut self, ctx: &egui::Context) {
+        while self.files.loads.len() < 4 {
+            let Some(id) = self.startup_restore.pop_front() else {
+                break;
+            };
+            let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+                continue;
+            };
+            if let Some(view) = &tab.pending_view {
+                if let Some(path) = &view.path {
+                    self.start_load(
+                        path.clone(), view.encoding, view.page_offset, Some(tab.document_version()), ctx,
+                    );
+                }
+            }
+        }
     }
 
     fn start_load(
@@ -212,6 +246,7 @@ impl App {
                         self.set_message("status-preview-changed");
                         continue;
                     }
+                    let mut restored = false;
                     if let Some(version) = load.replace {
                         let Some(tab) = self.tabs.iter_mut().find(|tab| {
                             tab.document_version() == version
@@ -221,7 +256,12 @@ impl App {
                             self.set_message("status-reload-skipped");
                             continue;
                         };
+                        let view = tab.pending_view.take();
                         tab.replace_buffer(loaded.buffer, loaded.page);
+                        if let Some(view) = view {
+                            view.restore_view(&mut tab.buf);
+                            restored = true;
+                        }
                     } else if !self
                         .tabs
                         .iter()
@@ -245,7 +285,13 @@ impl App {
                         self.remember(&load.path);
                     }
                     self.set_status(&self.locale.with("status-open-file", [("name", file_name(&load.path).into())]));
-                    self.after_edit(ctx);
+                    if restored {
+                        self.layout_dirty = true;
+                        self.refresh_side();
+                        ctx.request_repaint();
+                    } else {
+                        self.after_edit(ctx);
+                    }
                 }
                 Err(error) => {
                     self.report_file_error(&self.locale.with("status-open-error", [
@@ -290,7 +336,7 @@ impl App {
             self.files.close_request = Some(CloseRequest {
                 tabs: vec![tab.id],
                 discarded: Vec::new(),
-                quit: false,
+                kind: CloseKind::Tab,
             });
             ctx.request_repaint();
         } else {
@@ -300,8 +346,12 @@ impl App {
 
     fn remove_tab(&mut self, index: usize, ctx: &egui::Context) {
         self.cancel_tab_loads(self.tabs[index].id);
-        self.tabs[index].clear_recovery();
-        self.tabs.remove(index);
+        let mut tab = self.tabs.remove(index);
+        if self.workspace_managed {
+            self.closed_tabs.push(tab);
+        } else {
+            tab.clear_recovery();
+        }
         if self.tabs.is_empty() {
             self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
         }
@@ -315,16 +365,18 @@ impl App {
     }
 
     pub fn request_quit(&mut self, ctx: &egui::Context) {
-        if self.files.saving.is_some() {
-            self.files.queued_quit = true;
-            self.set_message("status-close-wait-save");
-            return;
-        }
-        if self.files.close_request.is_some()
-            || self.files.save_conflict.is_some()
-            || self.exit_approved
-        {
-            return;
+        self.window_request = Some(WindowRequest::Quit);
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+
+    pub(crate) fn request_close_window(&mut self, ctx: &egui::Context) {
+        self.window_request = Some(WindowRequest::Close);
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+
+    pub(super) fn begin_window_close(&mut self, kind: CloseKind, ctx: &egui::Context) -> bool {
+        if self.is_saving() || self.file_modal_visible() {
+            return false;
         }
         let tabs = self
             .tabs
@@ -335,9 +387,10 @@ impl App {
         self.files.close_request = Some(CloseRequest {
             tabs,
             discarded: Vec::new(),
-            quit: true,
+            kind,
         });
         self.advance_close(ctx);
+        true
     }
 
     pub fn finish_close(&mut self, discard: bool, ctx: &egui::Context) {
@@ -369,20 +422,23 @@ impl App {
         });
         if !request.tabs.is_empty() {
             self.files.close_request = Some(request);
-        } else if request.quit {
-            self.save_state();
-            for tab in &mut self.tabs {
-                if request.discarded.contains(&tab.id) {
-                    tab.clear_recovery();
+        } else {
+            match request.kind {
+                CloseKind::Window => {
+                    self.suspended = true;
+                    self.close_decision = Some(CloseDecision::Window);
+                }
+                CloseKind::Quit => {
+                    self.suspended = true;
+                    self.close_decision = Some(CloseDecision::Quit(Some(request.discarded)));
+                }
+                CloseKind::Tab => {
+                    if let Some(index) = self.tabs.iter().position(|t| request.discarded.contains(&t.id)) {
+                        self.remove_tab(index, ctx);
+                    }
                 }
             }
-            self.approve_exit(ctx);
-        } else if let Some(index) = self
-            .tabs
-            .iter()
-            .position(|t| request.discarded.contains(&t.id))
-        {
-            self.remove_tab(index, ctx);
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
         ctx.request_repaint();
     }
@@ -447,6 +503,9 @@ impl App {
         }
         if tab.page.is_some() {
             return self.report_file_error(&self.locale.text("status-preview-read-only"));
+        }
+        if tab.pending_view.is_some() {
+            return self.report_file_error(&self.locale.text("status-window-busy"));
         }
         let observed = match FileStamp::at(&path) {
             Ok(observed) => observed,
@@ -530,7 +589,9 @@ impl App {
     }
 
     pub fn cancel_close(&mut self) {
-        self.files.close_request = None;
+        if self.files.close_request.take().is_some_and(|request| request.kind == CloseKind::Quit) {
+            self.close_decision = Some(CloseDecision::Quit(None));
+        }
     }
 
     fn finish_saved_close(&mut self, id: u64, ctx: &egui::Context) {
@@ -542,7 +603,7 @@ impl App {
         {
             return;
         }
-        if self.files.close_request.as_ref().is_some_and(|r| !r.quit) {
+        if self.files.close_request.as_ref().is_some_and(|r| r.kind == CloseKind::Tab) {
             self.files.close_request = None;
             if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
                 self.remove_tab(index, ctx);
@@ -633,9 +694,6 @@ impl App {
                 self.files.save_queue.clear();
             }
         }
-        if std::mem::take(&mut self.files.queued_quit) {
-            self.request_quit(ctx);
-        }
     }
 
     pub fn cancel_file_prompt(&mut self, ctx: &egui::Context) {
@@ -692,8 +750,9 @@ impl App {
             return;
         };
         let encoding = encoding.or(Some(tab.buf.format.encoding));
-        if tab.page.is_some() || should_load_in_background(&path) {
-            let offset = tab.page.map(|_| 0);
+        if tab.pending_view.is_some() || tab.page.is_some() || should_load_in_background(&path) {
+            let offset = tab.pending_view.as_ref().and_then(|view| view.page_offset)
+                .or_else(|| tab.page.map(|_| 0));
             self.start_load(path, encoding, offset, Some(version), ctx);
             return;
         }
@@ -720,6 +779,9 @@ impl App {
 
     pub(super) fn check_current_file(&mut self, ctx: &egui::Context) {
         let tab = &mut self.tabs[self.cur];
+        if tab.pending_view.is_some() {
+            return;
+        }
         let Some(path) = tab.buf.path.as_deref() else {
             return;
         };

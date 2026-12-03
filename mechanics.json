@@ -528,8 +528,8 @@
    "name": "hot exit",
    "group": "files",
    "value": true,
-   "source": "src/ui.rs and src/session.rs",
-   "notes": "Recovery drafts use a 2-second checkpoint interval and restore on startup without file arguments"
+   "source": "src/prefs.rs, src/ui/workspace.rs and src/session.rs",
+   "notes": "Recovery drafts use a 2-second checkpoint interval. Quit waits for current drafts before committing the workspace. Launch without file arguments to restore windows, tab order, active tabs, selections and scroll positions."
   },
   {
    "name": "save",

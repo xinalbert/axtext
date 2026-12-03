@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod files;
+pub mod workspace;
 pub(crate) use files::{file_name, FileDialog};
 
 // ---------------------------------------------------------------- screenshot
@@ -136,15 +137,18 @@ pub struct Tab {
     fold_revision: u64,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
     recovery: Option<Arc<Mutex<Option<session::Recovery>>>>,
+    draft_id: Option<String>,
     recovered_revision: Option<u64>,
     recovery_job: Option<std::sync::mpsc::Receiver<(u64, std::io::Result<()>)>>,
+    pending_view: Option<session::SavedTab>,
 }
+
+static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(0);
 
 impl Tab {
     pub fn new(buf: Buffer) -> Self {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            id: NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed),
             buf,
             doc: paint::new_doc(),
             syntax: crate::grammars::Selection::Auto,
@@ -157,13 +161,15 @@ impl Tab {
             fold_revision: 0,
             bracket_cache: None,
             recovery: None,
+            draft_id: None,
             recovered_revision: None,
             recovery_job: None,
+            pending_view: None,
         }
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.locked || self.buf.read_only || self.saving
+        self.locked || self.buf.read_only || self.saving || self.pending_view.is_some()
     }
 
     pub fn display_name(&self, locale: crate::i18n::Locale) -> String {
@@ -256,12 +262,13 @@ impl Tab {
         }
         self.recovered_revision = None;
         self.recovery_job = None;
+        self.draft_id = None;
     }
 
-    fn checkpoint(&mut self, directory: &Path) -> std::io::Result<()> {
+    fn checkpoint(&mut self, directory: &Path) -> std::io::Result<bool> {
         if !self.buf.dirty {
             self.clear_recovery();
-            return Ok(());
+            return Ok(true);
         }
         if let Some(job) = &self.recovery_job {
             match job.try_recv() {
@@ -270,9 +277,10 @@ impl Tab {
                     result?;
                     self.recovered_revision = Some(revision);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.recovery_job = None;
+                    return Err(std::io::Error::other("draft worker stopped"));
                 }
             }
         }
@@ -280,7 +288,9 @@ impl Tab {
             let slot = match &self.recovery {
                 Some(slot) => Arc::clone(slot),
                 None => {
-                    let cell = Arc::new(Mutex::new(Some(session::Recovery::new(directory)?)));
+                    let recovery = session::Recovery::new(directory)?;
+                    self.draft_id = Some(recovery.id());
+                    let cell = Arc::new(Mutex::new(Some(recovery)));
                     self.recovery = Some(Arc::clone(&cell));
                     cell
                 }
@@ -288,6 +298,7 @@ impl Tab {
             if self.buf.fast_layout {
                 let snapshot = self.buf.draft_snapshot();
                 let revision = self.buf.revision();
+                let tab_id = self.id;
                 let (send, receive) = std::sync::mpsc::sync_channel(1);
                 self.recovery_job = Some(receive);
                 std::thread::spawn(move || {
@@ -296,7 +307,7 @@ impl Tab {
                         .map_err(|_| std::io::Error::other("recovery lock poisoned"))
                         .and_then(|slot| {
                             if let Some(recovery) = &*slot {
-                                recovery.write(&snapshot)
+                                recovery.write(Some(tab_id), &snapshot)
                             } else {
                                 Ok(())
                             }
@@ -305,12 +316,12 @@ impl Tab {
                 });
             } else if let Ok(slot) = slot.lock() {
                 if let Some(recovery) = &*slot {
-                    recovery.write(&self.buf)?;
+                    recovery.write(Some(self.id), &self.buf)?;
                 }
                 self.recovered_revision = Some(self.buf.revision());
             }
         }
-        Ok(())
+        Ok(self.recovered_revision == Some(self.buf.revision()))
     }
 }
 
@@ -362,7 +373,7 @@ impl Default for Reg {
 
 pub struct App {
     pub locale: crate::i18n::Locale,
-    pub grammars: crate::grammars::Catalog,
+    pub grammars: Arc<crate::grammars::Catalog>,
     /// False until the first frame has run (fonts need it).
     started: bool,
     pub settings: Settings,
@@ -372,6 +383,7 @@ pub struct App {
     pub folder: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub side_open: bool,
+    pub side_width: f32,
     pub side_rows: Vec<SideRow>,
     pub side_open_dirs: std::collections::HashSet<PathBuf>,
     pub side_scroll: f32,
@@ -383,7 +395,13 @@ pub struct App {
     pub exit_approved: bool,
     close_on_frame: Option<usize>,
     startup_files: Vec<PathBuf>,
-    last_recovery: f64,
+    startup_restore: std::collections::VecDeque<u64>,
+    window_request: Option<workspace::WindowRequest>,
+    close_decision: Option<workspace::CloseDecision>,
+    closed_tabs: Vec<Tab>,
+    workspace_managed: bool,
+    suspended: bool,
+    geometry: workspace::Geometry,
     pub overlay: Option<Overlay>,
     pub find_text: String,
     pub replace_text: String,
@@ -417,7 +435,6 @@ pub struct App {
     pub reg: Reg,
     pub doc_height: f32,
     pub wrap_width: f32,
-    pub last_save: f64,
     pub intents: Vec<Intent>,
     click_time: f64,
     click_count: u8,
@@ -432,7 +449,11 @@ pub struct App {
     composition_cancelled: bool,
     pub accessibility: crate::accessibility::DocumentText,
     #[cfg(target_os = "macos")]
-    native_menu: Option<crate::menu::macos::NativeMenu>,
+    native_menu: bool,
+    #[cfg(target_os = "macos")]
+    native_commands: Vec<Cmd>,
+    #[cfg(target_os = "macos")]
+    native_field_focused: bool,
     #[cfg(target_os = "macos")]
     pub traffic_lights_width: f32,
 }
@@ -463,7 +484,7 @@ impl App {
         let locale = settings.interface_language.resolve();
         let mut app = App {
             locale,
-            grammars: crate::grammars::Catalog::default(),
+            grammars: Arc::default(),
             settings,
             pal,
             tabs,
@@ -471,6 +492,7 @@ impl App {
             folder,
             recent,
             side_open,
+            side_width: theme::SIDEBAR_DEFAULT_WIDTH,
             side_open_dirs,
             side_rows: Vec::new(),
             side_scroll: 0.0,
@@ -482,7 +504,13 @@ impl App {
             exit_approved: false,
             close_on_frame: None,
             startup_files,
-            last_recovery: 0.0,
+            startup_restore: Default::default(),
+            window_request: None,
+            close_decision: None,
+            closed_tabs: Vec::new(),
+            workspace_managed: false,
+            suspended: false,
+            geometry: Default::default(),
             overlay: None,
             find_text: String::new(),
             replace_text: String::new(),
@@ -516,7 +544,6 @@ impl App {
             reg: Reg::default(),
             doc_height: 0.0,
             wrap_width: 0.0,
-            last_save: 0.0,
             intents: Vec::new(),
             click_time: 0.0,
             click_count: 0,
@@ -530,7 +557,11 @@ impl App {
             composition_cancelled: false,
             accessibility: Default::default(),
             #[cfg(target_os = "macos")]
-            native_menu: None,
+            native_menu: false,
+            #[cfg(target_os = "macos")]
+            native_commands: Vec::new(),
+            #[cfg(target_os = "macos")]
+            native_field_focused: false,
             #[cfg(target_os = "macos")]
             traffic_lights_width: 0.0,
             started: false,
@@ -548,7 +579,6 @@ impl App {
         {
             use raw_window_handle::HasWindowHandle as _;
 
-            self.native_menu = crate::menu::macos::NativeMenu::install(&cc.egui_ctx, self.locale);
             self.traffic_lights_width = cc
                 .window_handle()
                 .ok()
@@ -563,57 +593,10 @@ impl App {
 
     pub fn uses_in_window_menu(&self) -> bool {
         #[cfg(target_os = "macos")]
-        return self.native_menu.is_none();
+        return !self.native_menu;
 
         #[cfg(not(target_os = "macos"))]
         true
-    }
-
-    pub fn save_state(&mut self) {
-        if let Some(path) = session::session_dir() {
-            let folders: Vec<PathBuf> = self.folder.clone().into_iter().collect();
-            let files: Vec<PathBuf> =
-                self.tabs.iter().filter_map(|t| t.buf.path.clone()).collect();
-            session::save_session(&path, &folders, &files, &self.settings);
-        }
-        if let Ok(dir) = std::env::current_dir() {
-            self.settings.save_to_disk(&dir);
-        }
-        self.last_save = self.time;
-    }
-
-    pub fn restore_drafts(&mut self) {
-        let Some(directory) = session::recovery_dir() else {
-            return;
-        };
-        for (recovery, draft) in session::recover(&directory) {
-            let mut tab = Tab::new(Buffer::from_draft(draft, &self.settings));
-            tab.recovered_revision = Some(tab.buf.revision());
-            tab.recovery = Some(Arc::new(Mutex::new(Some(recovery))));
-            let existing = self
-                .tabs
-                .iter()
-                .position(|original| !original.buf.dirty && original.buf.path == tab.buf.path);
-            if let Some(index) = existing {
-                self.tabs[index] = tab;
-                self.cur = index;
-            } else {
-                self.tabs.push(tab);
-                self.cur = self.tabs.len() - 1;
-            }
-            self.set_message("status-recovered");
-        }
-        self.refresh_side();
-    }
-
-    fn checkpoint(&mut self) {
-        if let Some(directory) = session::recovery_dir() {
-            for tab in &mut self.tabs {
-                if let Err(error) = tab.checkpoint(&directory) {
-                    eprintln!("could not checkpoint {}: {error}", tab.buf.name());
-                }
-            }
-        }
     }
 
     pub fn measure(&mut self, ctx: &egui::Context) {
@@ -653,16 +636,17 @@ impl App {
         self.set_status(&self.locale.text(id));
     }
 
+    pub(crate) fn move_to_new_window(&mut self, id: u64, ctx: &egui::Context) {
+        self.window_request = Some(workspace::WindowRequest::Move(id));
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+
     pub fn apply_language(&mut self, language: crate::i18n::Language) {
         self.settings.interface_language = language;
         self.locale = language.resolve();
         self.status.clear();
         self.status_until = 0.0;
         self.refresh_side();
-        #[cfg(target_os = "macos")]
-        if let Some(menu) = &self.native_menu {
-            menu.localize(self.locale);
-        }
     }
 
     pub fn log_line(&mut self, text: &str) {
@@ -1442,28 +1426,15 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    #[cfg(target_os = "macos")]
-    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        if self.menu_commands_active() && self.focused_field(ctx).is_some() {
-            if let Some(menu) = &self.native_menu {
-                menu.route_field_edits(&mut input.events);
-            }
+impl App {
+    fn tick(&mut self, ctx: &egui::Context) {
+        if !self.suspended {
+            self.process_input(ctx);
         }
-    }
-
-    /// Before the frame: read input, run commands.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // (One-time font measuring happens in `ui`, which only runs inside a
-        // real pass — egui may call `logic` before any pass exists, when the
-        // font atlas isn't built yet.)
-        self.process_input(ctx);
         #[cfg(target_os = "macos")]
-        if let Some(menu) = &self.native_menu {
-            for cmd in menu.take_commands() {
-                if self.menu_commands_active() || matches!(cmd, Cmd::Quit) {
-                    self.run(cmd, ctx);
-                }
+        for command in std::mem::take(&mut self.native_commands) {
+            if self.menu_commands_active() {
+                self.run(command, ctx);
             }
         }
         if let Some(close_on) = self.close_on_frame {
@@ -1481,32 +1452,21 @@ impl eframe::App for App {
         for path in std::mem::take(&mut self.startup_files) {
             self.start_open(path, ctx);
         }
+        self.start_restored_loads(ctx);
         self.finish_loads(ctx);
         self.finish_save(ctx);
         if self.shot.is_none() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.request_quit(ctx);
+            self.request_close_window(ctx);
         }
         self.frames += 1;
         self.maybe_screenshot(ctx);
         if self.shot.is_none() {
             self.poll_disk_changes(ctx);
         }
-        if self.shot.is_none()
-            && !self.exit_approved
-            && self.settings.hot_exit
-            && self.time - self.last_recovery >= 2.0
-        {
-            self.last_recovery = self.time;
-            self.checkpoint();
-        }
-        if self.shot.is_none() && self.time - self.last_save > 30.0 {
-            self.save_state();
-        }
     }
 
-    /// During the frame: lay out the panels and paint.
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !self.started {
             // We are inside a real pass: only now do fonts exist, so only now
@@ -1517,26 +1477,14 @@ impl eframe::App for App {
         }
         // A slow tick keeps the caret blinking and status messages alive.
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        if self.suspended {
+            ui.disable();
+        }
         view::paint(self, ui);
         #[cfg(target_os = "macos")]
         {
-            if self.traffic_lights_width > 0.0 {
-                frame.set_traffic_lights_position(
-                    &ctx,
-                    egui::Rangef::new(self.reg.tabs.top(), self.reg.tabs.bottom()),
-                    12.0 / ctx.zoom_factor(),
-                );
-            }
-            if let Some(menu) = &self.native_menu {
-                menu.update(
-                    self.menu_commands_active(),
-                    self.tabs[self.cur].is_read_only(),
-                    self.focused_field(&ctx).is_some(),
-                );
-            }
+            self.native_field_focused = self.focused_field(&ctx).is_some();
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = frame;
         if let Some(shot) = &self.shot {
             if self.frames == 1 {
                 eprintln!(
@@ -1553,6 +1501,7 @@ impl eframe::App for App {
         // its own buffer and we only ever see the raw keystrokes.
         if self.shot.is_none()
             && !self.exit_approved
+            && !self.suspended
             && self.editor_has_input(&ctx)
             && !self.file_modal_visible()
             && !self.tabs[self.cur].is_read_only()
@@ -1575,7 +1524,7 @@ impl eframe::App for App {
 #[cfg(target_os = "macos")]
 impl App {
     fn menu_commands_active(&self) -> bool {
-        self.shot.is_none() && !self.exit_approved && !self.file_modal_visible()
+        self.shot.is_none() && !self.exit_approved && !self.suspended && !self.file_modal_visible()
     }
 }
 
@@ -1770,9 +1719,9 @@ mod component_tests {
         let path = directory.path().join("sample.R");
         std::fs::write(&path, "# 中文\n\"open\n42\"").unwrap();
         let mut app = App::new(Settings::default(), &[path], None, None);
-        app.grammars = crate::grammars::Catalog::load([
+        app.grammars = Arc::new(crate::grammars::Catalog::load([
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("grammars"),
-        ]);
+        ]));
 
         frame(&mut app, &ctx, vec![]);
         let tab = &app.tabs[0];

@@ -16,7 +16,7 @@ pub type Lines = imbl::Vector<Arc<str>>;
 pub const TRANSACTION_GROUP_MS: f64 = 350.0; // estimated: the original groups undo by an idle timeout
 pub const UNDO_LIMIT: usize = 500;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, serde::Deserialize, serde::Serialize)]
 pub struct Pt {
     pub line: usize,
     pub col: usize,
@@ -29,7 +29,7 @@ impl Pt {
 }
 
 /// A selection: `anchor` is where the drag started, `head` is the moving end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct Region {
     pub anchor: Pt,
     pub head: Pt,

@@ -77,6 +77,8 @@ fn command_list() -> Vec<Cmd> {
         PrevFile,
         MoveFileLeft,
         MoveFileRight,
+        MoveToNewWindow,
+        CloseWindow,
         FontLarger,
         FontSmaller,
         FontReset,
@@ -578,6 +580,10 @@ impl App {
                 }
             }
             MoveFileLeft => self.move_tab(-1),
+            MoveToNewWindow => {
+                self.move_to_new_window(self.tabs[self.cur].id, ctx);
+            }
+            CloseWindow => self.request_close_window(ctx),
             MoveFileRight => self.move_tab(1),
             FontLarger => self.zoom_font(1.0, ctx),
             FontSmaller => self.zoom_font(-1.0, ctx),

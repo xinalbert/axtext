@@ -60,6 +60,8 @@ pub enum Cmd {
     PrevFile,
     MoveFileLeft,
     MoveFileRight,
+    MoveToNewWindow,
+    CloseWindow,
     FontLarger,
     FontSmaller,
     FontReset,
@@ -164,6 +166,8 @@ impl Cmd {
             PrevFile => ("cmd-prev-file", "⌃⇧⇥"),
             MoveFileLeft => ("cmd-move-file-left", "⌘⇧←"),
             MoveFileRight => ("cmd-move-file-right", "⌘⇧→"),
+            MoveToNewWindow => ("cmd-move-to-new-window", ""),
+            CloseWindow => ("cmd-close-window", ""),
             FontLarger => ("cmd-font-larger", "⌘+"),
             FontSmaller => ("cmd-font-smaller", "⌘-"),
             FontReset => ("cmd-font-reset", "⌘0"),
@@ -291,7 +295,7 @@ impl Cmd {
             GotoOverlay | CommandPalette | GotoSymbol | GotoLine | ToggleSideBar | TogglePanel => {
                 "group-goto"
             }
-            NextFile | PrevFile | MoveFileLeft | MoveFileRight => "group-tabs",
+            NextFile | PrevFile | MoveFileLeft | MoveFileRight | MoveToNewWindow | CloseWindow => "group-tabs",
             _ => "menu-view",
         }
     }
