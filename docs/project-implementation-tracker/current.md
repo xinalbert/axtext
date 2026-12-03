@@ -4,7 +4,7 @@
 
 - 目标 ID：20261127-editor-l3
 - 目标：先让文件读写和常用编辑操作达到可验收的基础线，再交付可日常使用的 L3 代码编辑器。
-- 交付物：功能基线、P0–P3 实现、回归测试和验收记录。[功能基线](notes/editor-capabilities/audit.md) · [项目地图](project-map.md)
+- 交付物：功能基线、P0–P3 实现、回归测试和验收记录。[功能基线](notes/editor-capabilities/audit.md) · [规范与功能验收](notes/editor-capabilities/verification.md#2026-12-03-规范与功能验收) · [项目地图](project-map.md)
 
 ## 项目边界
 
@@ -71,8 +71,9 @@
 ## 验证
 
 - 已完成：macOS arm64 上通过锁定依赖构建、发布构建及 38 项自动回归测试。Windows x86_64 MSVC 和 Linux AArch64 GNU 通过 Cargo 目标检查。修复查找焦点后，Linux ARM64 X11 的查找、编辑、保存字节比对及 AT-SPI 正文和光标操作通过。性能样本和方法见 [实施验收](notes/editor-capabilities/verification.md)。
-- 本次文档状态调整在 macOS arm64 上通过锁定依赖构建和全部 42 项测试。Clippy 无错误，仍有历史警告。全仓格式检查仍报告既有差异。
-- 未完成：Windows 原生窗口交互、macOS 系统输入法和读屏端到端验证、Linux 真实桌面输入法、事件到实际显示的延迟和连续滚动帧率，以及完整双向文字和软折行规范验收。
+- 文档状态调整曾通过 macOS arm64 的锁定依赖构建和 42 项测试。Clippy 无错误，仍有历史警告。全仓格式检查仍报告既有差异。
+- 2026-12-03 复核 `e3d955b`。macOS arm64 构建和 45 项测试通过，Windows x86_64 MSVC、Linux AArch64 GNU 的目标编译检查通过。UTF-8 专项样本通过，复现了 GB 18030 四字节原样保存失败、EditorConfig 打开与保存使用不同编码、窄列折行拆开字素簇及双向混排顺序问题。[规范与功能验收](notes/editor-capabilities/verification.md#2026-12-03-规范与功能验收)
+- 未完成：Windows 原生窗口交互、各平台系统输入法和读屏端到端验证、事件到实际显示的延迟和连续滚动帧率，以及 Unicode 边界和排版的完整规范验收。
 
 ## 风险与阻塞
 
@@ -83,7 +84,8 @@
 ## 下一步
 
 - 完成 P3 剩余原生交互验收。记录 macOS 系统输入法、Windows 原生窗口、真实桌面读屏和显示器输入延迟后决定 L3 发布状态。
+- 明确 EditorConfig 编码优先级与 Unicode 选区、断行和双向布局的验收行为。GB 18030-2022 按独立编码能力评估。
 
 ## 最后更新时间
 
-- 2026-12-02 16:33 +0800
+- 2026-12-03 11:25 +0800

@@ -12,6 +12,52 @@
 
 2026-12-02 复测使用同级 `axeguiponent` 的 `8a50f09`。锁定依赖的 debug 和 release 构建通过，38 项自动测试通过。Windows x86_64 MSVC、Linux AArch64 GNU 通过相应的 `cargo check --locked --offline --target …`。早期 macOS 截图覆盖暗色、亮色、调大字号及缩窄折行列。Windows 原生窗口、macOS 读屏及真实桌面输入法仍待验证。
 
+## 2026-12-03 规范与功能验收
+
+复核版本为 axtext `e3d955b` 和同级 `axeguiponent` `e3ef83a`。macOS 15.7.7 arm64、Rust/Cargo 1.99.0 上构建成功，45 项仓库测试通过。Windows x86_64 MSVC 和 Linux AArch64 GNU 通过目标编译检查。另在临时源码副本运行 6 个专项探针，并用 macOS 截图确认双向文字显示问题。探针同时覆盖通过的行为和可复现的缺口。
+
+### 文本、编码和配置
+
+| 验收项 | 状态 | 证据与范围 |
+| --- | --- | --- |
+| UTF-8、BOM 与非法字节 | 已实现，样本通过 | 默认打开路径严格解码 UTF-8，识别并保留 UTF-8 BOM，也支持 UTF-16 LE/BE BOM。混合 LF、CRLF、CR 及有无末尾换行的样本按字节往返。单独续字节、过长编码、代理码点、超出 Unicode 上限和截断四字节序列，在有无 UTF-8 BOM 的默认配置下均返回 `InvalidData`，磁盘字节保留。无 BOM 时可按配置回退到其他编码。BOM 是文件识别与保真策略。[RFC 3629](https://www.rfc-editor.org/info/rfc3629/) · [编解码](../../../../src/file_io.rs#L110) · [往返测试](../../../../src/buffer.rs#L1734) |
+| GB 18030-2022 | 完整读写未实现 | 有 GBK 入口。以 GBK 打开四字节样本 `95 32 82 36` 得到 `𠀀`（U+20000），原样保存时 GBK 编码器报错，原文件字节保留。完整验收需覆盖独立编码入口、标准码位映射和字节往返。[GB 18030-2022](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=A1931A578FE14957104988029B0833D3) · [编码枚举与读写](../../../../src/file_io.rs#L9) |
+| UAX #29 字素簇和单词边界 | 部分实现 | 常规字素导航、鼠标落点和删除接入字素簇边界。探针验证组合重音、ZWJ Emoji、旗帜、肤色修饰和键帽的左右移动与退格。按词导航使用 Unicode 边界，再筛选字母、数字或下划线。查找只匹配组合重音 U+0301 时，可选中 `e\u{0301}` 内部的单个码点。标准验收仍需跑 Unicode 字素和单词边界数据，并明确搜索精确匹配与普通选区各自的边界规则。[UAX #29](https://www.unicode.org/reports/tr29/) · [按词导航](../../../../src/buffer.rs#L419) · [字素导航](../../../../src/buffer.rs#L921) |
+| UAX #14 软换行 | 有基础折行，存在缺口 | 普通英文按词优先断行，已有 Tab、折行坐标及命中测试。当前使用 egui 的断行规则。窄列探针能把组合重音和旗帜 Emoji 拆到下一视觉行，也能在 U+00A0 不换行空格之后断开。仍需明确极窄列的应急断行规则，并核对中文禁则及 Unicode `LineBreakTest.txt`。[UAX #14](https://www.unicode.org/reports/tr14/) · [折行设置和测试](../../../../src/paint.rs#L530) |
+| UAX #9 双向文字 | 未实现完整双向排版 | 文件可以存取希伯来文和阿拉伯文。布局探针中，`abc אבג 123` 的希伯来字形按逻辑顺序从左往右放置。macOS 截图复现 RTL 段落与拉丁文、数字和括号混排的顺序问题，正文 AccessKit 文本方向也固定为从左到右。验收还需覆盖视觉光标、选区、点击定位及读屏顺序。[UAX #9](https://www.unicode.org/reports/tr9/) · [布局](../../../../src/paint.rs#L221) · [AccessKit 文本方向](../../../../src/accessibility.rs#L119) |
+| EditorConfig | 核心规则已接入，编码优先级待定 | 目录继承、`root`、通配匹配、缩进、换行、去尾部空白和补末尾换行已有回归。应用支持 `charset`，但打开和保存的优先级有差异。探针中，`charset = latin1` 下的字节 `C3 A9` 自动识别为 UTF-8 的「é」，直接保存变成 Latin-1 的 `E9`。显式以 Latin-1 打开得到「Ã©」。仍需明确自动检测、项目规则和手动指定编码的优先级，并验证误解码时的保存行为。[EditorConfig 规范](https://spec.editorconfig.org/) · [规则解析](../../../../src/editorconfig.rs) · [读入](../../../../src/buffer.rs#L195) · [保存](../../../../src/buffer.rs#L1459) · [现有回归](../../../../src/buffer.rs#L1809) |
+
+### 编辑、平台和产品能力
+
+| 验收项 | 状态 | 证据与范围 |
+| --- | --- | --- |
+| 文件保真与保存安全 | 已实现，核心回归通过 | 覆盖编码、BOM、三种换行和混合换行、原子写入失败、权限和符号链接、外部修改二次确认、未保存关闭及进程退出后恢复草稿。字节往返以匹配的编码且未触发保存转换为前提。异常退出覆盖已写入检查点的草稿。[保存测试](../../../../src/file_io.rs#L455) · [外部修改测试](../../../../src/ui.rs#L1789) · [恢复测试](../../../../src/session.rs#L177) |
+| 撤销重做、替换与选区 | 已实现，有回归 | 撤销和重做跟踪保存点，全部替换一次撤销，单次替换后跳到下一匹配。多光标追加及矩形选择跨短行、Tab 的行为有测试。[缓冲区测试](../../../../src/buffer.rs#L1652) · [替换测试](../../../../src/ui.rs#L1821) |
+| 平台菜单和快捷键 | 已接入，桌面验收不完整 | macOS 接入 AppKit 菜单，Windows 和 Linux 使用窗口顶栏。已接入各平台常用快捷键和焦点路由。历史 Linux X11 烟测覆盖查找、编辑及保存字节。本次复核涵盖 macOS 组件测试及 Windows、Linux 目标编译。当前版本的原生菜单键位、焦点遍历和 Windows 原生窗口仍需逐项真机验证。[菜单实现](../../../../src/menu/macos.rs) · [窗口菜单](../../../../src/view.rs#L52) · [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/keyboards) · [Windows 键盘交互](https://learn.microsoft.com/en-us/windows/uwp/design/input/keyboard-interactions) · [GNOME 快捷键](https://developer.gnome.org/hig/reference/keyboard.html) |
+| 中文输入法 | 编辑端已实现，系统输入法待验 | 注入 egui 事件已覆盖预编辑、提交、撤销及切换标签后拒绝旧提交。macOS 系统拼音、Windows 微软拼音及 Linux 真实桌面的 Fcitx 或 IBus 候选选择、取消和光标跟随尚无通过记录。历史 Fcitx 无头会话未稳定提交候选。[IME 组件测试](../../../../src/ui.rs#L1845) · [Linux 历史结果](#linux-原生窗口和无障碍) |
+| ISO 9241-110、ISO 9241-171、WCAG2ICT | 部分行为有证据，整体待验 | 有键盘路由、部分焦点描边和 AccessKit 正文、选区语义。历史 Linux AT-SPI 烟测读取正文并移动光标。仍需检查全键盘可达性、焦点顺序和可见性、亮暗主题对比度，以及 VoiceOver、Narrator 或 NVDA、Orca 的实际操作。WCAG2ICT 提供桌面软件适用指导。[ISO 9241-110](https://www.iso.org/standard/75258.html) · [ISO 9241-171](https://www.iso.org/standard/86308.html) · [WCAG2ICT](https://www.w3.org/TR/wcag2ict-22/) · [AccessKit 正文](../../../../src/accessibility.rs) |
+| LSP、DAP | 未接入 | 本地语法高亮、折叠和符号搜索可用。LSP 的补全、诊断、定义跳转、格式化，以及 DAP 的断点和单步，都待实现对应客户端后验收。项目计划将两者分别列为 P4 和 P5 候选。[当前计划](../../current.md) · [LSP](https://microsoft.github.io/language-server-protocol/) · [DAP](https://microsoft.github.io/debug-adapter-protocol/) |
+| 参考线、缩略图、工具栏、覆盖模式 | 部分提供，按产品取舍 | 默认 80 列参考线，可配置。缩略图已实现。没有独立通用工具栏或 Insert 覆盖模式。[默认值](../../../../src/prefs.rs#L175) · [窗口布局](../../../../src/view.rs) |
+
+### 性能验收口径
+
+16 ms、60 FPS、100 MiB 和 1 GiB 是项目尺度或目标。已有可编辑样本与分页预览基线，详细硬件、样本和测量值见下文。
+
+| 项目 | 现有证据 | 仍需测量 |
+| --- | --- | --- |
+| 打开至可编辑 | 历史探针测得文件读入、首轮布局和首次 UI 回调。8 MiB 起后台打开。 | 从打开命令到文档可输入，并验证输入确实进入目标文件。分别记录冷、热启动。 |
+| 输入 p95 ≤16 ms、滚动接近 60 FPS | 历史 Linux Xvfb XTEST 30 次按键到像素变化 p95 为 9.34 ms。macOS 的 100 MiB VCF 原生 UI 回调间隔中位值为 16.66 ms。 | 从真实桌面事件到实际显示的延迟，以及鼠标或触控板连续滚动的呈现帧间隔。 |
+| 搜索取消 | 已有取消路径和自动测试，历史探针记录全文未命中耗时。 | 在大样本上测取消请求至任务结束及界面确认的时间，并检查旧结果是否回流。 |
+| 100 MiB 可编辑及峰值内存 | 历史样本通过读入、编辑、撤销和搜索。100 MiB VCF 的 macOS 截图进程峰值 RSS 约 657 MiB。 | 按文件类型分别报告首笔编辑、搜索取消、保存及峰值 RSS。 |
+| 1 GiB | 1 GiB 起以 1 MiB 页只读预览。稀疏文件用例验证 UTF-8 跨页字符，历史窗口截图确认分页。 | 全文件编辑和全文件搜索超出当前分页功能范围。 |
+
+### 可复现的专项样本
+
+- GB 18030 保存失败。将十六进制字节 `95 32 82 36` 写入临时文件，以 GBK 打开并原样保存。正文显示 `𠀀`，保存报错后再次比对原字节。
+- EditorConfig 编码转换。在临时目录为 `*.txt` 设置 `charset = latin1`，写入字节 `C3 A9`，默认打开再保存。打开显示「é」，保存后文件只有 `E9`。重新写入原样本后显式用 Latin-1 打开，可看到「Ã©」。
+- 字素选区与折行。打开组合重音文本 `e\u{0301}`，搜索 U+0301，匹配范围为标量列 1 至 2，列号从 0 起。另用 egui 默认 14 pt 等宽字体和 16 pt 折行宽度布局 `e\u{0301}e\u{0301}` 与 `🇨🇳🇨🇳`，分别观察到重音和旗帜的第二个区域指示符落到下一行。
+- 双向显示。在 UTF-8 文件中写入 `אבג 123 ABC`、`العربية 123 ABC` 和 `ABC (אבג - 123) DEF`，用 `axtext --screenshot /tmp/axtext-bidi.png bidi.txt` 查看混排。对照浏览器或支持双向排版的原生文本控件，核对 RTL 段方向及数字和括号的位置。
+
 ## 可编辑文件性能
 
 使用临时发布模式测试进程和合成夹具。单次打开计入读取、解码和构建文本模型。首轮布局通过 1200×760 的 egui 帧调用测量。每个样本运行 40 次编辑／撤销与滚动，后续搜索遍历全文寻找一个不存在的字面量。表中的时间为毫秒，输入和滚动两列分别记录编辑后产生下一帧布局、撤销并累计滚动后产生下一帧布局的组件耗时。
