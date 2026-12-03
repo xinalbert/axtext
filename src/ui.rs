@@ -86,7 +86,6 @@ pub fn image_spread(img: &egui::ColorImage) -> (usize, usize) {
 pub const TAB_H: f32 = theme::TAB_BAR_H; // 34, measured
 pub const STATUS_H: f32 = 27.0; // estimated
 pub const PANEL_H: f32 = 120.0; // estimated
-pub const SIDE_W: f32 = 240.0; // estimated
 pub const MINIMAP_W: f32 = 90.0; // estimated
 pub const OVERLAY_W: f32 = 600.0; // estimated
 pub const BLINK_PERIOD: f64 = 1.06; // measured
@@ -1710,6 +1709,58 @@ mod component_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn sidebar_resizes_above_the_full_width_status_bar() {
+        let ctx = Context::default();
+        let settings = Settings {
+            side_bar_visible: true,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
+        app.side_rows.push(SideRow {
+            label: "long-file-name-".repeat(32),
+            path: None,
+            depth: 0,
+            dir: false,
+            open: false,
+        });
+        frame(&mut app, &ctx, vec![]);
+        let status = app.reg.status;
+        assert_eq!(status.x_range(), egui::Rangef::new(0.0, 1000.0));
+        assert_eq!(status.bottom(), 700.0);
+        assert_eq!(app.reg.side.bottom(), status.top());
+        assert_eq!(app.reg.side.width(), theme::SIDEBAR_DEFAULT_WIDTH);
+
+        let grip = Pos2::new(app.reg.side.right() + 1.0, app.reg.side.center().y);
+        let target = Pos2::new(360.0, grip.y);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        let caret = app.tabs[app.cur].buf.head();
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::PointerMoved(grip), button(grip, true)],
+        );
+        frame(&mut app, &ctx, vec![Event::PointerMoved(target)]);
+        assert!((app.reg.side.width() - 360.0).abs() <= 1.0);
+        assert_eq!(app.reg.text.left(), app.reg.side.right());
+        assert_eq!(app.tabs[app.cur].buf.head(), caret);
+        frame(&mut app, &ctx, vec![button(target, false)]);
+        let resized_width = app.reg.side.width();
+
+        app.run(Cmd::ToggleSideBar, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.reg.status, status);
+        app.run(Cmd::ToggleSideBar, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.reg.status, status);
+        assert_eq!(app.reg.side.width(), resized_width);
     }
 
     #[test]

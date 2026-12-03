@@ -17,7 +17,7 @@ use crate::prefs::Settings;
 use crate::theme::{self, Palette};
 use crate::ui::{
     App, FileDialog, Prompt, Reg, Tab, GUTTER_PAD, MINIMAP_W, OVERLAY_ROWS, OVERLAY_W, PANEL_H,
-    SIDE_W, STATUS_H, TEXT_PAD,
+    STATUS_H, TEXT_PAD,
 };
 use axeguiponent::{
     CommandPalette, CommandPaletteEvent, CommandPaletteStyle, StatusBar, StatusBarStyle,
@@ -63,8 +63,8 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
         menu_bar(app, ui, &ctx);
         tab_bar(app, ui, &ctx);
     }
-    side_bar(app, ui, &ctx);
     status_bar(app, ui, &ctx);
+    side_bar(app, ui, &ctx);
     bottom_panel(app, ui, &ctx);
     prompt_line(app, ui, &ctx);
     editor(app, ui, &ctx);
@@ -273,8 +273,11 @@ fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let frame = Frame::new()
         .fill(pal.side_bar_bg)
         .inner_margin(Margin::symmetric(4, 0));
+    let max_width =
+        (ui.available_width() * theme::SIDEBAR_MAX_FRACTION).min(theme::SIDEBAR_MAX_WIDTH);
     let ir = egui::Panel::left("side")
-        .exact_size(SIDE_W)
+        .default_size(theme::SIDEBAR_DEFAULT_WIDTH)
+        .size_range(theme::SIDEBAR_MIN_WIDTH.min(max_width)..=max_width)
         .show_separator_line(false)
         .frame(frame)
         .show(ui, |ui| {
@@ -309,6 +312,7 @@ fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                             Vec2::new(ui.available_width(), row_h),
                         );
                         let btn = egui::Button::new(wt)
+                            .truncate()
                             .selected(active)
                             .frame_when_inactive(active)
                             .stroke(Stroke::NONE)
@@ -946,7 +950,15 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             Rect::NOTHING
         };
 
-        let resp = ui.interact(text, crate::ui::edit_id(), Sense::click_and_drag());
+        let editor_hit = if app.side_open {
+            // The sidebar splitter extends into the editor gutter.
+            text.with_min_x(
+                (text.left() + ui.style().interaction.resize_grab_radius_side).min(text.right()),
+            )
+        } else {
+            text
+        };
+        let resp = ui.interact(editor_hit, crate::ui::edit_id(), Sense::click_and_drag());
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, locale.text("editor-accessibility"))
         });

@@ -181,6 +181,20 @@
    "source": "Default.sublime-theme:216"
   },
   {
+   "name": "sidebar width",
+   "group": "layout",
+   "value": {"default": 240, "min": 120, "max": 480, "max_window_fraction": 0.6},
+   "unit": "egui points, except the window fraction",
+   "estimated": true,
+   "source": "src/theme.rs and src/view.rs"
+  },
+  {
+   "name": "status bar placement",
+   "group": "layout",
+   "value": "Full window width below the sidebar and editor",
+   "source": "src/view.rs"
+  },
+  {
    "name": "status bar content margin",
    "group": "layout",
    "value": "8, 0, 8, 0",

@@ -82,6 +82,8 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Tab horizontal padding | 20 px | `edit_window::apply_settings` `0x1003120b4` @ `0x1003134a4`: `mov w8, #20; str w8, [x19, #104]` (the value read from `tab_width`) |
 | `tab_overdraw` | true | `Preferences.sublime-settings:175` |
 | Side bar row padding | `[16, 3, 4, 3]` (left, top, right, bottom) | `Default.sublime-theme:216` |
+| Sidebar width (axtext) | Initial width is 240 egui points. Drag the right edge to resize between 120 and 480 points, capped at 60% of the window width. | Estimated axtext layout values in `src/theme.rs` and `src/view.rs` |
+| Status bar placement (axtext) | Spans the window below the sidebar and editor. | `src/view.rs` |
 | Status bar content margin | `[8, 0, 8, 0]` | `Default.sublime-theme:2411` |
 | Panel row padding | `[16, 2, 4, 2]` | `Default.sublime-theme:226` |
 | Overlay / quick-panel row padding | `[6, 4, 6, 4]` | `Default.sublime-theme:1286` |
