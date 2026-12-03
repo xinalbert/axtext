@@ -108,6 +108,31 @@
    "source": "Default.sublime-theme:625 tab_height"
   },
   {
+   "name": "menu placement",
+   "group": "layout",
+   "value": {"macOS": "system menu bar", "Windows": "window top", "Linux": "window top"},
+   "source": "src/menu/macos.rs and src/view.rs"
+  },
+  {
+   "name": "macOS window controls",
+   "group": "layout",
+   "value": "AppKit buttons centered in the tab bar with a measured leading inset, removed in fullscreen",
+   "source": "src/ui.rs and src/view.rs"
+  },
+  {
+   "name": "macOS window drag area minimum width",
+   "group": "layout",
+   "value": 64,
+   "unit": "egui points",
+   "source": "TITLE_DRAG_WIDTH in src/theme.rs and src/view.rs"
+  },
+  {
+   "name": "tab and sidebar appearance",
+   "group": "layout",
+   "value": "Use rounded top corners and the editor background for the active tab, with an outline for the current sidebar file and accent outlines for keyboard focus",
+   "source": "src/view.rs and axeguiponent::TabBar::connected"
+  },
+  {
    "name": "tab inner margin",
    "group": "layout",
    "value": 12,
@@ -329,8 +354,8 @@
   {
    "name": "tab bar background",
    "group": "colors",
-   "value": "#737d8c",
-   "source": "Default.sublime-theme var tab_bar_bg = color(hsl(215,10%,50%) l(-28%))"
+   "value": {"light": "#bcc3cc", "dark": "#4b5563"},
+   "source": "Palette::new in src/theme.rs"
   },
   {
    "name": "side bar background",
@@ -343,6 +368,12 @@
    "group": "colors",
    "value": "#3a3e44",
    "source": "Default.sublime-theme var panel_bg"
+  },
+  {
+   "name": "status bar background",
+   "group": "colors",
+   "value": "Same as panel background in both themes",
+   "source": "status_bar in src/view.rs"
   },
   {
    "name": "overlay background",

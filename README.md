@@ -43,6 +43,10 @@ In Find and Replace, enable `.*` for regex, and use `$1` or `$name` for capture 
 
 ## Keyboard shortcuts
 
+On macOS, the system menu bar contains File, Edit, and View. The window buttons
+sit beside the tabs. On Windows and Linux, the menus sit above the tabs inside
+the window.
+
 | Keys | Action |
 | --- | --- |
 | ⌘N / ⌘O / ⌘S / ⌘W | Create, open, save or close a tab |
@@ -66,6 +70,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/main.rs` | CLI parsing, window setup and screenshot mode |
 | `src/ui.rs` | Application state, input and focus |
 | `src/view.rs` | Editor and panel layout |
+| `src/menu.rs` and `src/menu/macos.rs` | Menu commands and macOS AppKit integration |
 | `src/buffer.rs` | Text model, multi-caret edits and undo |
 | `src/cmd.rs` and `src/commands.rs` | Command and input types, dispatch, navigation, and find/replace |
 | [`src/ui/files.rs`](src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |

@@ -40,8 +40,8 @@ declares `"extends": "Mariana"` and re-declares only the background).
 
 | Role | Light | Dark |
 |---|---|---|
-| Tab bar background | `#c9ccd0` | `#32373e` |
-| Status bar background | `#c9ccd0` | `#32373e` |
+| Tab bar background (axtext) | `#bcc3cc` | `#4b5563` |
+| Status bar background (axtext) | Same as panel background | Same as panel background |
 | Side bar background | `#cfd2d6` | `#3a3e44` |
 | Panel background | `#cfd2d6` | `#3a3e44` |
 | Overlay (command palette) background | `#e0e3e6` | `#4c5259` |
@@ -68,6 +68,10 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | `hide_minimap` | false | `Preferences.sublime-settings:199` |
 | Minimap scale | 1/3 of the text (`SCALE = 3`) | `SkylineMinimap::draw()` `0x10032547c` — the constant `3.0` at `0x1006613a0` (minimap line height = `line_height / 3`, gutter half as wide) |
 | Tab bar height | 34 px | `Default.sublime-theme:625` `"tab_height": 34` (default `square`/`angled` style, `Default.sublime-theme:43-44`; the `rounded` style is 32) |
+| Menu placement | macOS system menu bar, Windows and Linux window top | `src/menu/macos.rs` and `src/view.rs` |
+| macOS window controls | AppKit buttons centered in the tab bar. The leading inset follows the measured button group width and is removed in fullscreen. | `src/ui.rs` and `src/view.rs` |
+| macOS window drag area | At least 64 egui points of blank space before the Sidebar button, with the remaining empty tab-bar space included. Tabs and buttons keep their own pointer handling. | `TITLE_DRAG_WIDTH` in `src/theme.rs` and `src/view.rs` |
+| Tab and sidebar appearance | The active tab has rounded top corners and the editor background at its lower edge. The current sidebar file has a thin outline. Keyboard focus uses the accent color. | `src/view.rs` and `axeguiponent::TabBar::connected` |
 | Tab left/right inner margin | 12 px | `Default.sublime-theme:578` |
 | Tab minimum width | 48 px | binary `register_tabset_control_initializer` `0x1003d0c8c` → defaults `f100=48`, `f104=0` (overlap), `f108=0` (=auto) |
 | Tab horizontal padding | 20 px | `edit_window::apply_settings` `0x1003120b4` @ `0x1003134a4`: `mov w8, #20; str w8, [x19, #104]` (the value read from `tab_width`) |

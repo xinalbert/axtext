@@ -415,6 +415,10 @@ pub struct App {
     interrupt_ime: bool,
     composition_cancelled: bool,
     pub accessibility: crate::accessibility::DocumentText,
+    #[cfg(target_os = "macos")]
+    native_menu: Option<crate::menu::macos::NativeMenu>,
+    #[cfg(target_os = "macos")]
+    pub traffic_lights_width: f32,
 }
 
 impl App {
@@ -508,6 +512,10 @@ impl App {
             interrupt_ime: false,
             composition_cancelled: false,
             accessibility: Default::default(),
+            #[cfg(target_os = "macos")]
+            native_menu: None,
+            #[cfg(target_os = "macos")]
+            traffic_lights_width: 0.0,
             started: false,
         };
         app.refresh_side();
@@ -519,8 +527,29 @@ impl App {
     pub fn start(mut self, cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
         self.pal.apply(&cc.egui_ctx);
+        #[cfg(target_os = "macos")]
+        {
+            use raw_window_handle::HasWindowHandle as _;
+
+            self.native_menu = crate::menu::macos::NativeMenu::install(&cc.egui_ctx);
+            self.traffic_lights_width = cc
+                .window_handle()
+                .ok()
+                .and_then(|handle| {
+                    eframe::WindowChromeMetrics::from_window_handle(&handle.as_raw())
+                })
+                .map_or(72.0, |metrics| metrics.traffic_lights_size.x);
+        }
         self.started = false;
         self
+    }
+
+    pub fn uses_in_window_menu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.native_menu.is_none();
+
+        #[cfg(not(target_os = "macos"))]
+        true
     }
 
     pub fn save_state(&mut self) {
@@ -1346,12 +1375,29 @@ impl App {
 }
 
 impl eframe::App for App {
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if self.menu_commands_active() && self.focused_field(ctx).is_some() {
+            if let Some(menu) = &self.native_menu {
+                menu.route_field_edits(&mut input.events);
+            }
+        }
+    }
+
     /// Before the frame: read input, run commands.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // (One-time font measuring happens in `ui`, which only runs inside a
         // real pass — egui may call `logic` before any pass exists, when the
         // font atlas isn't built yet.)
         self.process_input(ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.native_menu {
+            for cmd in menu.take_commands() {
+                if self.menu_commands_active() || matches!(cmd, Cmd::Quit) {
+                    self.run(cmd, ctx);
+                }
+            }
+        }
         if let Some(close_on) = self.close_on_frame {
             if self.frames >= close_on {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1392,7 +1438,7 @@ impl eframe::App for App {
     }
 
     /// During the frame: lay out the panels and paint.
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.started {
             // We are inside a real pass: only now do fonts exist, so only now
@@ -1404,6 +1450,25 @@ impl eframe::App for App {
         // A slow tick keeps the caret blinking and status messages alive.
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
         view::paint(self, ui);
+        #[cfg(target_os = "macos")]
+        {
+            if self.traffic_lights_width > 0.0 {
+                frame.set_traffic_lights_position(
+                    &ctx,
+                    egui::Rangef::new(self.reg.tabs.top(), self.reg.tabs.bottom()),
+                    12.0 / ctx.zoom_factor(),
+                );
+            }
+            if let Some(menu) = &self.native_menu {
+                menu.update(
+                    self.menu_commands_active(),
+                    self.tabs[self.cur].is_read_only(),
+                    self.focused_field(&ctx).is_some(),
+                );
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = frame;
         if let Some(shot) = &self.shot {
             if self.frames == 1 {
                 eprintln!(
@@ -1436,6 +1501,13 @@ impl eframe::App for App {
                 });
             }
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl App {
+    fn menu_commands_active(&self) -> bool {
+        self.shot.is_none() && !self.exit_approved && !self.file_modal_visible()
     }
 }
 

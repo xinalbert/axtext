@@ -7,6 +7,7 @@
 use egui::Color32;
 
 pub const TAB_BAR_H: f32 = 34.0;
+pub const TITLE_DRAG_WIDTH: f32 = 64.0;
 pub const TAB_INNER_MARGIN: f32 = 12.0;
 pub const TAB_MIN_WIDTH: f32 = 48.0;
 pub const STATUS_MARGIN: f32 = 8.0;
@@ -79,9 +80,6 @@ pub struct Palette {
     pub widget_button: Color32,
     pub widget_button_hover: Color32,
     pub widget_button_active: Color32,
-    pub status_bg: Color32,
-    pub status_fg: Color32,
-    pub status_button: Color32,
     pub border: Color32,
     pub minimap_viewport: Color32,
     pub minimap_viewport_hover: Color32,
@@ -168,11 +166,10 @@ impl Palette {
                 support: hsl(212.0, 44.0, 60.0), // blue1
                 entity: hsl(180.0, 36.0, 54.0),  // cyan
                 invalid: hsl(180.0, 36.0, 54.0),
-                // Default.sublime-theme variables, dark appearance
-                tab_bar_bg: base_hue(-28.0),
+                tab_bar_bg: hex(0x4b5563),
                 tab_active_bg: hsl(210.0, 15.0, 22.0),
                 tab_fg: base_hue(33.0),
-                tab_fg_dim: base_hue(23.0),
+                tab_fg_dim: base_hue(29.0),
                 side_bar_bg: base_hue(-27.0),
                 side_bar_fg: base_hue(31.0),
                 panel_bg: base_hue(-27.0),
@@ -184,9 +181,6 @@ impl Palette {
                 widget_button: base_hue(-22.0),
                 widget_button_hover: base_hue(-12.0),
                 widget_button_active: base_hue(6.0),
-                status_bg: base_hue(30.0),
-                status_fg: base_hue(-40.0),
-                status_button: base_hue(36.0),
                 border: base_hue(-45.0),
                 minimap_viewport: hsla(0.0, 0.0, 50.0, 0.18),
                 minimap_viewport_hover: hsla(0.0, 0.0, 50.0, 0.25),
@@ -219,7 +213,7 @@ impl Palette {
                 support: hsl(205.0, 73.0, 45.0),
                 entity: hsl(180.0, 60.0, 37.0),
                 invalid: hsl(1.0, 70.0, 55.0),
-                tab_bar_bg: base_hue(30.0),
+                tab_bar_bg: hex(0xbcc3cc),
                 tab_active_bg: hsl(220.0, 20.0, 93.0),
                 tab_fg: base_hue(-30.0),
                 tab_fg_dim: base_hue(-20.0),
@@ -234,9 +228,6 @@ impl Palette {
                 widget_button: base_hue(32.0),
                 widget_button_hover: base_hue(38.0),
                 widget_button_active: base_hue(45.0),
-                status_bg: base_hue(30.0),
-                status_fg: base_hue(-40.0),
-                status_button: base_hue(36.0),
                 border: base_hue(18.0),
                 minimap_viewport: hsla(0.0, 0.0, 50.0, 0.18),
                 minimap_viewport_hover: hsla(0.0, 0.0, 50.0, 0.25),

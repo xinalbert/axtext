@@ -1,0 +1,234 @@
+//! AppKit menu actions are queued for the editor's event loop.
+
+use super::GROUPS;
+use crate::cmd::Cmd;
+use egui::{Event, Key, Modifiers};
+use objc2::rc::Retained;
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSApplication, NSEventModifierFlags as Flags, NSMenu, NSMenuItem, NSMenuItemValidation,
+    NSPasteboard, NSPasteboardTypeString,
+};
+use objc2_foundation::{ns_string, NSObject, NSObjectProtocol, NSString};
+use std::cell::{Cell, RefCell};
+
+struct MenuState {
+    ctx: egui::Context,
+    commands: Vec<Cmd>,
+    pending: RefCell<Vec<usize>>,
+    active: Cell<bool>,
+    read_only: Cell<bool>,
+    text_field_focused: Cell<bool>,
+}
+
+impl MenuState {
+    fn allows(&self, index: usize) -> bool {
+        self.commands.get(index).is_some_and(|cmd| {
+            matches!(cmd, Cmd::Quit)
+                || (self.active.get()
+                    && (!cmd.edits_document()
+                        || self.text_field_focused.get()
+                        || !self.read_only.get()))
+        })
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject supports subclassing. AppKit calls this target on the main thread.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = MenuState]
+    struct MenuTarget;
+
+    unsafe impl NSObjectProtocol for MenuTarget {}
+
+    impl MenuTarget {
+        #[unsafe(method(axtextPerformMenuCommand:))]
+        fn perform_command(&self, item: &NSMenuItem) {
+            let state = self.ivars();
+            let index = item.tag() as usize;
+            if state.allows(index) {
+                state.pending.borrow_mut().push(index);
+                state.ctx.request_repaint();
+            }
+        }
+    }
+
+    unsafe impl NSMenuItemValidation for MenuTarget {
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            self.ivars().allows(item.tag() as usize)
+        }
+    }
+);
+
+pub(crate) struct NativeMenu {
+    target: Retained<MenuTarget>,
+}
+
+impl NativeMenu {
+    pub(crate) fn install(ctx: &egui::Context) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let application = NSApplication::sharedApplication(mtm);
+        // winit installs the application menu before eframe creates the editor.
+        let menubar = application.mainMenu()?;
+        let app_menu = menubar.itemAtIndex(0)?.submenu()?;
+        let quit = app_menu
+            .itemArray()
+            .iter()
+            .find(|item| item.action() == Some(sel!(terminate:)))?;
+
+        let commands: Vec<_> = GROUPS
+            .iter()
+            .flat_map(|(_, commands)| commands.iter().cloned())
+            .collect();
+        let quit_index = commands.iter().position(|cmd| matches!(cmd, Cmd::Quit))?;
+        let target = MenuTarget::alloc(mtm).set_ivars(MenuState {
+            ctx: ctx.clone(),
+            commands,
+            pending: RefCell::default(),
+            active: Cell::new(true),
+            read_only: Cell::new(false),
+            text_field_focused: Cell::new(false),
+        });
+        // SAFETY: NSObject's initializer takes no arguments.
+        let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
+        bind(&quit, &target, quit_index);
+        quit.setTitle(ns_string!("Quit axtext"));
+
+        let mut index = 0;
+        for &(name, commands) in GROUPS {
+            let title = NSString::from_str(name);
+            let menu = NSMenu::initWithTitle(mtm.alloc(), &title);
+            let heading = NSMenuItem::new(mtm);
+            heading.setTitle(&title);
+            for cmd in commands {
+                if !matches!(cmd, Cmd::Quit) {
+                    let (key, flags) = key_equivalent(cmd);
+                    // SAFETY: The menu item's action takes one NSMenuItem argument.
+                    let item = unsafe {
+                        NSMenuItem::initWithTitle_action_keyEquivalent(
+                            mtm.alloc(),
+                            &NSString::from_str(cmd.describe().0),
+                            Some(sel!(axtextPerformMenuCommand:)),
+                            &NSString::from_str(key),
+                        )
+                    };
+                    item.setKeyEquivalentModifierMask(flags);
+                    bind(&item, &target, index);
+                    menu.addItem(&item);
+                }
+                index += 1;
+            }
+            heading.setSubmenu(Some(&menu));
+            menubar.addItem(&heading);
+        }
+
+        Some(Self { target })
+    }
+
+    pub(crate) fn take_commands(&self) -> Vec<Cmd> {
+        let state = self.target.ivars();
+        state
+            .pending
+            .take()
+            .into_iter()
+            .map(|index| state.commands[index].clone())
+            .collect()
+    }
+
+    pub(crate) fn route_field_edits(&self, events: &mut Vec<Event>) {
+        let state = self.target.ivars();
+        let mut pending = state.pending.borrow_mut();
+        let edits = pending
+            .iter()
+            .take_while(|&&index| route_field_edit(&state.commands[index], events))
+            .count();
+        pending.drain(..edits);
+    }
+
+    pub(crate) fn update(&self, active: bool, read_only: bool, text_field_focused: bool) {
+        let state = self.target.ivars();
+        state.active.set(active);
+        state.read_only.set(read_only);
+        state.text_field_focused.set(text_field_focused);
+    }
+}
+
+fn bind(item: &NSMenuItem, target: &MenuTarget, index: usize) {
+    item.setTag(index as isize);
+    // SAFETY: NativeMenu retains the target for the app's lifetime. The selector accepts NSMenuItem.
+    unsafe {
+        item.setTarget(Some(target.as_ref()));
+        item.setAction(Some(sel!(axtextPerformMenuCommand:)));
+    }
+}
+
+fn key_equivalent(cmd: &Cmd) -> (&'static str, Flags) {
+    use Cmd::*;
+    let command = Flags::Command;
+    let shift = command | Flags::Shift;
+    let option = command | Flags::Option;
+    match cmd {
+        New => ("n", command),
+        Open => ("o", command),
+        Save => ("s", command),
+        SaveAs => ("s", shift),
+        SaveAll => ("s", option),
+        Close => ("w", command),
+        Undo => ("z", command),
+        Redo => ("z", shift),
+        Cut => ("x", command),
+        Copy => ("c", command),
+        RequestPaste => ("v", command),
+        SelectAll => ("a", command),
+        Find => ("f", command),
+        Replace => ("f", option),
+        GotoLine => ("g", Flags::Control),
+        CommandPalette => ("p", shift),
+        FontLarger => ("=", command),
+        FontSmaller => ("-", command),
+        _ => ("", Flags::empty()),
+    }
+}
+
+fn route_field_edit(cmd: &Cmd, events: &mut Vec<Event>) -> bool {
+    let (key, shift) = match cmd {
+        Cmd::Copy => {
+            events.push(Event::Copy);
+            return true;
+        }
+        Cmd::Cut => {
+            events.push(Event::Cut);
+            return true;
+        }
+        Cmd::RequestPaste => {
+            // SAFETY: AppKit exports this constant as an immutable NSString.
+            if let Some(text) =
+                NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString })
+            {
+                events.push(Event::Paste(text.to_string().replace("\r\n", "\n")));
+            }
+            return true;
+        }
+        Cmd::SelectAll => (Key::A, false),
+        Cmd::Undo => (Key::Z, false),
+        Cmd::Redo => (Key::Z, true),
+        _ => return false,
+    };
+    for pressed in [true, false] {
+        events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers {
+                command: true,
+                mac_cmd: true,
+                shift,
+                ..Modifiers::NONE
+            },
+        });
+    }
+    true
+}

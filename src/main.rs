@@ -14,6 +14,7 @@ mod commands;
 mod editorconfig;
 mod file_io;
 mod loading;
+mod menu;
 mod paint;
 mod prefs;
 mod search;
@@ -75,10 +76,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if restore_drafts {
         app.restore_drafts();
     }
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size(window_size)
+        .with_title("axtext");
+    #[cfg(target_os = "macos")]
+    let viewport = viewport
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false)
+        .with_titlebar_buttons_shown(true);
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(window_size)
-            .with_title("axtext"),
+        viewport,
         // In screenshot mode there is nobody to type to.
         clipboard_shortcuts: shot.is_none(),
         ..Default::default()

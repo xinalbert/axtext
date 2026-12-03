@@ -25,7 +25,7 @@ use axeguiponent::{
 };
 use egui::{
     Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Sides,
-    Stroke, TextEdit, Vec2,
+    Stroke, StrokeKind, TextEdit, Vec2,
 };
 
 /// A find hit as the two columns it covers on one line.
@@ -53,8 +53,15 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     app.reg = Reg::default();
 
-    menu_bar(app, ui, &ctx);
-    tab_bar(app, ui, &ctx);
+    if cfg!(target_os = "macos") {
+        tab_bar(app, ui, &ctx);
+        if app.uses_in_window_menu() {
+            menu_bar(app, ui, &ctx);
+        }
+    } else {
+        menu_bar(app, ui, &ctx);
+        tab_bar(app, ui, &ctx);
+    }
     side_bar(app, ui, &ctx);
     status_bar(app, ui, &ctx);
     bottom_panel(app, ui, &ctx);
@@ -73,52 +80,7 @@ fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         )
         .show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                for (name, commands) in [
-                    (
-                        "File",
-                        &[
-                            Cmd::New,
-                            Cmd::Open,
-                            Cmd::OpenFolder(String::new()),
-                            Cmd::Save,
-                            Cmd::SaveAs,
-                            Cmd::SaveAll,
-                            Cmd::Reload,
-                            Cmd::FileFormat,
-                            Cmd::Close,
-                            Cmd::Quit,
-                        ][..],
-                    ),
-                    (
-                        "Edit",
-                        &[
-                            Cmd::Undo,
-                            Cmd::Redo,
-                            Cmd::Cut,
-                            Cmd::Copy,
-                            Cmd::RequestPaste,
-                            Cmd::SelectAll,
-                            Cmd::Find,
-                            Cmd::Replace,
-                            Cmd::GotoLine,
-                        ][..],
-                    ),
-                    (
-                        "View",
-                        &[
-                            Cmd::CommandPalette,
-                            Cmd::ToggleSideBar,
-                            Cmd::ToggleMinimap,
-                            Cmd::ToggleWordWrap,
-                            Cmd::ToggleWhitespace,
-                            Cmd::ToggleIndentGuides,
-                            Cmd::ToggleReadOnly,
-                            Cmd::ToggleTheme,
-                            Cmd::FontLarger,
-                            Cmd::FontSmaller,
-                        ][..],
-                    ),
-                ] {
+                for &(name, commands) in crate::menu::GROUPS {
                     ui.menu_button(name, |ui| command_buttons(app, ui, ctx, commands));
                 }
             });
@@ -142,7 +104,30 @@ fn mono(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Monospace)
 }
 
+fn outline_button(ui: &egui::Ui, response: &egui::Response, selected: bool, pal: Palette) {
+    let color = if response.has_focus() {
+        pal.caret
+    } else if selected {
+        theme::blend(pal.side_bar_fg, 0.35, pal.side_bar_bg)
+    } else {
+        return;
+    };
+    ui.painter().rect_stroke(
+        response.rect,
+        4.0,
+        Stroke::new(1.0, color),
+        StrokeKind::Inside,
+    );
+}
+
 fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    const TOP_INSET: i8 = 4;
+    let traffic_lights_space = traffic_lights_space(app, ctx);
+    let drag_width = if traffic_lights_space > 0.0 {
+        theme::TITLE_DRAG_WIDTH
+    } else {
+        0.0
+    };
     let pal = app.pal;
     let active = app.tabs.get(app.cur).map(|tab| tab.id);
     let names: Vec<_> = app.tabs.iter().map(|tab| tab.buf.name()).collect();
@@ -157,44 +142,81 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         })
         .collect();
     let style = TabBarStyle {
-        height: theme::TAB_BAR_H - 8.0,
+        height: theme::TAB_BAR_H - f32::from(TOP_INSET),
         min_tab_width: theme::TAB_MIN_WIDTH,
         label_padding: theme::TAB_INNER_MARGIN,
         font: app.ui_font.clone(),
         active_fill: pal.tab_active_bg,
-        inactive_fill: pal.widget_bg,
-        active_text: pal.tab_fg,
+        inactive_fill: Color32::TRANSPARENT,
+        active_text: pal.foreground,
         inactive_text: pal.tab_fg_dim,
         accent: pal.caret,
         border: pal.border,
-        hover_border: pal.widget_button_hover,
-        button_fill: pal.widget_button,
+        hover_border: pal.caret,
+        button_fill: theme::blend(pal.tab_fg, 0.10, pal.tab_bar_bg),
     };
     let frame = Frame::new()
         .fill(pal.tab_bar_bg)
-        .inner_margin(Margin::symmetric(4i8, 2i8));
+        .inner_margin(Margin {
+            left: 4,
+            right: 4,
+            top: TOP_INSET,
+            bottom: 0,
+        });
     let panel = egui::Panel::top("tabs")
         .exact_size(theme::TAB_BAR_H)
+        .show_separator_line(false)
         .frame(frame)
         .show(ui, |ui| {
-            Sides::new().height(style.height).shrink_left().show(
+            let height = style.height;
+            let top = ui.cursor().top();
+            let sides = Sides::new().height(height).shrink_left();
+            let ((event, tabs_right), (toggle_sidebar, sidebar_left)) = sides.show(
                 ui,
                 |ui| {
-                    TabBar::new(Id::unique("axtext.tabs"))
+                    let tabs_limit = ui.max_rect();
+                    if drag_width > 0.0 {
+                        // Keep scrolled tabs and their controls out of the reserved drag area.
+                        ui.set_clip_rect(ui.clip_rect().intersect(tabs_limit));
+                        ui.add_space(traffic_lights_space);
+                    }
+                    let event = TabBar::new(Id::unique("axtext.tabs"))
                         .style(style)
-                        .show(ui, &tabs, active)
+                        .connected()
+                        .show(ui, &tabs, active);
+                    (event, ui.min_rect().right().min(tabs_limit.right()))
                 },
                 |ui| {
-                    ui.add(
+                    let button = ui.add(
                         egui::Button::new("Sidebar")
                             .selected(app.side_open)
-                            .fill(pal.widget_button)
+                            .frame_when_inactive(app.side_open)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(4)
                             .small(),
-                    )
-                    .on_hover_text("Toggle side bar")
-                    .clicked()
+                    );
+                    outline_button(ui, &button, false, pal);
+                    let left = button.rect.left();
+                    if drag_width > 0.0 {
+                        // The right side is laid out first, so the tab list shrinks before this gap.
+                        ui.add_space(drag_width);
+                    }
+                    (button.on_hover_text("Toggle side bar").clicked(), left)
                 },
-            )
+            );
+            if drag_width > 0.0 && tabs_right < sidebar_left {
+                let rect = Rect::from_min_max(
+                    Pos2::new(tabs_right, top),
+                    Pos2::new(sidebar_left, top + height),
+                );
+                let drag = ui
+                    .interact(rect, Id::unique("axtext.title_drag"), Sense::drag())
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if drag.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+            }
+            (event, toggle_sidebar)
         });
     app.reg.tabs = panel.response.rect;
     let (event, toggle_side_bar) = panel.inner;
@@ -219,6 +241,14 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
 }
 
+fn traffic_lights_space(_app: &App, _ctx: &egui::Context) -> f32 {
+    #[cfg(target_os = "macos")]
+    if !_ctx.input(|input| input.viewport().fullscreen.unwrap_or(false)) {
+        return _app.traffic_lights_width / _ctx.zoom_factor();
+    }
+    0.0
+}
+
 // ----------------------------------------------------------------- side bar
 
 fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -232,10 +262,10 @@ fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
     let frame = Frame::new()
         .fill(pal.side_bar_bg)
-        .inner_margin(Margin::same(0))
-        .stroke((1.0, pal.border));
+        .inner_margin(Margin::symmetric(4, 0));
     let ir = egui::Panel::left("side")
         .exact_size(SIDE_W)
+        .show_separator_line(false)
         .frame(frame)
         .show(ui, |ui| {
             ScrollArea::vertical()
@@ -263,21 +293,18 @@ fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                                 (Some(a), Some(b)) => a == b,
                                 _ => false,
                             };
-                        let wt = RichText::new(text)
-                            .font(small.clone())
-                            .color(if active { pal.caret } else { pal.side_bar_fg });
-                        let rect =
-                            Rect::from_min_size(ui.cursor().min, Vec2::new(SIDE_W - 6.0, row_h));
+                        let wt = RichText::new(text).font(small.clone()).color(pal.side_bar_fg);
+                        let rect = Rect::from_min_size(
+                            ui.cursor().min,
+                            Vec2::new(ui.available_width(), row_h),
+                        );
                         let btn = egui::Button::new(wt)
-                            .fill(if active {
-                                pal.widget_button_active
-                            } else if row.dir {
-                                pal.side_bar_bg
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(Stroke::NONE);
+                            .selected(active)
+                            .frame_when_inactive(active)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(4);
                         let r = ui.put(rect, btn);
+                        outline_button(ui, &r, active, pal);
                         if r.clicked() {
                             app.side_click(idx, ctx);
                         }
@@ -357,12 +384,12 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
     let style = StatusBarStyle {
         font: mono(theme::UI_FONT_SM),
-        text: pal.status_fg,
-        button_fill: pal.status_button,
+        text: pal.panel_fg,
+        button_fill: pal.widget_bg,
         item_height: STATUS_H - 10.0,
     };
     let frame = Frame::new()
-        .fill(pal.status_bg)
+        .fill(pal.panel_bg)
         .inner_margin(Margin::symmetric(theme::STATUS_MARGIN as i8, 2i8));
     let panel = egui::Panel::bottom("status")
         .exact_size(STATUS_H)
@@ -1424,3 +1451,63 @@ pub fn caret_rect(app: &App) -> Option<Rect> {
 
 #[allow(dead_code)]
 fn _keep_imports(_: &Region, _: &Prompt) {}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, RawInput, ViewportCommand, ViewportId};
+
+    #[test]
+    fn crowded_tab_bar_reserves_window_drag_space_away_from_tabs() {
+        let ctx = egui::Context::default();
+        let settings = Settings::default();
+        let mut app = App::new(settings, &[], None, None);
+        app.pal.apply(&ctx);
+        app.traffic_lights_width = 72.0;
+        for _ in 0..20 {
+            app.run(Cmd::New, &ctx);
+        }
+        app.cur = 0;
+        let first_tab = app.tabs[0].id;
+        let mut frame = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0))),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| tab_bar(&mut app, ui, &ctx));
+            let starts_drag = output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::StartDrag);
+            output.drop_without_applying_deltas();
+            starts_drag
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+
+        frame(vec![]);
+        let drag = ctx
+            .read_response(Id::unique("axtext.title_drag"))
+            .unwrap()
+            .interact_rect;
+        assert!(drag.width() >= theme::TITLE_DRAG_WIDTH);
+        let tab = ctx
+            .read_response(Id::unique("axtext.tabs").with(("tab", first_tab)))
+            .unwrap()
+            .interact_rect;
+        assert!(tab.is_positive() && tab.right() <= drag.left());
+        let tab_center = tab.center();
+        let drag_center = drag.center();
+        assert!(!frame(vec![
+            Event::PointerMoved(tab_center),
+            button(tab_center, true),
+        ]));
+        assert!(!frame(vec![Event::PointerMoved(drag_center)]));
+        assert!(!frame(vec![button(drag_center, false)]));
+        assert!(frame(vec![button(drag_center, true)]));
+    }
+}
