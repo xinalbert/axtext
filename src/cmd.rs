@@ -93,8 +93,6 @@ pub enum Cmd {
     WordRight,
     WordLeftSelect,
     WordRightSelect,
-    SelectToStart,
-    SelectToEnd,
     AddLineBelow,
     AddLineAbove,
     SelectLine,
@@ -107,7 +105,6 @@ pub enum Cmd {
     /// Open a file by path, from the goto overlay or the side bar.
     OpenPath(String),
     Quit,
-    None,
 }
 
 impl Cmd {
@@ -196,8 +193,6 @@ impl Cmd {
             WordRight => ("cmd-word-right", "⌥→"),
             WordLeftSelect => ("cmd-word-left-select", "⌥⇧←"),
             WordRightSelect => ("cmd-word-right-select", "⌥⇧→"),
-            SelectToStart => ("cmd-select-to-start", "⌘⇧↑"),
-            SelectToEnd => ("cmd-select-to-end", "⌘⇧↓"),
             AddLineBelow => ("cmd-add-line-below", "⌘⏎"),
             AddLineAbove => ("cmd-add-line-above", "⇧⌘⏎"),
             Quit => ("cmd-quit", "⌘Q"),
@@ -209,61 +204,6 @@ impl Cmd {
             ToggleCaseSensitive => ("cmd-toggle-case-sensitive", ""),
             ShowConsole => ("cmd-show-console", "⌃`"),
             GotoLineNum(_) => ("cmd-goto-line-num", ""),
-            None => ("cmd-none", ""),
-        }
-    }
-
-    pub fn keywords(&self) -> &'static str {
-        use Cmd::*;
-        match self {
-            New => "new file blank tab",
-            Open => "open file browse load",
-            Save => "save write",
-            SaveAs => "save as rename copy write",
-            SaveAll => "save all write",
-            Close => "close tab file quit",
-            Undo => "undo revert back",
-            Redo => "redo forward",
-            Cut => "cut move clipboard",
-            Copy => "copy clipboard",
-            RequestPaste | Paste(_) => "paste clipboard insert",
-            SelectAll => "select all",
-            SplitSelectionIntoLines => "multiple cursors carets lines split",
-            AddNextOccurrence => "multiple cursors select next occurrence word",
-            SkipOccurrence => "multiple cursors skip occurrence",
-            ToggleComment => "comment uncomment block toggle hash slash",
-            DuplicateLine => "duplicate copy line",
-            DeleteLine => "delete remove line cut",
-            JoinLines => "join merge lines",
-            Indent => "indent right tab",
-            Outdent => "outdent left unindent",
-            SwapLineUp => "move swap line up",
-            SwapLineDown => "move swap line down",
-            Uppercase => "upper case capitalise",
-            Lowercase => "lower case",
-            Find => "find search",
-            Replace => "replace substitute",
-            IncrementalFind => "incremental find quick",
-            FindNext => "find next",
-            FindPrev => "find previous",
-            FindAll => "find all select occurrences",
-            GotoOverlay => "goto file open recent fuzzy",
-            CommandPalette => "command palette actions all",
-            GotoSymbol => "goto symbol function definition outline",
-            GotoLine => "goto line number jump",
-            ToggleSideBar => "sidebar folder tree show hide",
-            TogglePanel => "panel console result show hide",
-            FontLarger => "font zoom in bigger text size",
-            FontSmaller => "font zoom out smaller text size",
-            FontReset => "font reset size default",
-            ToggleMinimap => "minimap overview show hide",
-            ToggleWordWrap => "word wrap line",
-            ToggleCentered => "distraction free zen centered focus",
-            ToggleWhitespace => "white space tabs visible dot",
-            ToggleIndentGuides => "indent guides line vertical",
-            ToggleTheme => "theme light dark colour scheme",
-            SelectSyntax => "syntax language grammar highlighting",
-            _ => "",
         }
     }
 
@@ -344,8 +284,6 @@ pub enum Intent {
     Enter,
     /// (position, keep_selection)
     MoveCaret(Pt, bool),
-    SetMark(Pt),
-    ClearMark,
     DragTo(Pt),
     BeginDrag(Pt),
     AddCaret(Pt),
@@ -353,7 +291,6 @@ pub enum Intent {
     Wheel(f32),
     WheelH(f32),
     MinimapClick(f32),
-    Nothing,
 }
 
 /// What the bottom panel shows.
@@ -362,7 +299,6 @@ pub enum PanelKind {
     Find,
     Replace,
     Console,
-    Results(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,7 +308,6 @@ pub enum OverlayMode {
     Symbols,
     Syntax,
     Language,
-    Projects,
 }
 
 pub struct Overlay {

@@ -468,7 +468,7 @@ fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let h = match kind {
         PanelKind::Find => 58.0,
         PanelKind::Replace => 86.0,
-        PanelKind::Console | PanelKind::Results(_) => PANEL_H,
+        PanelKind::Console => PANEL_H,
     };
     let pal = app.pal;
     let frame = Frame::new()
@@ -480,18 +480,6 @@ fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         .show(ui, |ui| match kind {
             PanelKind::Find | PanelKind::Replace => find_row(app, ui, ctx, pal),
             PanelKind::Console => console(app, ui, ctx, pal),
-            PanelKind::Results(title) => {
-                ui.label(
-                    RichText::new(title)
-                        .font(mono(theme::UI_FONT_SM))
-                        .color(pal.panel_fg),
-                );
-                ui.label(
-                    RichText::new(app.locale.text("find-files-unavailable"))
-                        .font(mono(theme::UI_FONT_SM))
-                        .color(pal.text_dim),
-                );
-            }
         });
     app.reg.panel = ir.response.rect;
 }
@@ -1570,7 +1558,6 @@ fn prompt_text(mode: OverlayMode) -> &'static str {
         OverlayMode::Commands => ": ",
         OverlayMode::Symbols => "@",
         OverlayMode::Syntax | OverlayMode::Language => "",
-        OverlayMode::Projects => "# ",
     }
 }
 
@@ -1594,9 +1581,6 @@ pub fn caret_rect(app: &App) -> Option<Rect> {
     };
     Some(local.translate(Vec2::new(left - scroll, top)))
 }
-
-#[allow(dead_code)]
-fn _keep_imports(_: &Region, _: &Prompt) {}
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {

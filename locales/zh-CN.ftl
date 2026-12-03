@@ -91,8 +91,6 @@ cmd-word-left = 向左移动一个词
 cmd-word-right = 向右移动一个词
 cmd-word-left-select = 向左扩选一个词
 cmd-word-right-select = 向右扩选一个词
-cmd-select-to-start = 选至文件开头
-cmd-select-to-end = 选至文件末尾
 cmd-add-line-below = 在下方插入行
 cmd-add-line-above = 在上方插入行
 cmd-quit = 退出 axtext
@@ -104,7 +102,6 @@ cmd-replace-all = 全部替换
 cmd-toggle-case-sensitive = 查找：区分大小写
 cmd-show-console = 显示控制台
 cmd-goto-line-num = 跳转到符号
-cmd-none = { "" }
 cmd-select-language = 界面语言…
 
 native-services = 服务

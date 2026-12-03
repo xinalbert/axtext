@@ -82,9 +82,6 @@ pub fn image_spread(img: &egui::ColorImage) -> (usize, usize) {
 
 // ---------------------------------------------------------------- chrome size
 
-// TAB_H and the caret blink period are measured (MECHANICS.md §1, §4). The
-// sizes marked "estimated" there are the ones this rebuild picked.
-pub const TAB_H: f32 = theme::TAB_BAR_H; // 34, measured
 pub const STATUS_H: f32 = 27.0; // estimated
 pub const PANEL_H: f32 = 120.0; // estimated
 pub const MINIMAP_W: f32 = 90.0; // estimated
@@ -386,7 +383,6 @@ pub struct App {
     pub side_width: f32,
     pub side_rows: Vec<SideRow>,
     pub side_open_dirs: std::collections::HashSet<PathBuf>,
-    pub side_scroll: f32,
     pub panel_open: bool,
     pub panel: PanelKind,
     pub prompt: Prompt,
@@ -422,12 +418,10 @@ pub struct App {
     pub row_h: f32,
     pub font_id: FontId,
     pub ui_font: FontId,
-    pub ui_font_sm: FontId,
     pub status: String,
     pub status_until: f64,
     pub shot: Option<Arc<Shot>>,
     pub shot_sent: bool,
-    pub shot_wait: usize,
     pub frames: usize,
     pub time: f64,
     pub caret_on: bool,
@@ -495,7 +489,6 @@ impl App {
             side_width: theme::SIDEBAR_DEFAULT_WIDTH,
             side_open_dirs,
             side_rows: Vec::new(),
-            side_scroll: 0.0,
             panel_open,
             panel: PanelKind::Find,
             prompt: Prompt::None,
@@ -531,12 +524,10 @@ impl App {
             row_h: 18.0,
             font_id,
             ui_font: FontId::new(theme::UI_FONT, egui::FontFamily::Proportional),
-            ui_font_sm: FontId::new(theme::UI_FONT_SM, egui::FontFamily::Proportional),
             status: String::new(),
             status_until: 0.0,
             shot,
             shot_sent: false,
-            shot_wait: 0,
             frames: 0,
             time: 0.0,
             caret_on: true,

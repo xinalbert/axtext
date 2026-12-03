@@ -19,9 +19,6 @@ fn d_tab_size() -> usize {
 fn d_margin() -> usize {
     4
 }
-fn d_true() -> bool {
-    true
-}
 fn d_line_spacing() -> f32 {
     1.0
 }
@@ -52,10 +49,6 @@ fn d_one() -> f32 {
 fn d_delay() -> f32 {
     0.2
 }
-fn d_auto() -> String {
-    "auto".into()
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {

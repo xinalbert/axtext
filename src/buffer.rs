@@ -6,7 +6,7 @@
 
 use crate::file_io::{self, Encoding, FileStamp, Format, LineEnding};
 use crate::prefs::Settings;
-use crate::syntax::{Lang, Scope};
+use crate::syntax::Lang;
 use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -384,14 +384,6 @@ impl Buffer {
         Pt::new(line, p.col.min(self.line_len(line)))
     }
 
-    pub fn offset_of(&self, p: Pt) -> usize {
-        let mut n = 0usize;
-        for l in 0..p.line.min(self.lines.len()) {
-            n += self.lines[l].chars().count() + 1;
-        }
-        n + p.col
-    }
-
     pub fn char_at(&self, p: Pt) -> Option<char> {
         let line = self.line_text(p.line);
         line.chars().nth(p.col)
@@ -459,15 +451,6 @@ impl Buffer {
             return String::new();
         }
         self.text_in(r)
-    }
-
-    /// Every selected piece, in order (for multi-caret copy).
-    pub fn selections(&self) -> Vec<String> {
-        self.regions
-            .iter()
-            .filter(|r| !r.is_empty())
-            .map(|r| self.text_in(r.range()))
-            .collect()
     }
 
     /// Public replacement of a position range with `with` (may contain newlines).
@@ -620,13 +603,6 @@ impl Buffer {
         self.dirty = true;
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
     pub fn undo(&mut self, now_ms: f64) {
         self.last_edit_ms = 0.0;
         if let Some(s) = self.undo.pop() {
@@ -713,13 +689,6 @@ impl Buffer {
     pub fn extend_selection(&mut self, head: Pt) {
         if let Some(region) = self.regions.last_mut() {
             region.head = head;
-        }
-        self.normalize();
-    }
-
-    pub fn set_selection_anchor(&mut self, anchor: Pt) {
-        if let Some(region) = self.regions.last_mut() {
-            region.anchor = anchor;
         }
         self.normalize();
     }
@@ -1339,15 +1308,6 @@ impl Buffer {
         self.regions = vec![Region::sel(a, b)];
     }
 
-    /// `super+shift+l`-style "expand selection to line" used by `select_lines`.
-    pub fn expand_to_line(&mut self) {
-        let rng = self.regions[0].range();
-        self.regions = vec![Region::sel(
-            Pt::new(rng.start.line, 0),
-            Pt::new(rng.end.line, self.line_len(rng.end.line)),
-        )];
-    }
-
     /// `super+d` — add the next occurrence of the current word/selection.
     pub fn find_under_expand(&mut self, skip: bool) -> Option<usize> {
         let first = self.regions[0];
@@ -1529,25 +1489,6 @@ impl Buffer {
         self.commit_save(path, result, now_ms);
         Ok(())
     }
-
-    pub fn scope_color(&self, palette: &crate::theme::Palette, scope: Scope) -> egui::Color32 {
-        use Scope::*;
-        match scope {
-            Comment => palette.comment,
-            String => palette.string,
-            Number => palette.number,
-            Constant => palette.number,
-            Keyword => palette.keyword,
-            Storage => palette.keyword,
-            Support => palette.support,
-            Variable => palette.support,
-            Entity => palette.entity,
-            Operator | Punct => palette.foreground,
-            Tag => palette.keyword,
-            Invalid => palette.invalid,
-            Text => palette.foreground,
-        }
-    }
 }
 
 fn shift_pt(p: Pt, delta: i64, first: usize, last: usize) -> Pt {
@@ -1719,12 +1660,8 @@ mod tests {
     #[test]
     fn multi_caret_find_under_expand() {
         let mut b = buf("alpha beta alpha gamma alpha");
-        b.set_single_caret(Pt::new(0, 0));
-        b.expand_to_line();
-        // select the first word instead
         let w = b.word_at(Pt::new(0, 1)).unwrap();
-        b.set_single_caret(w.start);
-        b.regions[0] = Region::sel(w.start, w.end);
+        b.set_regions(vec![Region::sel(w.start, w.end)]);
         let found = b.find_under_expand(false).is_some();
         assert!(found, "should add the next occurrence");
         assert!(b.regions.len() >= 2);

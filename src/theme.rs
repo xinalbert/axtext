@@ -15,19 +15,9 @@ pub const SIDEBAR_DEFAULT_WIDTH: f32 = 240.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 120.0;
 pub const SIDEBAR_MAX_WIDTH: f32 = 480.0;
 pub const SIDEBAR_MAX_FRACTION: f32 = 0.6;
-pub const SIDEBAR_ROW_PAD_L: f32 = 16.0;
-pub const SIDEBAR_ROW_PAD_R: f32 = 4.0;
 pub const SIDEBAR_ROW_PAD_T: f32 = 3.0;
-pub const SIDEBAR_ROW_PAD_B: f32 = 3.0;
-pub const OVERLAY_ROW_PAD_LR: f32 = 6.0;
-pub const OVERLAY_ROW_PAD_TB: f32 = 4.0;
-pub const PANEL_ROW_PAD_LR: f32 = 16.0;
-pub const PANEL_ROW_PAD_TB: f32 = 2.0;
-pub const WIDGET_MARGIN: f32 = 4.0;
 pub const UI_FONT: f32 = 12.0;
 pub const UI_FONT_SM: f32 = 11.0;
-pub const UI_FONT_LG: f32 = 13.0;
-pub const MINIMAP_SCALE: f32 = 3.0;
 pub const CARET_WIDTH: f32 = 2.0;
 /// `.rdata 0x1005db1a8` -> `f104`, the mouse click slop in pixels.
 pub const CLICK_SPACING: f32 = 20.0;
@@ -55,9 +45,6 @@ pub struct Palette {
     pub find_match: Color32,
     pub find_staged: Color32,
     pub bracket: Color32,
-    pub word_cycle: Color32,
-    pub multi_caret: Color32,
-    pub fold: Color32,
     pub ruler: Color32,
     pub indent_guide: Color32,
 
@@ -86,17 +73,12 @@ pub struct Palette {
     pub widget_button_active: Color32,
     pub border: Color32,
     pub minimap_viewport: Color32,
-    pub minimap_viewport_hover: Color32,
     pub text_dim: Color32,
 }
 
 /// 0xRRGGBB -> Color32
 pub const fn hex(v: u32) -> Color32 {
     Color32::from_rgb(((v >> 16) & 255) as u8, ((v >> 8) & 255) as u8, (v & 255) as u8)
-}
-
-pub fn hexa(v: u32, a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(((v >> 16) & 255) as u8, ((v >> 8) & 255) as u8, (v & 255) as u8, a)
 }
 
 /// hsl(h, s%, l%) -> Color32 (the scheme files spell colours this way).
@@ -115,7 +97,7 @@ pub fn hsla(h: f32, s: f32, l: f32, a: f32) -> Color32 {
     };
     let p = 2.0 * l - q;
     let f = |t: f32| {
-        let mut t = t.rem_euclid(1.0);
+        let t = t.rem_euclid(1.0);
         if t < 1.0 / 6.0 {
             p + (q - p) * 6.0 * t
         } else if t < 1.0 / 2.0 {
@@ -157,9 +139,6 @@ impl Palette {
                 find_match: hsl(40.0, 94.0, 68.0),      // yellow2
                 find_staged: hsl(38.0, 66.0, 49.0),     // yellow2_stage
                 bracket: hsl(35.0, 88.0, 56.0),         // yellow
-                word_cycle: hex(0x7cafc2),
-                multi_caret: hex(0x9a4040),
-                fold: blend(hsl(215.0, 10.0, 50.0), 0.30, hsl(210.0, 15.0, 22.0)),
                 ruler: hsl(215.0, 15.0, 33.0),
                 indent_guide: hsl(215.0, 15.0, 30.0),
                 // scheme rules
@@ -187,7 +166,6 @@ impl Palette {
                 widget_button_active: base_hue(6.0),
                 border: base_hue(-45.0),
                 minimap_viewport: hsla(0.0, 0.0, 50.0, 0.18),
-                minimap_viewport_hover: hsla(0.0, 0.0, 50.0, 0.25),
                 text_dim: hsl(215.0, 12.0, 60.0),
             },
             Scheme::Light => Self {
@@ -205,9 +183,6 @@ impl Palette {
                 find_match: hsl(50.0, 99.0, 79.0),
                 find_staged: hsl(46.0, 85.0, 60.0),
                 bracket: hsl(40.0, 94.0, 68.0),
-                word_cycle: hex(0x7cafc2),
-                multi_caret: hex(0x9a4040),
-                fold: blend(hsl(215.0, 10.0, 50.0), 0.30, hsl(220.0, 20.0, 93.0)),
                 ruler: hsl(220.0, 12.0, 78.0),
                 indent_guide: hsl(220.0, 12.0, 84.0),
                 comment: hsl(215.0, 16.0, 56.0),
@@ -234,7 +209,6 @@ impl Palette {
                 widget_button_active: base_hue(45.0),
                 border: base_hue(18.0),
                 minimap_viewport: hsla(0.0, 0.0, 50.0, 0.18),
-                minimap_viewport_hover: hsla(0.0, 0.0, 50.0, 0.25),
                 text_dim: hsl(215.0, 12.0, 45.0),
             },
         }
@@ -316,10 +290,4 @@ impl Palette {
     pub fn minimap_fg(&self) -> Color32 {
         blend(self.foreground, 0.55, self.background)
     }
-}
-
-/// Direction of the overlay scroll bars, taken from the layout that egui
-/// reports for the window (used for `overlay_scroll_bars`).
-pub fn dir_for(_ctx: &egui::Context) -> u8 {
-    0
 }

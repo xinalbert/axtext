@@ -169,8 +169,6 @@ impl App {
                     }
                     t.buf.reveal = Some(p);
                 }
-                Intent::SetMark(p) => t.buf.set_selection_anchor(*p),
-                Intent::ClearMark => t.buf.set_single_caret(t.buf.head()),
                 Intent::BeginDrag(p) => t.buf.set_single_caret(*p),
                 Intent::AddCaret(p) => t.buf.toggle_caret(*p),
                 Intent::RectSelect(anchor, head) => t.buf.rectangular_select(*anchor, *head),
@@ -188,7 +186,6 @@ impl App {
                     let max = (doc_h - view_h).max(0.0);
                     t.buf.scroll_y = (frac * doc_h - view_h * 0.5).clamp(0.0, max);
                 }
-                Intent::Nothing => {}
             }
         }
         self.layout_dirty = true;
@@ -697,10 +694,7 @@ impl App {
             WordRight => self.caret_word(1, false),
             WordLeftSelect => self.caret_word(-1, true),
             WordRightSelect => self.caret_word(1, true),
-            SelectToStart => self.select_document_edge(false, true),
-            SelectToEnd => self.select_document_edge(true, true),
             Quit => self.request_quit(ctx),
-            None => {}
         }
         ctx.request_repaint();
     }
@@ -1118,7 +1112,7 @@ impl App {
 
     pub fn open_overlay(&mut self, mode: OverlayMode, ctx: &egui::Context) {
         let all = match mode {
-            OverlayMode::Files | OverlayMode::Projects => self.file_items(),
+            OverlayMode::Files => self.file_items(),
             OverlayMode::Commands => self.command_items(),
             OverlayMode::Symbols => self.symbol_items(),
             OverlayMode::Syntax => {

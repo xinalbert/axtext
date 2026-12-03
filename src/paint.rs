@@ -530,12 +530,6 @@ pub fn caret_rect(g: &Galley, col: usize, height: f32) -> Rect {
     rect
 }
 
-/// Which visual row of the line a character column lands on.
-pub fn row_of_col(g: &Galley, col: usize) -> usize {
-    let lc = g.layout_from_cursor(CCursor::new(col));
-    lc.row
-}
-
 /// Rectangles covering character range `a..b` of a laid-out line, in
 /// galley-local coordinates. Wrapped lines give one rect per row.
 pub fn range_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
@@ -571,13 +565,6 @@ pub fn range_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
     }
     out
 }
-
-/// Origin of a laid-out line's row inside the document (for the minimap).
-pub fn rows_of_line(g: &Galley) -> usize {
-    g.rows.len().max(1)
-}
-
-pub const ATLAS_MAX_SIDE: usize = 2048;
 
 #[cfg(test)]
 mod tests {

@@ -92,8 +92,6 @@ cmd-word-left = Word Left
 cmd-word-right = Word Right
 cmd-word-left-select = Select Word Left
 cmd-word-right-select = Select Word Right
-cmd-select-to-start = Select to Start
-cmd-select-to-end = Select to End of File
 cmd-add-line-below = Add Line After
 cmd-add-line-above = Add Line Before
 cmd-quit = Quit axtext
@@ -105,7 +103,6 @@ cmd-replace-all = Replace All
 cmd-toggle-case-sensitive = Find: Case Sensitive
 cmd-show-console = Show Console
 cmd-goto-line-num = Goto Symbol
-cmd-none = { "" }
 cmd-select-language = Interface Language…
 
 native-services = Services
