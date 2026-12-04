@@ -30,14 +30,14 @@
 | `src/ui/workspace.rs`、`src/ui/workspace/persistence.rs` | Workspace 窗口协调及状态恢复 | `Workspace`、`move_tab`、`progress_quit`、`commit` | 原生窗口关闭、拆窗、快照与草稿提交 |
 | `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`replace_current` | 编辑、查找和命令面板 |
 | `src/ui/directories.rs` | 快速打开与侧栏目录枚举 | `file_items`、`refresh_side`、`refresh_changed_directories` | 排序与过滤、目录变化检测、符号链接 |
-| `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、后台结果校验 |
+| `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、批量加载标签及后台结果校验 |
 | `src/buffer.rs` | 文本、选择和历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、编辑事务、缓冲区内联测试 |
 | `src/view.rs`、`src/paint.rs` | 窗口布局及文本排版 | `status_bar`、`editor`、`paint_text`、`Doc::sync` | 滚动、折行、命中测试、缩略图和状态栏 |
 | `src/accessibility.rs` | 编辑器正文的无障碍表示 | `DocumentText::update`、`DocumentText::selection` | AccessKit 文本、屏幕坐标、选区和文档版本校验 |
 | `src/grammars.rs`、`src/grammars/highlight.rs` | 语法文件注册、识别与增量高亮 | `Catalog`、`Highlight` | 文件关联、引用和注入、跨行状态、主题配色 |
 | `src/i18n.rs` | 界面语言解析、Fluent 格式化和英语回退 | `Language`、`Locale` | 系统语言、菜单共享 ID、动态提示 |
 | `src/syntax.rs` | 编辑命令的语言模式和词法检查 | `Lang::from_path`、`tokenize` | 折叠、括号、注释及代码编辑上下文 |
-| `src/file_io.rs`、`src/loading.rs`、`src/editorconfig.rs` | 文件持久化、后台打开和配置规则 | 编解码、磁盘版本、原子提交、后台加载 | 文件格式、覆盖防护与分页预览 |
+| `src/file_io.rs`、`src/loading.rs`、`src/editorconfig.rs` | 文件持久化、后台打开和配置规则 | 编解码、磁盘版本、原子提交、后台加载队列与并发限制 | 文件格式、覆盖防护与分页预览 |
 | `src/search.rs`、`src/code.rs` | 搜索和代码结构 | 查询键、匹配结果生命周期、词法检查点、括号和折叠 | 替换与语言级交互 |
 | `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedWorkspace`、`WorkspaceStore` | 配置加载、版本迁移、快照文件和恢复草稿 |
 | `AGENTS.md`、`MECHANICS.md`、`mechanics.json` | 开发约定和编辑器机制 | 构建命令、指标、快捷键说明 | 默认行为变化时用于同步文档 |
@@ -60,4 +60,4 @@
 
 ## 最后更新时间
 
-- 2026-12-04 15:25 +0800
+- 2026-12-04 16:50 +0800
