@@ -4,6 +4,7 @@ use crate::prefs::Settings;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
+use std::io::Write;
 
 /// The session file, written to the user's own data directory (never into the
 /// program folder). Best-effort: a session that can't be read is ignored.
@@ -129,6 +130,15 @@ impl SavedWorkspace {
     }
 }
 
+// Older sessions recorded relative paths without the original working directory.
+fn resolve_legacy_path(path: &mut PathBuf) {
+    if path.is_relative() {
+        if let Ok(absolute) = std::path::absolute(&*path) {
+            *path = absolute;
+        }
+    }
+}
+
 pub struct WorkspaceStore {
     path: PathBuf,
     pub recovery: PathBuf,
@@ -145,7 +155,17 @@ impl WorkspaceStore {
             .truncate(false)
             .open(path.with_extension("lock"))?;
         lock.try_lock().map_err(io::Error::other)?;
-        let saved = SavedWorkspace::read(&path)?;
+        let mut saved = SavedWorkspace::read(&path)?;
+        if let Some(workspace) = &mut saved {
+            for window in &mut workspace.windows {
+                for folder in window.folders.iter_mut().chain(&mut window.folder) {
+                    resolve_legacy_path(folder);
+                }
+                for path in window.tabs.iter_mut().filter_map(|tab| tab.path.as_mut()) {
+                    resolve_legacy_path(path);
+                }
+            }
+        }
         let recovery = path.with_file_name("recovery");
         Ok((
             Self {
@@ -160,7 +180,9 @@ impl WorkspaceStore {
     pub fn save(&self, workspace: &SavedWorkspace) -> io::Result<()> {
         let expected = FileStamp::at(&self.path)?;
         file_io::atomic_write(&self.path, expected.as_ref(), |writer| {
-            serde_json::to_writer_pretty(writer, workspace).map_err(io::Error::other)
+            let mut output = io::BufWriter::new(writer);
+            serde_json::to_writer_pretty(&mut output, workspace).map_err(io::Error::other)?;
+            output.flush()
         })?;
         Ok(())
     }
@@ -208,14 +230,16 @@ impl Recovery {
     pub fn write(&self, tab: Option<u64>, buffer: &Buffer) -> io::Result<()> {
         let draft = Draft {
             tab,
-            path: buffer.path.clone(),
+            path: buffer.path.as_deref().map(std::path::absolute).transpose()?,
             text: buffer.as_text(&Settings::default()),
             format: buffer.format.clone(),
             disk_stamp: buffer.disk_stamp.clone(),
         };
         let expected = FileStamp::at(&self.path)?;
         file_io::atomic_write(&self.path, expected.as_ref(), |writer| {
-            serde_json::to_writer(writer, &draft).map_err(io::Error::other)
+            let mut output = io::BufWriter::new(writer);
+            serde_json::to_writer(&mut output, &draft).map_err(io::Error::other)?;
+            output.flush()
         })?;
         Ok(())
     }
@@ -252,7 +276,10 @@ pub fn recover(directory: &Path) -> Vec<(Recovery, Draft)> {
         let Ok(file) = fs::File::open(&path) else {
             continue;
         };
-        if let Ok(draft) = serde_json::from_reader(io::BufReader::new(file)) {
+        if let Ok(mut draft) = serde_json::from_reader::<_, Draft>(io::BufReader::new(file)) {
+            if let Some(path) = &mut draft.path {
+                resolve_legacy_path(path);
+            }
             drafts.push((Recovery { path, _lock: lock }, draft));
         }
     }

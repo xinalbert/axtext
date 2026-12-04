@@ -530,7 +530,7 @@
    "group": "files",
    "value": true,
    "source": "src/prefs.rs, src/ui/workspace.rs and src/session.rs",
-   "notes": "Recovery drafts use a 2-second checkpoint interval. Quit waits for current drafts before committing the workspace. Launch without file arguments to restore windows, tab order, active tabs, selections and scroll positions."
+   "notes": "Recovery drafts use a 2-second checkpoint interval. Quit waits for current drafts before committing the workspace. New workspaces and drafts store absolute document paths. Launch without file arguments to restore windows, tab order, active tabs, selections and scroll positions."
   },
   {
    "name": "save",

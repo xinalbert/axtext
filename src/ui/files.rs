@@ -74,15 +74,22 @@ pub(super) fn should_load_in_background(path: &Path) -> bool {
 pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>, Vec<PathBuf>) {
     let mut tabs: Vec<Tab> = Vec::new();
     let mut startup_files = Vec::new();
-    for f in files {
+    for requested in files {
+        let f = match std::path::absolute(requested) {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("could not resolve {}: {error}", requested.display());
+                continue;
+            }
+        };
         if f.is_dir() {
             continue;
         }
-        if should_load_in_background(f) {
+        if should_load_in_background(&f) {
             startup_files.push(f.clone());
             continue;
         }
-        match Buffer::from_file(f, settings) {
+        match Buffer::from_file(&f, settings) {
             Ok(buf) => tabs.push(Tab::new(buf)),
             Err(e) => eprintln!("could not open {}: {e}", f.display()),
         }
@@ -143,19 +150,26 @@ impl App {
     }
 
     fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
+        let absolute = match std::path::absolute(path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.report_file_error(&error.to_string());
+                return;
+            }
+        };
+        let path = absolute.as_path();
         if path.is_dir() {
-            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
             let canonical = path.canonicalize().ok();
             let existing = self.folders.iter().find(|folder| {
-                *folder == &path || canonical.as_ref().is_some_and(|canonical| {
+                folder.as_path() == path || canonical.as_ref().is_some_and(|canonical| {
                     folder.canonicalize().is_ok_and(|folder| &folder == canonical)
                 })
             });
             let folder = if let Some(existing) = existing {
                 existing.clone()
             } else {
-                self.folders.push(path.clone());
-                path
+                self.folders.push(absolute.clone());
+                absolute
             };
             self.side_open_dirs.entry(folder.clone()).or_default().insert(folder);
             self.side_open = true;
@@ -165,15 +179,7 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        // Native drops use absolute paths, while startup paths can be relative.
-        let absolute = std::path::absolute(path).ok();
-        let existing = self.tabs.iter().position(|tab| {
-            tab.buf.path.as_deref().is_some_and(|open| {
-                open == path || absolute.as_ref().is_some_and(|absolute| {
-                    std::path::absolute(open).is_ok_and(|open| &open == absolute)
-                })
-            })
-        });
+        let existing = self.tabs.iter().position(|tab| tab.buf.path.as_deref() == Some(path));
         if let Some(i) = existing {
             self.cur = i;
             if encoding.is_some()
@@ -534,6 +540,10 @@ impl App {
     }
 
     fn request_write(&mut self, id: u64, path: PathBuf, ctx: &egui::Context) -> bool {
+        let path = match std::path::absolute(&path) {
+            Ok(path) => path,
+            Err(error) => return self.report_file_error(&error.to_string()),
+        };
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return false;
         };

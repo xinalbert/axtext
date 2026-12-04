@@ -477,7 +477,7 @@ impl App {
         }
         let recent: Vec<PathBuf> = tabs.iter().filter_map(|t| t.buf.path.clone()).collect();
         let side_open = folder.is_some() || settings.side_bar_visible;
-        let folders: Vec<_> = folder.into_iter().collect();
+        let folders: Vec<_> = folder.into_iter().filter_map(|path| std::path::absolute(path).ok()).collect();
         let side_open_dirs = folders.iter().map(|path| {
             (path.clone(), [path.clone()].into())
         }).collect();

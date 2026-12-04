@@ -11,6 +11,15 @@ fn workspace(path: &std::path::Path) -> Workspace {
     Workspace::new(root, Some(store), saved, true)
 }
 
+fn wait_for_loads(app: &mut App, ctx: &Context) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.is_loading() {
+        assert!(Instant::now() < deadline);
+        app.finish_loads(ctx);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn dropped_files_and_folders_open_in_the_receiving_window() {
     use eframe::App as _;
@@ -258,12 +267,7 @@ fn legacy_workspace_reserves_slots_for_background_loads() {
     app.root.cur = 1;
     let ctx = Context::default();
     app.root.start_restored_loads(&ctx);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while app.root.is_loading() {
-        assert!(Instant::now() < deadline);
-        app.root.finish_loads(&ctx);
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_for_loads(&mut app.root, &ctx);
     assert_eq!(app.root.tabs[0].buf.line_text(0), "background document");
     assert_eq!(app.root.tabs[0].buf.path.as_ref(), Some(&slow));
     assert_eq!(app.root.cur, 1);
@@ -390,4 +394,75 @@ fn closing_root_without_window_hiding_promotes_a_live_editor() {
     assert_eq!(app.root.tabs[0].buf.line_text(0), "still editable");
     app.root.run(Cmd::Undo, &ctx);
     assert!(app.root.tabs[0].buf.is_empty_file());
+}
+
+#[test]
+fn relative_documents_survive_a_different_launch_directory() {
+    const TEST_DIR: &str = "AXTEXT_TEST_RELATIVE_WORKSPACE";
+    if let Some(directory) = std::env::var_os(TEST_DIR) {
+        // Only this isolated test process changes its working directory.
+        let directory = std::path::PathBuf::from(directory);
+        let original = directory.join("original");
+        let elsewhere = directory.join("elsewhere");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&elsewhere).unwrap();
+        for folder in [&original, &elsewhere] {
+            fs::write(folder.join("notes.txt"), folder.file_name().unwrap().as_encoded_bytes()).unwrap();
+            fs::write(folder.join("draft.txt"), "disk").unwrap();
+        }
+        use std::io::Write;
+        let mut paged = fs::File::create(original.join("paged.txt")).unwrap();
+        paged.write_all(b"original first page\n").unwrap();
+        paged.set_len(1 << 30).unwrap();
+        drop(paged);
+        fs::write(elsewhere.join("paged.txt"), "another file").unwrap();
+        let ctx = Context::default();
+        std::env::set_current_dir(&original).unwrap();
+        let root = App::new(Settings::default(), &["notes.txt".into()], None, None);
+        let (store, saved) = WorkspaceStore::open(directory.join("session.json")).unwrap();
+        let mut app = Workspace::new(root, Some(store), saved, false);
+        app.root.open_path(std::path::Path::new("draft.txt"), &ctx);
+        app.root.tabs[1].buf.insert("edited ", 0.0);
+        app.root.open_path(std::path::Path::new("paged.txt"), &ctx);
+        wait_for_loads(&mut app.root, &ctx);
+        assert!(app.root.tabs[2].page.is_some());
+        assert!(app.checkpoint().unwrap());
+        app.commit(None, &BTreeSet::new()).unwrap();
+        drop(app);
+        std::env::set_current_dir(&elsewhere).unwrap();
+        let mut app = workspace(&directory);
+        assert_eq!(app.root.tabs[0].buf.line_text(0), "original");
+        assert_eq!(app.root.tabs[1].buf.line_text(0), "edited disk");
+        assert_eq!(app.root.tabs[1].buf.path.as_ref().unwrap().canonicalize().unwrap(),
+                   original.join("draft.txt").canonicalize().unwrap());
+        app.root.start_restored_loads(&ctx);
+        wait_for_loads(&mut app.root, &ctx);
+        assert_eq!(app.root.tabs[2].buf.line_text(0), "original first page");
+        assert!(app.root.tabs[2].page.is_some());
+        app.root.cur = 1;
+        app.root.run(Cmd::Save, &ctx);
+        assert_eq!(fs::read_to_string(original.join("draft.txt")).unwrap(), "edited disk");
+        assert_eq!(fs::read_to_string(elsewhere.join("draft.txt")).unwrap(), "disk");
+        drop(app);
+        std::env::set_current_dir(&original).unwrap();
+        let (store, _) = WorkspaceStore::open(directory.join("session.json")).unwrap();
+        let mut legacy_draft = Buffer::from_file(std::path::Path::new("notes.txt"), &Settings::default()).unwrap();
+        legacy_draft.insert("recovered ", 0.0);
+        let recovery = crate::session::Recovery::new(&store.recovery).unwrap();
+        recovery.write(Some(0), &legacy_draft).unwrap();
+        drop(recovery);
+        drop(store);
+        fs::write(directory.join("session.json"), r#"{"folders":[],"files":["notes.txt"]}"#).unwrap();
+        let app = workspace(&directory);
+        assert_eq!(app.root.tabs.len(), 1);
+        assert_eq!(app.root.tabs[0].buf.line_text(0), "recovered original");
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "ui::workspace::tests::relative_documents_survive_a_different_launch_directory", "--nocapture"])
+        .env(TEST_DIR, directory.path().canonicalize().unwrap())
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
