@@ -12,6 +12,78 @@ fn workspace(path: &std::path::Path) -> Workspace {
 }
 
 #[test]
+fn dropped_files_and_folders_open_in_the_receiving_window() {
+    use eframe::App as _;
+    use egui::{DroppedFile, DroppedFileHandle, RawInput};
+    use std::path::{Path, PathBuf};
+
+    #[derive(Debug)]
+    struct NativeDrop(PathBuf);
+
+    impl DroppedFile for NativeDrop {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            panic!("native drops should open by path")
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("first.txt");
+    let second = directory.path().join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(directory.path());
+    let existing = Path::new("Cargo.toml");
+    app.root.open_path(existing, &ctx);
+    let existing_tab = app.root.tabs[app.root.cur].id;
+    app.root.run(Cmd::MoveToNewWindow, &ctx);
+    app.dispatch_requests(&ctx);
+    let child = &app.children[0];
+    let viewport = child_viewport(child.id);
+
+    let mut frame = eframe::Frame::_new_kittest();
+    let output = ctx.run_ui(RawInput::default(), |ui| app.ui(ui, &mut frame));
+    let draw_child = output.viewport_output[&viewport]
+        .viewport_ui_cb
+        .clone()
+        .unwrap();
+    output.drop_without_applying_deltas();
+
+    let mut input = RawInput {
+        viewport_id: viewport,
+        dropped_files: [
+            first.clone(),
+            second.clone(),
+            directory.path().to_path_buf(),
+            std::path::absolute(existing).unwrap(),
+        ]
+        .into_iter()
+        .map(|path| Arc::new(NativeDrop(path)) as DroppedFileHandle)
+        .collect(),
+        ..RawInput::default()
+    };
+    input.viewports.entry(viewport).or_default().parent = Some(ViewportId::ROOT);
+    ctx.run_ui(input, |ui| draw_child(ui))
+        .drop_without_applying_deltas();
+
+    assert_eq!(app.root.tabs.len(), 1);
+    assert!(app.root.tabs[0].buf.path.is_none());
+    assert!(app.root.folder.is_none());
+    let child = app.children[0].editor.lock().unwrap();
+    assert_eq!(child.tabs.len(), 3);
+    assert_eq!(child.tabs[child.cur].id, existing_tab);
+    assert_eq!(child.tabs[1].buf.path.as_ref(), Some(&first));
+    assert_eq!(child.tabs[2].buf.path.as_ref(), Some(&second));
+    assert_eq!(child.folder.as_deref(), Some(directory.path()));
+    assert!(child.side_open);
+}
+
+#[test]
 fn workspace_restores_document_split_while_settings_is_open() {
     let directory = tempfile::tempdir().unwrap();
     let first = directory.path().join("first.txt");

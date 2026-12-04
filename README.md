@@ -83,6 +83,10 @@ Settings opens the same editor with a left and right pane.
 ## Files and recovery
 
 - Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
+- On macOS, Windows and X11, drop files from the file manager into an editor
+  window to open them there. A file already open in that window switches to
+  its tab. Dropping a folder opens it in the sidebar. On native Wayland,
+  use **File → Open** or **File → Open Folder**.
 - The editor detects UTF-8 and Unicode BOMs. Choose GBK or a BOM-less UTF-16 encoding explicitly when necessary. Saving preserves the existing line endings, including mixed endings, unless you select a conversion or a matching `.editorconfig` specifies an ending.
 - Saves replace the destination atomically. An existing Save As target or a change on disk requires confirmation.
 - Files starting at 8 MiB open and save in the background. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.

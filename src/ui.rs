@@ -1472,9 +1472,13 @@ impl App {
         self.start_restored_loads(ctx);
         self.finish_loads(ctx);
         self.finish_save(ctx);
-        if self.shot.is_none() && ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.request_close_window(ctx);
+        if self.shot.is_none() {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.request_close_window(ctx);
+            } else {
+                self.open_dropped_files(ctx);
+            }
         }
         self.frames += 1;
         self.maybe_screenshot(ctx);

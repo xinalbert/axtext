@@ -121,6 +121,27 @@ impl App {
         self.open_path_encoded(path, None, ctx);
     }
 
+    pub(super) fn open_dropped_files(&mut self, ctx: &egui::Context) {
+        if self.suspended
+            || self.settings_open()
+            || self.file_modal_visible()
+            || self.prompt != Prompt::None
+        {
+            return;
+        }
+        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        if files.is_empty() {
+            return;
+        }
+        self.dragging = false;
+        self.cancel_composition();
+        self.close_overlay(ctx);
+        for file in files {
+            self.open_path(file.path(), ctx);
+        }
+        self.sync_split();
+    }
+
     fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
         if path.is_dir() {
             self.folder = Some(path.to_path_buf());
@@ -130,12 +151,16 @@ impl App {
             self.set_message("status-show-folder");
             return;
         }
-        // Reuse a tab that already shows this file.
-        if let Some(i) = self
-            .tabs
-            .iter()
-            .position(|t| t.buf.path.as_deref() == Some(path))
-        {
+        // Native drops use absolute paths, while startup paths can be relative.
+        let absolute = std::path::absolute(path).ok();
+        let existing = self.tabs.iter().position(|tab| {
+            tab.buf.path.as_deref().is_some_and(|open| {
+                open == path || absolute.as_ref().is_some_and(|absolute| {
+                    std::path::absolute(open).is_ok_and(|open| &open == absolute)
+                })
+            })
+        });
+        if let Some(i) = existing {
             self.cur = i;
             if encoding.is_some()
                 || (self.tabs[i].pending_view.is_some() && !self.tab_is_loading(self.tabs[i].id))
