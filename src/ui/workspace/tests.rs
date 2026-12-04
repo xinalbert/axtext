@@ -33,8 +33,10 @@ fn dropped_files_and_folders_open_in_the_receiving_window() {
     let directory = tempfile::tempdir().unwrap();
     let first = directory.path().join("first.txt");
     let second = directory.path().join("second.txt");
+    let other_folder = directory.path().join("other");
     fs::write(&first, "first").unwrap();
     fs::write(&second, "second").unwrap();
+    fs::create_dir(&other_folder).unwrap();
     let ctx = Context::default();
     ctx.set_embed_viewports(false);
     let mut app = workspace(directory.path());
@@ -60,6 +62,7 @@ fn dropped_files_and_folders_open_in_the_receiving_window() {
             first.clone(),
             second.clone(),
             directory.path().to_path_buf(),
+            other_folder.clone(),
             std::path::absolute(existing).unwrap(),
         ]
         .into_iter()
@@ -73,14 +76,66 @@ fn dropped_files_and_folders_open_in_the_receiving_window() {
 
     assert_eq!(app.root.tabs.len(), 1);
     assert!(app.root.tabs[0].buf.path.is_none());
-    assert!(app.root.folder.is_none());
+    assert!(app.root.folders.is_empty());
     let child = app.children[0].editor.lock().unwrap();
     assert_eq!(child.tabs.len(), 3);
     assert_eq!(child.tabs[child.cur].id, existing_tab);
     assert_eq!(child.tabs[1].buf.path.as_ref(), Some(&first));
     assert_eq!(child.tabs[2].buf.path.as_ref(), Some(&second));
-    assert_eq!(child.folder.as_deref(), Some(directory.path()));
+    assert_eq!(child.folders, [directory.path().to_path_buf(), other_folder]);
     assert!(child.side_open);
+}
+
+#[test]
+fn sidebar_roots_are_independent_and_restore_in_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    let child = parent.join("child");
+    let file = child.join("example.txt");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(&file, "example").unwrap();
+    let ctx = Context::default();
+    let mut app = workspace(directory.path());
+    app.root.run(Cmd::OpenFolder(Some(parent.clone())), &ctx);
+    app.root.run(Cmd::OpenFolder(Some(child.clone())), &ctx);
+    app.root.open_path(&parent.join("."), &ctx);
+    assert_eq!(app.root.folders, [parent.clone(), child.clone()]);
+
+    app.root.side_click(1, &ctx);
+    assert_eq!(app.root.side_rows.iter().filter(|row| row.path == file).count(), 2);
+    app.root.side_click(0, &ctx);
+    assert!(!app.root.side_rows[0].open);
+    assert!(app.root.side_rows[1].open);
+    assert!(app.root.file_items().iter().any(|item| item.detail == "child/example.txt"));
+    app.root.side_click(2, &ctx);
+    let tab = app.root.tabs[app.root.cur].id;
+    assert_eq!(app.root.buf().unwrap().path.as_ref(), Some(&file));
+
+    app.commit(None, &BTreeSet::new()).unwrap();
+    drop(app);
+    let mut app = workspace(directory.path());
+    assert_eq!(app.root.folders, [parent, child.clone()]);
+    app.root.remove_sidebar_folder(0, &ctx);
+    assert_eq!(app.root.folders, [child]);
+    assert_eq!(app.root.tabs[app.root.cur].id, tab);
+    assert!(file.is_file());
+}
+
+#[test]
+fn sidebar_restores_a_single_folder_from_a_version_one_workspace() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("session.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "windows": [{"id": 0, "maximized": false, "folder": directory.path(), "tabs": []}],
+            "active_window": 0,
+            "ignored_drafts": []
+        })).unwrap(),
+    ).unwrap();
+    let app = workspace(directory.path());
+    assert_eq!(app.root.folders, [directory.path()]);
+    assert!(app.root.side_rows[0].open);
 }
 
 #[test]

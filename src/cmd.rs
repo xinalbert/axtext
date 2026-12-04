@@ -10,7 +10,7 @@ pub enum Cmd {
     New,
     Open,
     OpenSettings,
-    OpenFolder(String),
+    OpenFolder(Option<std::path::PathBuf>),
     Save,
     SaveAs,
     SaveAll,

@@ -18,7 +18,7 @@ fn command_list() -> Vec<Cmd> {
     vec![
         New,
         Open,
-        OpenFolder(String::new()),
+        OpenFolder(None),
         Save,
         SaveAs,
         SaveAll,
@@ -317,22 +317,17 @@ impl App {
                     self.open_path(&path, ctx);
                 }
             }
-            OpenFolder(name) => {
-                if name.is_empty() {
+            OpenFolder(folder) => {
+                let folder = folder.or_else(|| {
                     let mut dialog = rfd::FileDialog::new().set_title(self.locale.text("cmd-open-folder"));
-                    if let Some(folder) = &self.folder {
+                    if let Some(folder) = self.folders.last() {
                         dialog = dialog.set_directory(folder);
                     }
-                    if let Some(path) = dialog.pick_folder() {
+                    dialog.pick_folder()
+                });
+                if let Some(path) = folder {
+                    if path.is_dir() {
                         self.open_path(&path, ctx);
-                    }
-                } else {
-                    let p = self
-                        .folder
-                        .as_ref()
-                        .map_or_else(|| PathBuf::from(&name), |root| root.join(&name));
-                    if p.is_dir() {
-                        self.open_path(&p, ctx);
                     } else {
                         self.set_message("status-missing-folder");
                     }
@@ -1292,7 +1287,7 @@ impl App {
 
     pub fn file_items(&self) -> Vec<Item> {
         let mut out: Vec<Item> = Vec::new();
-        if let Some(folder) = self.folder.clone() {
+        for folder in &self.folders {
             let mut stack: Vec<(PathBuf, usize)> = vec![(folder.clone(), 0)];
             let mut seen = 0usize;
             while let Some((dir, depth)) = stack.pop() {
@@ -1314,15 +1309,20 @@ impl App {
                         continue;
                     }
                     let rel = p
-                        .strip_prefix(&folder)
+                        .strip_prefix(folder)
                         .unwrap_or(&p)
                         .to_string_lossy()
                         .replace(std::path::MAIN_SEPARATOR, "/");
+                    let detail = if self.folders.len() > 1 {
+                        format!("{}/{rel}", file_name(folder))
+                    } else {
+                        rel
+                    };
                     if p.is_dir() {
                         out.push(Item {
                             label: format!("{name}/"),
-                            detail: rel.clone(),
-                            cmd: Cmd::OpenFolder(rel.clone()),
+                            detail,
+                            cmd: Cmd::OpenFolder(Some(p.clone())),
                         });
                         if depth < 2 {
                             stack.push((p.clone(), depth + 1));
@@ -1330,7 +1330,7 @@ impl App {
                     } else {
                         out.push(Item {
                             label: name,
-                            detail: rel,
+                            detail,
                             cmd: Cmd::OpenPath(p.to_string_lossy().to_string()),
                         });
                     }
@@ -1358,8 +1358,9 @@ impl App {
     /// Flatten the expanded folder tree in display order.
     pub fn refresh_side(&mut self) {
         let mut rows: Vec<SideRow> = Vec::new();
-        if let Some(folder) = &self.folder {
-            let mut stack = vec![sidebar_entries(folder).into_iter()];
+        for (root, folder) in self.folders.iter().enumerate() {
+            let expanded = self.side_open_dirs.get(folder);
+            let mut stack = vec![vec![(folder.clone(), true)].into_iter()];
             loop {
                 let depth = stack.len().saturating_sub(1);
                 let Some(entries) = stack.last_mut() else {
@@ -1369,13 +1370,14 @@ impl App {
                     stack.pop();
                     continue;
                 };
-                let open = dir && self.side_open_dirs.contains(&path);
+                let open = dir && expanded.is_some_and(|dirs| dirs.contains(&path));
                 if open {
                     stack.push(sidebar_entries(&path).into_iter());
                 }
                 rows.push(SideRow {
                     label: file_name(&path),
                     path,
+                    root,
                     depth,
                     dir,
                     open,
@@ -1393,10 +1395,9 @@ impl App {
         };
         let path = row.path;
         if row.dir {
-            if self.side_open_dirs.contains(&path) {
-                self.side_open_dirs.remove(&path);
-            } else {
-                self.side_open_dirs.insert(path);
+            let dirs = self.side_open_dirs.entry(self.folders[row.root].clone()).or_default();
+            if !dirs.remove(&path) {
+                dirs.insert(path);
             }
             self.refresh_side();
             ctx.request_repaint();
@@ -1407,6 +1408,13 @@ impl App {
             self.focus_editor(ctx);
         }
         self.sync_split();
+    }
+
+    pub(crate) fn remove_sidebar_folder(&mut self, index: usize, ctx: &egui::Context) {
+        let folder = self.folders.remove(index);
+        self.side_open_dirs.remove(&folder);
+        self.refresh_side();
+        ctx.request_repaint();
     }
 }
 

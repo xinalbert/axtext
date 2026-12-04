@@ -338,6 +338,7 @@ pub enum Prompt {
 pub struct SideRow {
     pub label: String,
     pub path: PathBuf,
+    pub root: usize,
     pub depth: usize,
     pub dir: bool,
     pub open: bool,
@@ -382,12 +383,12 @@ pub struct App {
     pub pal: Palette,
     pub tabs: Vec<Tab>,
     pub cur: usize,
-    pub folder: Option<PathBuf>,
+    pub folders: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub side_open: bool,
     pub side_width: f32,
     pub side_rows: Vec<SideRow>,
-    pub side_open_dirs: std::collections::HashSet<PathBuf>,
+    pub side_open_dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     pub panel_open: bool,
     pub panel: PanelKind,
     pub prompt: Prompt,
@@ -476,8 +477,10 @@ impl App {
         }
         let recent: Vec<PathBuf> = tabs.iter().filter_map(|t| t.buf.path.clone()).collect();
         let side_open = folder.is_some() || settings.side_bar_visible;
-        let side_open_dirs: std::collections::HashSet<PathBuf> =
-            folder.iter().cloned().collect();
+        let folders: Vec<_> = folder.into_iter().collect();
+        let side_open_dirs = folders.iter().map(|path| {
+            (path.clone(), [path.clone()].into())
+        }).collect();
         let panel_open = settings.panel_visible;
         let font_id = FontId::new(settings.font_size, egui::FontFamily::Monospace);
         let locale = settings.interface_language.resolve();
@@ -491,7 +494,7 @@ impl App {
             pal,
             tabs,
             cur: 0,
-            folder,
+            folders,
             recent,
             side_open,
             side_width: theme::SIDEBAR_DEFAULT_WIDTH,
@@ -1205,7 +1208,7 @@ impl App {
                 (egui::Key::K, egui::Key::L) => Some(DeleteToWordEnd),
                 (egui::Key::K, egui::Key::M) => Some(ToggleMinimap),
                 (egui::Key::K, egui::Key::T) => Some(SetSyntax(crate::grammars::Selection::Plain)),
-                (egui::Key::K, egui::Key::O) => Some(OpenFolder(String::new())),
+                (egui::Key::K, egui::Key::O) => Some(OpenFolder(None)),
                 _ => Option::None,
             };
             match cmd {
@@ -1694,10 +1697,12 @@ mod component_tests {
         app.side_rows.push(SideRow {
             label: "long-file-name-".repeat(32),
             path: PathBuf::from("long-file-name"),
-            depth: 0,
+            root: 0,
+            depth: 1,
             dir: false,
             open: false,
         });
+        app.folders.push(PathBuf::from("."));
         frame(&mut app, &ctx, vec![]);
         let status = app.reg.status;
         assert_eq!(status.x_range(), egui::Rangef::new(0.0, 1000.0));
@@ -1748,23 +1753,23 @@ mod component_tests {
         let ctx = Context::default();
         let mut app = App::new(Settings::default(), &[], Some(root.to_path_buf()), None);
 
-        app.side_click(0, &ctx);
         app.side_click(1, &ctx);
+        app.side_click(2, &ctx);
         let rows: Vec<_> = app
             .side_rows
             .iter()
             .map(|row| (row.label.as_str(), row.depth))
             .collect();
-        assert_eq!(rows, [("src", 0), ("lib", 1), ("text.rs", 2), ("README.md", 0)]);
+        assert_eq!(&rows[1..], [("src", 1), ("lib", 2), ("text.rs", 3), ("README.md", 1)]);
 
-        app.side_click(2, &ctx);
+        app.side_click(3, &ctx);
         assert_eq!(app.buf().unwrap().path.as_deref(), Some(document.as_path()));
-        assert_eq!(app.side_rows.len(), 4);
-        assert_eq!(app.side_rows[2].path, document);
+        assert_eq!(app.side_rows.len(), 5);
+        assert_eq!(app.side_rows[3].path, document);
 
-        app.side_click(0, &ctx);
-        assert_eq!(app.side_rows.len(), 2);
-        assert_eq!(app.side_rows[1].label, "README.md");
+        app.side_click(1, &ctx);
+        assert_eq!(app.side_rows.len(), 3);
+        assert_eq!(app.side_rows[2].label, "README.md");
         assert_eq!(app.buf().unwrap().path.as_deref(), Some(document.as_path()));
     }
 

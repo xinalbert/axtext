@@ -112,6 +112,7 @@ language-current = Current
 syntax-automatic = Automatic
 syntax-plain = Plain Text
 sidebar = Sidebar
+sidebar-remove-folder = Remove Folder from Sidebar
 untitled = untitled
 status-saving = Saving…
 status-opening = Opening… Cancel

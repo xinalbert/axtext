@@ -110,6 +110,7 @@ language-current = 当前
 syntax-automatic = 自动识别
 syntax-plain = 纯文本
 sidebar = 侧栏
+sidebar-remove-folder = 从侧栏移除文件夹
 untitled = 未命名
 status-saving = 正在保存…
 status-opening = 正在打开…取消

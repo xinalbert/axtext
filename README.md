@@ -82,9 +82,10 @@ Settings opens the same editor with a left and right pane.
 
 ## Files and recovery
 
-- Use **File → Open Folder…** to browse a directory in the sidebar. Expand
-  folders in place, or hover over a name to see its full path. In the tree,
-  open files have a subtle background and the active file has a stronger one.
+- Use **File → Open Folder…** to add a root to the current window's sidebar.
+  Roots appear in the order they were added. Click a root to collapse it, or
+  right-click it and choose **Remove Folder from Sidebar**. In the tree, open
+  files have a subtle background and the active file has a stronger one.
 - Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
 - On macOS, Windows and X11, drop files from the file manager into an editor
   window to open them there. A file already open in that window switches to
@@ -99,7 +100,7 @@ release it. The tab keeps its current text, undo history and selection.
 **Close File** and **Close Window** let you save, discard or cancel when there
 are unsaved changes. With `hot_exit` enabled, **Quit axtext** saves recovery
 drafts for unsaved tabs before exiting. Launch without file arguments to
-restore the windows, tab order, active tabs, selections and scroll positions.
+restore the windows, sidebar roots, tab order, active tabs, selections and scroll positions.
 On Wayland, window placement is managed by the compositor. If the original
 window is closed while other editors are open, its native surface takes over
 one remaining editor.

@@ -144,11 +144,25 @@ impl App {
 
     fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
         if path.is_dir() {
-            self.folder = Some(path.to_path_buf());
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            let canonical = path.canonicalize().ok();
+            let existing = self.folders.iter().find(|folder| {
+                *folder == &path || canonical.as_ref().is_some_and(|canonical| {
+                    folder.canonicalize().is_ok_and(|folder| &folder == canonical)
+                })
+            });
+            let folder = if let Some(existing) = existing {
+                existing.clone()
+            } else {
+                self.folders.push(path.clone());
+                path
+            };
+            self.side_open_dirs.entry(folder.clone()).or_default().insert(folder);
             self.side_open = true;
             self.settings.side_bar_visible = true;
             self.refresh_side();
             self.set_message("status-show-folder");
+            ctx.request_repaint();
             return;
         }
         // Native drops use absolute paths, while startup paths can be relative.

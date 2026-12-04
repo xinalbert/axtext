@@ -26,7 +26,10 @@ pub struct SavedWindow {
     pub position: Option<[f32; 2]>,
     pub size: Option<[f32; 2]>,
     pub maximized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<PathBuf>,
     pub sidebar: Option<bool>,
     pub sidebar_width: Option<f32>,
     pub active_tab: Option<u64>,
@@ -118,7 +121,7 @@ impl SavedWorkspace {
             .collect();
         let window = SavedWindow {
             active_tab: tabs.first().map(|tab| tab.id),
-            folder: old.folders.into_iter().next(),
+            folders: old.folders,
             tabs,
             ..Default::default()
         };

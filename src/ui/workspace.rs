@@ -268,7 +268,9 @@ impl Workspace {
             source.cancel_composition();
             source.dragging = false;
             source.drag_base = None;
-            let mut target = source.fork(source.folder.clone());
+            let mut target = source.fork();
+            target.folders = source.folders.clone();
+            target.side_open_dirs = source.side_open_dirs.clone();
             target.tabs = vec![source.tabs.remove(index)];
             target.cur = 0;
             target.refresh_side();
@@ -322,7 +324,7 @@ impl Workspace {
                 return;
             }
             if self.can_hide_root {
-                self.root = self.root.fork(None);
+                self.root = self.root.fork();
                 self.root.suspended = true;
                 self.root_open = false;
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
@@ -644,8 +646,8 @@ fn viewport(editor: &App, root: bool) -> ViewportBuilder {
 }
 
 impl App {
-    fn fork(&self, folder: Option<std::path::PathBuf>) -> Self {
-        let mut target = Self::new(self.settings.clone(), &[], folder, None);
+    fn fork(&self) -> Self {
+        let mut target = Self::new(self.settings.clone(), &[], None, None);
         target.preferences_path = self.preferences_path.clone();
         target.grammars = Arc::clone(&self.grammars);
         target.workspace_managed = self.workspace_managed;

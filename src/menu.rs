@@ -11,7 +11,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
         &[
             Cmd::New,
             Cmd::Open,
-            Cmd::OpenFolder(String::new()),
+            Cmd::OpenFolder(None),
             Cmd::Save,
             Cmd::SaveAs,
             Cmd::SaveAll,

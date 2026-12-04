@@ -2,13 +2,18 @@ mod icons;
 
 use self::icons::Icon;
 use crate::theme::{self, Palette};
-use crate::ui::{file_name, App, SideRow};
+use crate::ui::{App, SideRow};
 use egui::{
-    accesskit::Role, pos2, vec2, Color32, Context, FontId, Frame, Margin, Painter, Rect,
-    ScrollArea, Sense, Stroke, Ui, WidgetInfo,
+    accesskit::Role, pos2, vec2, Color32, Context, FontId, Frame, Margin, Painter, Popup, Rect,
+    Response, ScrollArea, Sense, Stroke, Ui, WidgetInfo,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+enum Action {
+    Click(usize),
+    RemoveFolder(usize),
+}
 
 pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
     if !app.side_open {
@@ -28,25 +33,6 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
         )
         .show(ui, |ui| {
             ui.add_space(8.0);
-            if let Some(folder) = &app.folder {
-                let name = file_name(folder);
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-                response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), &name));
-                let icon = pos2(rect.left() + 22.0, rect.center().y);
-                Icon::folder(&name, true).paint(ui.painter(), icon, pal.appearance);
-                draw_label(
-                    ui.painter(),
-                    rect,
-                    icon.x + 12.0,
-                    name,
-                    theme::UI_FONT + 1.0,
-                    pal.foreground,
-                );
-                response.on_hover_text(folder.display().to_string());
-                ui.add_space(4.0);
-            }
-
             let current = app
                 .buf()
                 .and_then(|buffer| buffer.path.as_deref())
@@ -59,7 +45,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
                 .collect();
             let mut selected = None;
             ScrollArea::vertical()
-                .id_salt(("side_tree", &app.folder))
+                .id_salt("side_tree")
                 .auto_shrink([false, false])
                 .show_rows(
                     ui,
@@ -71,8 +57,23 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
                             let path = absolute_path(&row.path);
                             let active = !row.dir && current.as_ref() == Some(&path);
                             let opened = !row.dir && open_files.contains(&path);
-                            if draw_row(ui, row, active, opened, pal) {
-                                selected = Some(index);
+                            let response =
+                                draw_row(ui, row, &app.folders[row.root], active, opened, pal);
+                            if response.clicked() {
+                                selected = Some(Action::Click(index));
+                            }
+                            if row.depth == 0 && row.dir {
+                                Popup::context_menu(&response)
+                                    .style(pal.menu_style())
+                                    .show(|ui| {
+                                        if ui
+                                            .button(app.locale.text("sidebar-remove-folder"))
+                                            .clicked()
+                                        {
+                                            selected = Some(Action::RemoveFolder(row.root));
+                                            ui.close();
+                                        }
+                                    });
                             }
                         }
                     },
@@ -81,8 +82,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
         });
     app.reg.side = panel.response.rect;
     app.side_width = panel.response.rect.width();
-    if let Some(index) = panel.inner {
-        app.side_click(index, ctx);
+    match panel.inner {
+        Some(Action::Click(index)) => app.side_click(index, ctx),
+        Some(Action::RemoveFolder(index)) => app.remove_sidebar_folder(index, ctx),
+        None => {}
     }
 }
 
@@ -90,10 +93,21 @@ fn absolute_path(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn draw_row(ui: &mut Ui, row: &SideRow, active: bool, opened: bool, pal: Palette) -> bool {
+fn draw_row(
+    ui: &mut Ui,
+    row: &SideRow,
+    root_path: &Path,
+    active: bool,
+    opened: bool,
+    pal: Palette,
+) -> Response {
     let size = vec2(ui.available_width(), theme::SIDEBAR_ROW_HEIGHT);
     let rect = ui.allocate_space(size).1;
-    let response = ui.interact(rect, ui.make_persistent_id(&row.path), Sense::click());
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id((root_path, &row.path)),
+        Sense::click(),
+    );
     response
         .widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), active, &row.label));
     if row.dir {
@@ -131,17 +145,24 @@ fn draw_row(ui: &mut Ui, row: &SideRow, active: bool, opened: bool, pal: Palette
         Icon::file(&row.label).paint(painter, icon, pal.appearance);
     }
 
+    let root = row.depth == 0 && row.dir;
     draw_label(
         painter,
         rect,
         icon.x + 12.0,
         row.label.clone(),
-        theme::UI_FONT,
-        pal.side_bar_fg,
+        if root {
+            theme::UI_FONT + 1.0
+        } else {
+            theme::UI_FONT
+        },
+        if root {
+            pal.foreground
+        } else {
+            pal.side_bar_fg
+        },
     );
-    response
-        .on_hover_text(row.path.display().to_string())
-        .clicked()
+    response.on_hover_text(row.path.display().to_string())
 }
 
 fn draw_label(

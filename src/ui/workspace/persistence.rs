@@ -62,7 +62,7 @@ impl Workspace {
         if let Some(first) = windows.first() {
             root.restore_window(first, &mut drafts);
             for window in &windows[1..] {
-                let mut app = root.fork(window.folder.clone());
+                let mut app = root.fork();
                 app.restore_window(window, &mut drafts);
                 children.push(Child {
                     id: window.id,
@@ -209,14 +209,23 @@ impl App {
             size: window.size,
             maximized: window.maximized,
         };
-        self.folder = window.folder.clone();
+        self.folders = window.folders.clone();
+        if self.folders.is_empty() {
+            self.folders.extend(window.folder.iter().cloned());
+        }
+        let mut seen = BTreeSet::new();
+        self.folders.retain(|folder| seen.insert(folder.clone()));
         self.side_open = window
             .sidebar
-            .unwrap_or(self.folder.is_some() || self.settings.side_bar_visible);
+            .unwrap_or(!self.folders.is_empty() || self.settings.side_bar_visible);
         if let Some(width) = window.sidebar_width {
             self.side_width = width;
         }
-        self.side_open_dirs = self.folder.iter().cloned().collect();
+        self.side_open_dirs = self
+            .folders
+            .iter()
+            .map(|folder| (folder.clone(), [folder.clone()].into()))
+            .collect();
         self.tabs.clear();
         for saved in &window.tabs {
             let recovery = saved
@@ -310,7 +319,8 @@ impl App {
             position: self.geometry.position,
             size: self.geometry.size,
             maximized: self.geometry.maximized,
-            folder: self.folder.clone(),
+            folder: None,
+            folders: self.folders.clone(),
             sidebar: Some(self.side_open),
             sidebar_width: Some(self.side_width),
             active_tab,
