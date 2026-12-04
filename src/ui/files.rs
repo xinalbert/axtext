@@ -210,6 +210,7 @@ impl App {
             Err(e) => {
                 self.log_line(&format!("could not open {}: {e}", path.display()));
                 self.panel_open = true;
+                self.search.clear();
                 self.panel = PanelKind::Console;
                 self.set_status(&self.locale.with("status-open-error", [
                     ("name", file_name(path).into()), ("error", e.to_string().into()),

@@ -295,6 +295,14 @@ impl Search {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.cancel();
+        self.key = None;
+        self.matches = None;
+        self.index = None;
+        self.error = None;
+    }
+
     pub fn request_navigation(&mut self, direction: Navigation) {
         self.navigation = Some(direction);
     }
@@ -350,6 +358,20 @@ impl Drop for Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_discards_a_worker_result_already_in_transit() {
+        let query = Query { text: "x".into(), regex: false, case: true, word: false };
+        let stop = Arc::new(AtomicBool::new(false));
+        let (sender, result) = mpsc::sync_channel(1);
+        let mut search = Search::default();
+        search.worker = Some(Worker { stop: stop.clone(), result });
+        sender.send(matches(["x"], &query, &stop)).unwrap();
+        search.clear();
+        search.poll();
+        assert!(search.worker.is_none());
+        assert!(search.matches.is_none() && search.key.is_none());
+    }
 
     #[test]
     fn regex_captures_and_zero_width_matches_map_to_document_positions() {

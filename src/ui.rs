@@ -2206,6 +2206,7 @@ mod component_tests {
         assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 1);
         assert_eq!(app.buf().unwrap().line_text(0), "one");
         app.run(Cmd::HidePanel, &ctx);
+        assert!(app.search.matches.is_none() && app.search.key.is_none());
         app.run(Cmd::SaveAs, &ctx);
         frame(&mut app, &ctx, vec![]);
         frame(

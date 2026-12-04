@@ -551,7 +551,7 @@ impl App {
                     self.cancel_file_prompt(ctx);
                 } else if self.panel_open {
                     self.panel_open = false;
-                    self.cancel_search();
+                    self.search.clear();
                     self.settings.panel_visible = false;
                     self.focus_editor(ctx);
                 }
@@ -572,10 +572,12 @@ impl App {
                 if self.panel_open {
                     self.focus(ctx, crate::ui::find_id());
                 } else {
+                    self.search.clear();
                     self.focus_editor(ctx);
                 }
             }
             ShowConsole => {
+                self.search.clear();
                 self.panel_open = true;
                 self.panel = PanelKind::Console;
                 self.settings.panel_visible = true;
@@ -1009,11 +1011,6 @@ impl App {
         if self.search.key.as_ref() != Some(&key) {
             self.search.start(key, &tab.buf, ctx);
         }
-    }
-
-    pub fn cancel_search(&mut self) {
-        self.search.cancel();
-        self.search.key = None;
     }
 
     pub fn preview_find(&mut self, ctx: &egui::Context) {

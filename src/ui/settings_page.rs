@@ -100,6 +100,7 @@ impl App {
         self.overlay = None;
         self.cancel_composition();
         self.dragging = false;
+        self.search.clear();
         self.panel_open = false;
         self.tabs.extend([defaults, user]);
         self.cur = self.tabs.len() - 1;
