@@ -313,8 +313,8 @@ impl App {
                 {
                     dialog = dialog.set_directory(parent);
                 }
-                if let Some(path) = dialog.pick_file() {
-                    self.open_path(&path, ctx);
+                if let Some(paths) = dialog.pick_files() {
+                    self.open_paths(paths, ctx);
                 }
             }
             OpenFolder(folder) => {

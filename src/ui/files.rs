@@ -5,7 +5,7 @@ use super::workspace::{CloseDecision, WindowRequest};
 use crate::buffer::{Buffer, DocumentVersion, SaveResult};
 use crate::cmd::PanelKind;
 use crate::file_io::{Encoding, FileStamp, LineEnding};
-use crate::loading::{Load, BACKGROUND_BYTES};
+use crate::loading::{Load, BACKGROUND_BYTES, MAX_LOADS};
 use crate::prefs::Settings;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -35,9 +35,8 @@ pub(crate) enum FileDialog<'a> {
 
 struct PendingLoad {
     path: PathBuf,
-    replace: Option<DocumentVersion>,
+    replace: DocumentVersion,
     expected_page: Option<FileStamp>,
-    activate_from: u64,
     worker: Load,
 }
 
@@ -71,9 +70,10 @@ pub(super) fn should_load_in_background(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.len() >= BACKGROUND_BYTES)
 }
 
-pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>, Vec<PathBuf>) {
+pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>, VecDeque<u64>) {
     let mut tabs: Vec<Tab> = Vec::new();
-    let mut startup_files = Vec::new();
+    let mut startup_restore = VecDeque::new();
+    let mut seen = std::collections::HashSet::new();
     for requested in files {
         let f = match std::path::absolute(requested) {
             Ok(path) => path,
@@ -82,11 +82,13 @@ pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>,
                 continue;
             }
         };
-        if f.is_dir() {
+        if f.is_dir() || !seen.insert(f.clone()) {
             continue;
         }
-        if should_load_in_background(&f) {
-            startup_files.push(f.clone());
+        if files.len() > 1 || should_load_in_background(&f) {
+            let tab = loading_tab(f, settings, None, None);
+            startup_restore.push_back(tab.id);
+            tabs.push(tab);
             continue;
         }
         match Buffer::from_file(&f, settings) {
@@ -94,7 +96,17 @@ pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>,
             Err(e) => eprintln!("could not open {}: {e}", f.display()),
         }
     }
-    (tabs, startup_files)
+    (tabs, startup_restore)
+}
+
+fn loading_tab(path: PathBuf, settings: &Settings, encoding: Option<Encoding>, offset: Option<u64>) -> Tab {
+    let mut tab = Tab::new(Buffer::untitled(settings));
+    tab.buf.path = Some(path.clone());
+    tab.pending_view = Some(crate::session::SavedTab {
+        id: tab.id, path: Some(path), encoding, page_offset: offset,
+        ..Default::default()
+    });
+    tab
 }
 
 impl App {
@@ -108,7 +120,7 @@ impl App {
 
     pub(super) fn tab_is_loading(&self, id: u64) -> bool {
         self.startup_restore.contains(&id) || self.files.loads.iter()
-            .any(|load| load.replace.is_some_and(|version| version.tab == id))
+            .any(|load| load.replace.tab == id)
     }
 
     pub(crate) fn cancel_loads(&mut self) {
@@ -121,11 +133,11 @@ impl App {
         self.startup_restore.retain(|queued| *queued != id);
         self.files
             .loads
-            .retain(|load| load.replace.is_none_or(|version| version.tab != id));
+            .retain(|load| load.replace.tab != id);
     }
 
     pub(crate) fn open_path(&mut self, path: &Path, ctx: &egui::Context) {
-        self.open_path_encoded(path, None, ctx);
+        self.open_path_encoded(path, None, false, ctx);
     }
 
     pub(super) fn open_dropped_files(&mut self, ctx: &egui::Context) {
@@ -143,13 +155,18 @@ impl App {
         self.dragging = false;
         self.cancel_composition();
         self.close_overlay(ctx);
-        for file in files {
-            self.open_path(file.path(), ctx);
-        }
+        self.open_paths(files.into_iter().map(|file| file.path().to_owned()).collect(), ctx);
         self.sync_split();
     }
 
-    fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, ctx: &egui::Context) {
+    pub(crate) fn open_paths(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
+        let background = paths.len() > 1;
+        for path in paths {
+            self.open_path_encoded(&path, None, background, ctx);
+        }
+    }
+
+    fn open_path_encoded(&mut self, path: &Path, encoding: Option<Encoding>, background: bool, ctx: &egui::Context) {
         let absolute = match std::path::absolute(path) {
             Ok(path) => path,
             Err(error) => {
@@ -191,7 +208,7 @@ impl App {
             self.set_status(&self.locale.with("status-switch-file", [("name", file_name(path).into())]));
             return;
         }
-        if should_load_in_background(path) {
+        if background || should_load_in_background(path) {
             self.start_load(path.to_owned(), encoding, None, None, ctx);
             return;
         }
@@ -219,12 +236,8 @@ impl App {
         }
     }
 
-    pub(super) fn start_open(&mut self, path: PathBuf, ctx: &egui::Context) {
-        self.start_load(path, None, None, None, ctx);
-    }
-
     pub(super) fn start_restored_loads(&mut self, ctx: &egui::Context) {
-        while self.files.loads.len() < 4 {
+        while self.files.loads.len() < MAX_LOADS {
             let Some(id) = self.startup_restore.pop_front() else {
                 break;
             };
@@ -249,13 +262,6 @@ impl App {
         replace: Option<DocumentVersion>,
         ctx: &egui::Context,
     ) {
-        if let Some(version) = replace {
-            self.cancel_tab_loads(version.tab);
-        } else {
-            self.files
-                .loads
-                .retain(|load| load.replace.is_some() || load.path != path);
-        }
         let expected_page = if offset.is_some() && offset != Some(0) {
             replace
                 .and_then(|version| self.tabs.iter().find(|tab| tab.id == version.tab))
@@ -263,12 +269,31 @@ impl App {
         } else {
             None
         };
+        let replace = if let Some(version) = replace {
+            self.cancel_tab_loads(version.tab);
+            version
+        } else {
+            // Reserve the tab before starting I/O so completion order cannot
+            // reorder files or replace the editor the user has switched to.
+            let tab = loading_tab(path.clone(), &self.settings, encoding, offset);
+            let version = tab.document_version();
+            if self.tabs.len() == 1 && self.tabs[0].buf.path.is_none()
+                && self.tabs[0].buf.is_empty_file() && !self.tabs[0].buf.dirty
+                && !self.tabs[0].saving
+            {
+                self.tabs[0] = tab;
+                self.cur = 0;
+            } else {
+                self.tabs.push(tab);
+                self.cur = self.tabs.len() - 1;
+            }
+            version
+        };
         let worker = Load::start(path.clone(), self.settings.clone(), encoding, offset, ctx);
         self.files.loads.push(PendingLoad {
             path,
             replace,
             expected_page,
-            activate_from: self.tabs[self.cur].id,
             worker,
         });
         ctx.request_repaint();
@@ -276,12 +301,14 @@ impl App {
 
     pub(crate) fn finish_loads(&mut self, ctx: &egui::Context) {
         let mut index = 0;
-        while index < self.files.loads.len() {
+        let mut completed = 0;
+        while index < self.files.loads.len() && completed < MAX_LOADS {
             let Some(result) = self.files.loads[index].worker.poll() else {
                 index += 1;
                 continue;
             };
             let load = self.files.loads.remove(index);
+            completed += 1;
             match result {
                 Ok(loaded) => {
                     if load
@@ -292,44 +319,21 @@ impl App {
                         self.set_message("status-preview-changed");
                         continue;
                     }
-                    let mut restored = false;
-                    if let Some(version) = load.replace {
-                        let Some(tab) = self.tabs.iter_mut().find(|tab| {
-                            tab.document_version() == version
-                                && tab.buf.path.as_ref() == Some(&load.path)
-                                && !tab.saving
-                        }) else {
-                            self.set_message("status-reload-skipped");
-                            continue;
-                        };
-                        let view = tab.pending_view.take();
-                        tab.replace_buffer(loaded.buffer, loaded.page);
-                        if let Some(view) = view {
-                            view.restore_view(&mut tab.buf);
-                            restored = true;
-                        }
-                    } else if !self
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.buf.path.as_ref() == Some(&load.path))
-                    {
-                        let mut tab = Tab::new(loaded.buffer);
-                        tab.page = loaded.page;
-                        if self.tabs.len() == 1
-                            && !self.tabs[0].buf.dirty
-                            && !self.tabs[0].saving
-                            && self.tabs[0].buf.path.is_none()
-                            && self.tabs[0].buf.is_empty_file()
-                        {
-                            self.tabs[0] = tab;
-                        } else {
-                            self.tabs.push(tab);
-                            if self.tabs[self.cur].id == load.activate_from {
-                                self.cur = self.tabs.len() - 1;
-                            }
-                        }
-                        self.remember(&load.path);
+                    let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                        tab.document_version() == load.replace
+                            && tab.buf.path.as_ref() == Some(&load.path)
+                            && !tab.saving
+                    }) else {
+                        self.set_message("status-reload-skipped");
+                        continue;
+                    };
+                    let view = tab.pending_view.take();
+                    let restored = view.is_some();
+                    tab.replace_buffer(loaded.buffer, loaded.page);
+                    if let Some(view) = view {
+                        view.restore_view(&mut tab.buf);
                     }
+                    self.remember(&load.path);
                     self.set_status(&self.locale.with("status-open-file", [("name", file_name(&load.path).into())]));
                     if restored {
                         self.layout_dirty = true;
@@ -346,6 +350,9 @@ impl App {
                     ]));
                 }
             }
+        }
+        if completed == MAX_LOADS && !self.files.loads.is_empty() {
+            ctx.request_repaint();
         }
     }
 
@@ -909,7 +916,7 @@ impl App {
                     self.files.save_queue.clear();
                 }
             }
-            Prompt::OpenEncoded(encoding) => self.open_path_encoded(&path, Some(encoding), ctx),
+            Prompt::OpenEncoded(encoding) => self.open_path_encoded(&path, Some(encoding), false, ctx),
             _ => {}
         }
         self.focus_editor(ctx);

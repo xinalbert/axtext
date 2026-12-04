@@ -6,11 +6,31 @@ use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver},
-    Arc,
+    Arc, Mutex, OnceLock,
 };
 
 pub const BACKGROUND_BYTES: u64 = 8 << 20;
 const PREVIEW_BYTES: u64 = 1 << 30;
+pub const MAX_LOADS: usize = 4;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+fn load_queue() -> mpsc::Sender<Job> {
+    let (sender, requests) = mpsc::channel::<Job>();
+    let requests = Arc::new(Mutex::new(requests));
+    for index in 0..MAX_LOADS {
+        let requests = Arc::clone(&requests);
+        std::thread::Builder::new()
+            .name(format!("axtext-open-{index}"))
+            .spawn(move || loop {
+                let job = requests.lock().unwrap().recv();
+                let Ok(job) = job else { break };
+                job();
+            })
+            .expect("could not start file loading worker");
+    }
+    sender
+}
 
 #[derive(Clone, Copy)]
 pub struct Page {
@@ -40,11 +60,15 @@ impl Load {
         let token = Arc::clone(&cancel);
         let (sender, result) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        static QUEUE: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+        let _ = QUEUE.get_or_init(load_queue).send(Box::new(move || {
+            if token.load(Ordering::Relaxed) {
+                return;
+            }
             let result = load(&path, &settings, encoding, offset, &token);
             let _ = sender.send(result);
             ctx.request_repaint();
-        });
+        }));
         Self { cancel, result }
     }
 
@@ -91,6 +115,45 @@ fn load(
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom, Write};
+
+    #[test]
+    fn file_loading_workers_limit_concurrent_jobs() {
+        use std::sync::{atomic::AtomicUsize, Condvar};
+        use std::time::Duration;
+        let queue = load_queue();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let (started, starts) = mpsc::channel();
+        let (finished, finishes) = mpsc::channel();
+        for _ in 0..12 {
+            let (gate, active, peak) = (gate.clone(), active.clone(), peak.clone());
+            let (started, finished) = (started.clone(), finished.clone());
+            queue
+                .send(Box::new(move || {
+                    let count = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(count, Ordering::SeqCst);
+                    started.send(()).unwrap();
+                    let (lock, signal) = &*gate;
+                    let _guard = signal
+                        .wait_while(lock.lock().unwrap(), |open| !*open)
+                        .unwrap();
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    finished.send(()).unwrap();
+                }))
+                .unwrap();
+        }
+        for _ in 0..MAX_LOADS {
+            starts.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(starts.try_recv().is_err());
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        for _ in 0..12 {
+            finishes.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), MAX_LOADS);
+    }
 
     #[test]
     fn large_preview_reads_a_page_and_preserves_utf8_at_its_edge() {

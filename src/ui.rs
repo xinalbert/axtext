@@ -402,7 +402,6 @@ pub struct App {
     files: files::Files,
     pub exit_approved: bool,
     close_on_frame: Option<usize>,
-    startup_files: Vec<PathBuf>,
     startup_restore: std::collections::VecDeque<u64>,
     window_request: Option<workspace::WindowRequest>,
     close_decision: Option<workspace::CloseDecision>,
@@ -472,14 +471,9 @@ impl App {
         shot: Option<Arc<Shot>>,
     ) -> Self {
         let pal = Palette::new(scheme_for(&settings));
-        let (mut tabs, startup_files) = files::startup_tabs(&settings, files);
+        let (mut tabs, startup_restore) = files::startup_tabs(&settings, files);
         if tabs.is_empty() {
-            let buffer = if startup_files.is_empty() {
-                Buffer::from_text(SAMPLE, &settings)
-            } else {
-                Buffer::untitled(&settings)
-            };
-            tabs.push(Tab::new(buffer));
+            tabs.push(Tab::new(Buffer::from_text(SAMPLE, &settings)));
         }
         let recent: Vec<PathBuf> = tabs.iter().filter_map(|t| t.buf.path.clone()).collect();
         let side_open = folder.is_some() || settings.side_bar_visible;
@@ -514,8 +508,7 @@ impl App {
             files: files::Files::default(),
             exit_approved: false,
             close_on_frame: None,
-            startup_files,
-            startup_restore: Default::default(),
+            startup_restore,
             window_request: None,
             close_decision: None,
             closed_tabs: Vec::new(),
@@ -1476,9 +1469,6 @@ impl App {
             self.frames += 1;
             return;
         }
-        for path in std::mem::take(&mut self.startup_files) {
-            self.start_open(path, ctx);
-        }
         self.start_restored_loads(ctx);
         self.finish_loads(ctx);
         self.finish_save(ctx);
@@ -1789,6 +1779,7 @@ mod component_tests {
         std::fs::write(&right, "second").unwrap();
         let ctx = Context::default();
         let mut app = App::new(Settings::default(), &[left, right], None, None);
+        stability_tests::wait_for_files(&mut app, &ctx);
         app.run(Cmd::SplitRight, &ctx);
         frame(&mut app, &ctx, vec![]);
         let split = app.split.as_ref().unwrap();

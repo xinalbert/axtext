@@ -86,7 +86,7 @@ Settings opens the same editor with a left and right pane.
   Roots appear in the order they were added. Click a root to collapse it, or
   right-click it and choose **Remove Folder from Sidebar**. In the tree, open
   files have a subtle background and the active file has a stronger one.
-- Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
+- Use **File → Open** to select one or more files, or pass paths on the command line. Multiple files load in the background and keep their requested tab order. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
 - On macOS, Windows and X11, drop files from the file manager into an editor
   window to open them there. A file already open in that window switches to
   its tab. Dropping a folder opens it in the sidebar. On native Wayland,
