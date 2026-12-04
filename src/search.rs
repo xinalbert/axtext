@@ -139,14 +139,23 @@ fn match_case(source: &str, replacement: &str) -> String {
     }
 }
 
-fn matches(
-    lines: impl IntoIterator<Item = impl AsRef<str>>,
-    query: &Query,
-    cancel: &AtomicBool,
-) -> Result<Option<Matches>, regex::Error> {
+fn matches<I>(lines: I, query: &Query, cancel: &AtomicBool) -> Result<Option<Matches>, regex::Error>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+    I::IntoIter: Clone,
+{
     let regex = query.compile()?;
-    let mut text = String::new();
-    let mut starts = Vec::new();
+    let lines = lines.into_iter();
+    let mut bytes = 0usize;
+    for line in lines.clone() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        bytes += line.as_ref().len() + 1;
+    }
+    let mut text = String::with_capacity(bytes.saturating_sub(1));
+    let mut starts = Vec::with_capacity(lines.size_hint().0);
     for line in lines {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
@@ -186,6 +195,9 @@ fn matches(
             region,
             bytes: hit.range(),
         });
+    }
+    if items.is_empty() {
+        text = String::new();
     }
     Ok(Some(Matches {
         items,
@@ -358,6 +370,15 @@ impl Drop for Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_match_search_releases_its_text() {
+        let query = Query { text: "absent".into(), regex: false, case: true, word: false };
+        let results = matches(["first line", "second line"], &query, &AtomicBool::new(false))
+            .unwrap().unwrap();
+        assert!(results.items.is_empty());
+        assert_eq!(results.text.capacity(), 0);
+    }
 
     #[test]
     fn clear_discards_a_worker_result_already_in_transit() {

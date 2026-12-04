@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -100,7 +101,7 @@ pub struct Format {
     pub bom: bool,
     pub ending: LineEnding,
     /// Entries describe the separators between adjacent logical lines.
-    pub mixed_endings: Option<Vec<LineEnding>>,
+    pub mixed_endings: Option<imbl::Vector<LineEnding>>,
     #[serde(default)]
     pub encoding_override: bool,
     #[serde(default)]
@@ -111,7 +112,7 @@ pub fn decode(
     bytes: &[u8],
     requested: Option<Encoding>,
     fallback: Encoding,
-) -> io::Result<(String, Encoding, bool)> {
+) -> io::Result<(Cow<'_, str>, Encoding, bool)> {
     let detected = [Encoding::Utf8Bom, Encoding::Utf16Le, Encoding::Utf16Be]
         .into_iter()
         .find(|encoding| bytes.starts_with(encoding.bom()));
@@ -137,9 +138,9 @@ pub fn decode(
         )
     };
     let text = match encoding {
-        Encoding::Utf8 | Encoding::Utf8Bom => std::str::from_utf8(bytes)
-            .map_err(|_| invalid())?
-            .to_owned(),
+        Encoding::Utf8 | Encoding::Utf8Bom => {
+            Cow::Borrowed(std::str::from_utf8(bytes).map_err(|_| invalid())?)
+        }
         Encoding::Utf16Le | Encoding::Utf16Be => {
             let words = bytes.chunks_exact(2);
             if !words.remainder().is_empty() {
@@ -149,15 +150,16 @@ pub fn decode(
                 Encoding::Utf16Le => u16::from_le_bytes([word[0], word[1]]),
                 _ => u16::from_be_bytes([word[0], word[1]]),
             });
-            char::decode_utf16(units)
-                .collect::<Result<String, _>>()
-                .map_err(|_| invalid())?
+            Cow::Owned(
+                char::decode_utf16(units)
+                    .collect::<Result<String, _>>()
+                    .map_err(|_| invalid())?,
+            )
         }
         Encoding::Gbk => encoding_rs::GBK
             .decode_without_bom_handling_and_without_replacement(bytes)
-            .ok_or_else(invalid)?
-            .into_owned(),
-        Encoding::Latin1 => bytes.iter().map(|&byte| char::from(byte)).collect(),
+            .ok_or_else(invalid)?,
+        Encoding::Latin1 => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),
     };
     let encoding = if encoding == Encoding::Utf8Bom && !bom {
         Encoding::Utf8
@@ -285,7 +287,9 @@ pub fn read_file_cancellable(
         ));
     }
     let stamp = FileStamp::from_metadata(&metadata);
-    let mut bytes = Vec::with_capacity(metadata.len().min(32 * 1024 * 1024) as usize);
+    let capacity = usize::try_from(metadata.len()).map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
     loop {
         check_cancel(cancel)?;
         if (&mut file).take(1024 * 1024).read_to_end(&mut bytes)? == 0 {
@@ -375,7 +379,7 @@ pub fn read_page(
         decode(&bytes[start..end], Some(encoding), encoding).or_else(|error| {
             if encoding == Encoding::Gbk {
                 let (text, _, _) = encoding_rs::GBK.decode(&bytes[start..end]);
-                Ok((text.into_owned(), encoding, false))
+                Ok((text, encoding, false))
             } else {
                 Err(error)
             }
@@ -388,7 +392,7 @@ pub fn read_page(
         bom,
         ..Format::default()
     };
-    Ok((text, format, stamp, offset, len))
+    Ok((text.into_owned(), format, stamp, offset, len))
 }
 
 /// Checks the expected disk version immediately before replacing the destination.

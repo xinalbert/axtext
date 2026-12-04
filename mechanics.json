@@ -561,6 +561,13 @@
    "source": "src/loading.rs BACKGROUND_BYTES"
   },
   {
+   "name": "document memory",
+   "group": "files",
+   "value": "shared immutable rows and persistent undo metadata",
+   "source": "src/buffer.rs, src/file_io.rs and src/search.rs",
+   "notes": "Parsed documents share at most 512 distinct repeated rows of up to 64 UTF-8 bytes. UTF-8 decoding borrows the read buffer. Search results release their text when no matches exist. Copy, save and search output reserve their text size before appending."
+  },
+  {
    "name": "simplified editor layout",
    "group": "layout",
    "value": "estimated text >= 8 MiB, logical lines > 100000, or line bytes > 4096",

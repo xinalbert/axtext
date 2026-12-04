@@ -297,6 +297,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recovery_keeps_the_existing_mixed_endings_json_format() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = Settings::default();
+        let mut buffer = Buffer::from_text("first\r\nsecond\nthird\r", &settings);
+        buffer.insert("x", 0.0);
+        let recovery = Recovery::new(directory.path()).unwrap();
+        recovery.write(Some(7), &buffer).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(&recovery.path).unwrap()).unwrap();
+        assert_eq!(value["format"]["mixed_endings"], serde_json::json!(["CrLf", "Lf", "Cr"]));
+        let draft: Draft = serde_json::from_value(value).unwrap();
+        let restored = Buffer::from_draft(draft, &settings);
+        assert_eq!(restored.as_text(&settings), buffer.as_text(&settings));
+    }
+
+    #[test]
     fn a_crashed_draft_recovers_text_without_touching_the_original() {
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("original.txt");

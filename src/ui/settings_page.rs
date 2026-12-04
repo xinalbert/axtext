@@ -423,7 +423,7 @@ fn read_import(path: &Path) -> io::Result<String> {
     let (bytes, _, _) = file_io::read_file(path)?;
     let (text, _, _) = file_io::decode(&bytes, Some(Encoding::Utf8), Encoding::Utf8)?;
     prefs::validate_user_preferences(&text)?;
-    Ok(text)
+    Ok(text.into_owned())
 }
 
 fn save(tab: &mut Tab) -> io::Result<()> {

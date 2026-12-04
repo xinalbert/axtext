@@ -166,7 +166,10 @@ impl Buffer {
             .first()
             .copied()
             .unwrap_or_else(|| LineEnding::from_setting(&settings.default_line_ending));
-        let mixed_endings = endings.iter().any(|end| *end != first).then_some(endings);
+        let mixed_endings = endings
+            .iter()
+            .any(|end| *end != first)
+            .then(|| endings.into_iter().collect());
         let fast_layout = text.len() >= crate::loading::BACKGROUND_BYTES as usize
             || lines.len() > FAST_LAYOUT_LINES
             || lines.iter().any(|line| line.len() > FAST_LAYOUT_LINE_BYTES);
@@ -451,9 +454,28 @@ impl Buffer {
         text
     }
 
+    fn range_bytes(&self, range: Range<Pt>) -> usize {
+        let first = self.line_text(range.start.line);
+        let start = byte_at_col(first, range.start.col);
+        if range.start.line == range.end.line {
+            return byte_at_col(first, range.end.col) - start;
+        }
+        let middle: usize = (range.start.line + 1..range.end.line)
+            .map(|line| self.lines[line].len())
+            .sum();
+        first.len() - start + range.end.line - range.start.line + middle
+            + byte_at_col(self.line_text(range.end.line), range.end.col)
+    }
+
     /// Copy all nonempty selections in document order, separated by newlines.
     pub fn selection_text(&self) -> String {
-        let mut text = String::new();
+        let selections = self.regions.iter().filter(|region| !region.is_empty());
+        let bytes = selections
+            .clone()
+            .map(|region| self.range_bytes(region.range()))
+            .sum::<usize>()
+            + selections.count().saturating_sub(1);
+        let mut text = String::with_capacity(bytes);
         for region in self.regions.iter().filter(|region| !region.is_empty()) {
             if !text.is_empty() {
                 text.push('\n');
@@ -538,6 +560,15 @@ impl Buffer {
         self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
     }
 
+    fn splice_endings(&mut self, range: Range<usize>, count: usize) {
+        if let Some(endings) = &mut self.format.mixed_endings {
+            let tail = endings.split_off(range.end);
+            endings.truncate(range.start);
+            endings.extend(std::iter::repeat_n(self.format.ending, count));
+            endings.append(tail);
+        }
+    }
+
     fn remove_line(&mut self, line: usize, separator: usize) -> Arc<str> {
         if let Some(endings) = &mut self.format.mixed_endings {
             endings.remove(separator);
@@ -577,12 +608,7 @@ impl Buffer {
         let pieces: Vec<&str> = with.split('\n').collect();
 
         if pieces.len() - 1 != r.end.line - r.start.line {
-            if let Some(endings) = &mut self.format.mixed_endings {
-                endings.splice(
-                    r.start.line..r.end.line,
-                    std::iter::repeat_n(self.format.ending, pieces.len() - 1),
-                );
-            }
+            self.splice_endings(r.start.line..r.end.line, pieces.len() - 1);
         }
         let start = self.line_text(r.start.line);
         let end = self.line_text(r.end.line);
@@ -1098,12 +1124,7 @@ impl Buffer {
         let last = *set.last().unwrap();
         let first = set[0];
         let block: Vec<_> = set.iter().map(|&l| self.lines[l].clone()).collect();
-        if let Some(endings) = &mut self.format.mixed_endings {
-            endings.splice(
-                last..last,
-                std::iter::repeat_n(self.format.ending, block.len()),
-            );
-        }
+        self.splice_endings(last..last, block.len());
         self.splice_lines(last + 1..last + 1, block);
         let shift = (last + 1 - first) as i64;
         self.regions = self
@@ -1441,7 +1462,23 @@ impl Buffer {
     }
 
     fn render_text(&self, format: &Format, trim: bool, final_newline: bool) -> String {
-        let mut s = String::new();
+        let body: usize = self.lines.iter().map(|line| {
+            if trim {
+                line.trim_end_matches([' ', '\t']).len()
+            } else {
+                line.len()
+            }
+        }).sum();
+        let separators = format.mixed_endings.as_ref().map_or_else(
+            || format.ending.text().len() * self.lines.len().saturating_sub(1),
+            |endings| endings.iter().map(|ending| ending.text().len()).sum(),
+        );
+        let final_separator = if final_newline {
+            format.ending.text().len()
+        } else {
+            0
+        };
+        let mut s = String::with_capacity(body + separators + final_separator);
         for (i, l) in self.lines.iter().enumerate() {
             if i > 0 {
                 let ending = format
@@ -1490,7 +1527,7 @@ impl Buffer {
             .filter(|(lines, _)| *lines != self.lines);
         let lines = transformed.map(|(lines, endings)| {
             if format.mixed_endings.is_some() {
-                format.mixed_endings = Some(endings);
+                format.mixed_endings = Some(endings.into_iter().collect());
             }
             (lines, text.len())
         });
@@ -1631,6 +1668,23 @@ fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
 fn split_lines(text: &str) -> (Lines, Vec<LineEnding>) {
     let mut lines = Lines::new();
     let mut endings = Vec::new();
+    // Reuse common short rows such as braces, blank lines and repeated data
+    // markers. Bound the table so unique source lines cannot grow it indefinitely.
+    let mut shared = std::collections::HashMap::<&str, Arc<str>>::new();
+    let mut line_text = |range: Range<usize>| -> Arc<str> {
+        let text = &text[range];
+        if text.len() <= 64 {
+            if let Some(line) = shared.get(text) {
+                return line.clone();
+            }
+            if shared.len() < 512 {
+                let line: Arc<str> = Arc::from(text);
+                shared.insert(text, line.clone());
+                return line;
+            }
+        }
+        Arc::from(text)
+    };
     let mut start = 0;
     let mut bytes = text.bytes().enumerate().peekable();
     while let Some((i, byte)) = bytes.next() {
@@ -1640,11 +1694,11 @@ fn split_lines(text: &str) -> (Lines, Vec<LineEnding>) {
             b'\n' => (LineEnding::Lf, 1),
             _ => continue,
         };
-        lines.push_back(Arc::from(&text[start..i]));
+        lines.push_back(line_text(start..i));
         endings.push(ending);
         start = i + width;
     }
-    lines.push_back(Arc::from(&text[start..]));
+    lines.push_back(line_text(start..text.len()));
     (lines, endings)
 }
 
@@ -1655,6 +1709,36 @@ mod tests {
     fn buf(text: &str) -> Buffer {
         let s = Settings::default();
         Buffer::from_text(text, &s)
+    }
+
+    #[test]
+    fn shared_rows_remain_independent_during_edit_and_undo() {
+        let mut buffer = buf("{\n}\n{\n}\n");
+        assert!(Arc::ptr_eq(&buffer.lines[0], &buffer.lines[2]));
+        buffer.insert("x", 1.0);
+        assert_eq!(buffer.line_text(0), "x{");
+        assert_eq!(buffer.line_text(2), "{");
+        buffer.undo(2.0);
+        assert!(Arc::ptr_eq(&buffer.lines[0], &buffer.lines[2]));
+    }
+
+    #[test]
+    fn mixed_endings_share_snapshots_and_survive_structural_edits() {
+        let mut buffer = buf(&"first\r\nsecond\nthird\r".repeat(100));
+        let original = buffer.as_text(&Settings::default());
+        let endings = buffer.format.mixed_endings.as_ref().unwrap().clone();
+        buffer.insert_transaction("x", 1.0);
+        assert!(endings.ptr_eq(buffer.format.mixed_endings.as_ref().unwrap()));
+        buffer.insert_transaction("\n", 2.0);
+        assert_eq!(endings.len(), 300);
+        assert_eq!(buffer.format.mixed_endings.as_ref().unwrap().len(), 301);
+        buffer.undo(3.0);
+        buffer.undo(4.0);
+        assert_eq!(buffer.as_text(&Settings::default()), original);
+        assert!(endings.ptr_eq(buffer.format.mixed_endings.as_ref().unwrap()));
+        buffer.redo(5.0);
+        buffer.redo(6.0);
+        assert_eq!(buffer.format.mixed_endings.as_ref().unwrap().len(), 301);
     }
 
     #[test]
