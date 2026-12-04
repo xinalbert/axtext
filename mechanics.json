@@ -477,6 +477,13 @@
    "source": "Preferences.sublime-settings:71"
   },
   {
+   "name": "copy and cut selections",
+   "group": "editing",
+   "value": "all nonempty selections in document order, separated by LF",
+   "source": "src/buffer.rs and src/commands.rs",
+   "notes": "Cut deletes the same selections in one undo transaction."
+  },
+  {
    "name": "copy with empty selection",
    "group": "editing",
    "value": true,

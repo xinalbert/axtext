@@ -107,6 +107,8 @@ one remaining editor.
 
 Find highlights matches as you type. Enter goes to the next match, Shift+Enter goes to the previous one, and Escape returns focus to the document. In Replace, Tab moves from Find to the replacement field. Enter in the replacement field replaces the current match and moves to the next. **Replace All** is one undo step. Enable `.*` for regex and use `$1` or `$name` for capture groups in replacement text.
 
+Copy and Cut include all selected ranges in document order, separated by newlines. Cut can be undone in one step.
+
 Alt-click adds or removes a caret. Alt+Shift-drag selects columns across lines. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
 
 ## Syntax highlighting

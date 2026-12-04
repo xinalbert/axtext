@@ -110,6 +110,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Detect indent | true | `Preferences.sublime-settings:121` |
 | Trim trailing whitespace on save | false | `Preferences.sublime-settings:64` |
 | Ensure newline at EOF on save | false | `Preferences.sublime-settings:71` |
+| Copy and cut selections | All nonempty selections are copied in document order, separated by LF. Cut deletes the same selections as one undo transaction. | `src/buffer.rs` and `src/commands.rs` |
 | Copy with empty selection | true (copy whole line) | `Preferences.sublime-settings:208` |
 | Highlight line | true | `Preferences.sublime-settings:268` |
 | Draw white space | `none` | `Preferences.sublime-settings:277` |

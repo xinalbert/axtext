@@ -428,36 +428,39 @@ impl Buffer {
             })
     }
 
-    fn text_in(&self, r: Range<Pt>) -> String {
-        if r.start.line == r.end.line {
-            return self.line_text(r.start.line).chars().skip(r.start.col).take(r.end.col - r.start.col).collect();
+    fn append_range(&self, range: Range<Pt>, text: &mut String) {
+        let first = self.line_text(range.start.line);
+        let start = byte_at_col(first, range.start.col);
+        if range.start.line == range.end.line {
+            text.push_str(&first[start..byte_at_col(first, range.end.col)]);
+            return;
         }
-        let mut s: String = self
-            .line_text(r.start.line)
-            .chars()
-            .skip(r.start.col)
-            .collect();
-        s.push('\n');
-        for l in r.start.line + 1..r.end.line {
-            s.push_str(&self.lines[l]);
-            s.push('\n');
+        text.push_str(&first[start..]);
+        text.push('\n');
+        for line in range.start.line + 1..range.end.line {
+            text.push_str(&self.lines[line]);
+            text.push('\n');
         }
-        s.push_str(
-            &self
-                .line_text(r.end.line)
-                .chars()
-                .take(r.end.col)
-                .collect::<String>(),
-        );
-        s
+        let last = self.line_text(range.end.line);
+        text.push_str(&last[..byte_at_col(last, range.end.col)]);
     }
 
+    fn text_in(&self, range: Range<Pt>) -> String {
+        let mut text = String::new();
+        self.append_range(range, &mut text);
+        text
+    }
+
+    /// Copy all nonempty selections in document order, separated by newlines.
     pub fn selection_text(&self) -> String {
-        let r = self.regions[0].range();
-        if self.regions[0].is_empty() {
-            return String::new();
+        let mut text = String::new();
+        for region in self.regions.iter().filter(|region| !region.is_empty()) {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            self.append_range(region.range(), &mut text);
         }
-        self.text_in(r)
+        text
     }
 
     /// Public replacement of a position range with `with` (may contain newlines).
@@ -474,14 +477,33 @@ impl Buffer {
         let mut replacements = replacements.into_iter().peekable();
         replacements.peek()?;
         self.begin_edit(now_ms, true);
+        let mut edits = Vec::new();
         for (range, text) in replacements {
             let text = normalize_newlines(text.as_ref());
             let end = self.replace(range.clone(), &text);
-            for region in &mut self.regions {
-                region.anchor = move_after_replace(region.anchor, &range, end);
-                region.head = move_after_replace(region.head, &range, end);
-            }
+            edits.push((range, end));
             self.reveal = Some(end);
+        }
+        // Regions and replacements are ordered. Walk their original endpoints
+        // once, including a shared boundary in the replacement to its right.
+        let mut edits = edits.into_iter().rev().peekable();
+        let mut shift = EditOffset::default();
+        let mut map = |point| {
+            while edits.peek().is_some_and(|(range, _)| range.start <= point) {
+                let (range, end) = edits.next().unwrap();
+                shift = EditOffset { before: range.end, after: shift.map(end) };
+            }
+            if point <= shift.before { shift.after } else { shift.map(point) }
+        };
+        for region in &mut self.regions {
+            let range = region.range();
+            let start = map(range.start);
+            let end = map(range.end);
+            *region = if region.anchor > region.head {
+                Region::sel(end, start)
+            } else {
+                Region::sel(start, end)
+            };
         }
         self.normalize();
         self.reveal
@@ -1633,6 +1655,40 @@ mod tests {
     fn buf(text: &str) -> Buffer {
         let s = Settings::default();
         Buffer::from_text(text, &s)
+    }
+
+    #[test]
+    fn batch_replacement_maps_adjacent_ranges_and_directed_selections() {
+        let settings = Settings::default();
+        let mut original = Buffer::from_text("abcdef\nghijkl\nmnopqr", &settings);
+        original.set_regions(vec![
+            Region::sel(Pt::new(0, 3), Pt::new(0, 0)),
+            Region::sel(Pt::new(0, 3), Pt::new(0, 5)),
+            Region::sel(Pt::new(1, 1), Pt::new(2, 2)),
+            Region::caret(Pt::new(2, 4)),
+        ]);
+        let edits = vec![
+            (Pt::new(2, 3)..Pt::new(2, 3), "汉\n字"),
+            (Pt::new(1, 2)..Pt::new(2, 1), ""),
+            (Pt::new(0, 3)..Pt::new(0, 5), "XY"),
+            (Pt::new(0, 1)..Pt::new(0, 3), "long\ntext"),
+        ];
+        let mut expected = original.clone();
+        for (range, text) in &edits {
+            let end = expected.replace(range.clone(), text);
+            for region in &mut expected.regions {
+                region.anchor = move_after_replace(region.anchor, range, end);
+                region.head = move_after_replace(region.head, range, end);
+            }
+        }
+        expected.normalize();
+        let mut actual = original.clone();
+        actual.replace_ranges(edits, 1.0);
+        assert_eq!(actual.as_text(&settings), expected.as_text(&settings));
+        assert_eq!(actual.regions(), expected.regions());
+        actual.undo(2.0);
+        assert_eq!(actual.regions(), original.regions());
+        assert_eq!(actual.as_text(&settings), original.as_text(&settings));
     }
 
     #[test]
