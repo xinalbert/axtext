@@ -151,7 +151,7 @@ fn types(l: Lang) -> &'static [&'static str] {
 }
 
 /// Tokenise one logical line (no `\n` inside).
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub enum LexState {
     #[default]
     Code,
@@ -171,6 +171,11 @@ pub enum LexState {
 }
 
 pub fn advance_state(line: &str, lang: Lang, state: &mut LexState) {
+    if matches!(state, LexState::Code) && !line.contains(['"', '\'', '`'])
+        && !line.contains("/*") && !line.contains("<!--") && !line.contains("<<")
+    {
+        return;
+    }
     let _ = tokenize(line, lang, state);
 }
 

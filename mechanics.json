@@ -547,6 +547,13 @@
    "source": "src/loading.rs BACKGROUND_BYTES"
   },
   {
+   "name": "simplified editor layout",
+   "group": "layout",
+   "value": "estimated text >= 8 MiB, logical lines > 100000, or line bytes > 4096",
+   "source": "src/buffer.rs and src/loading.rs",
+   "notes": "Evaluated when opening and editing. Undo and redo restore the mode of their document version."
+  },
+  {
    "name": "paged file preview threshold",
    "group": "files",
    "value": 1,

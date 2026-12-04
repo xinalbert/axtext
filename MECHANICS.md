@@ -120,6 +120,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | `find_selected_text` | true | `Preferences.sublime-settings:244` |
 | Save | Atomic replacement. Large documents save in the background. A changed file or existing Save As target requires confirmation. | `src/file_io.rs` and `src/commands.rs` |
 | Recovery | Enabled by default. Checkpoint unsaved buffers every 2 seconds. Quit waits for the latest drafts before committing the workspace. New workspaces and drafts store absolute document paths. Launch without file arguments to restore windows, tab order, the active tabs, selections and scroll positions. Closing a tab or window resolves unsaved changes before removing it from the workspace. | `hot_exit` in `src/prefs.rs`, `src/ui/workspace.rs` and `src/session.rs` |
+| Simplified editor layout | Opening or editing enters simplified layout at 8 MiB of estimated text, above 100,000 logical lines, or above 4,096 bytes in a line. Undo and redo restore the layout mode of their document version. | `src/buffer.rs` |
 | Large file opening | Background from 8 MiB. Read-only paged preview from 1 GiB with 1 MiB pages. | `src/loading.rs` and `src/file_io.rs` |
 
 ### 3b. Input method (observed in the executable)

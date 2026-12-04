@@ -70,11 +70,13 @@ struct Snapshot {
     scroll_x: f32,
     format: Format,
     version: u64,
+    fast_layout: bool,
+    estimated_bytes: usize,
 }
 
 pub struct SaveResult {
     stamp: FileStamp,
-    lines: Option<Lines>,
+    lines: Option<(Lines, usize)>,
     format: Format,
     rules: crate::editorconfig::Rules,
 }
@@ -89,6 +91,7 @@ pub struct Buffer {
     pub scroll_x: f32,
     pub dirty: bool,
     pub lang: Lang,
+    pub(crate) lex_cache: std::cell::RefCell<crate::code::LexCache>,
     pub tab_size: usize,
     indent_size: usize,
     pub translate_tabs_to_spaces: bool,
@@ -110,6 +113,9 @@ pub struct Buffer {
     estimated_bytes: usize,
 }
 
+const FAST_LAYOUT_LINES: usize = 100_000;
+const FAST_LAYOUT_LINE_BYTES: usize = 4096;
+
 impl Buffer {
     fn with_lines(lines: Lines) -> Self {
         Self {
@@ -120,6 +126,7 @@ impl Buffer {
             scroll_x: 0.0,
             dirty: false,
             lang: Lang::Plain,
+            lex_cache: Default::default(),
             tab_size: 0,
             indent_size: 0,
             translate_tabs_to_spaces: false,
@@ -161,8 +168,8 @@ impl Buffer {
             .unwrap_or_else(|| LineEnding::from_setting(&settings.default_line_ending));
         let mixed_endings = endings.iter().any(|end| *end != first).then_some(endings);
         let fast_layout = text.len() >= crate::loading::BACKGROUND_BYTES as usize
-            || lines.len() > 100_000
-            || lines.iter().any(|line| line.len() > 4096);
+            || lines.len() > FAST_LAYOUT_LINES
+            || lines.iter().any(|line| line.len() > FAST_LAYOUT_LINE_BYTES);
         let mut b = Self::with_lines(lines);
         b.fast_layout = fast_layout;
         b.estimated_bytes = text.len();
@@ -513,19 +520,40 @@ impl Buffer {
         if let Some(endings) = &mut self.format.mixed_endings {
             endings.remove(separator);
         }
-        self.lines.remove(line)
+        let removed = self.lines.remove(line);
+        self.estimated_bytes = self.estimated_bytes.saturating_sub(removed.len() + 1);
+        removed
+    }
+
+    fn set_line(&mut self, index: usize, text: Arc<str>) {
+        let len = text.len();
+        let old = self.lines.set(index, text);
+        self.update_size(old.len(), len, len);
+    }
+
+    fn update_size(&mut self, removed: usize, added: usize, longest_added: usize) {
+        self.estimated_bytes = self.estimated_bytes.saturating_add(added).saturating_sub(removed);
+        self.fast_layout |= self.large_document() || longest_added > FAST_LAYOUT_LINE_BYTES;
     }
 
     fn splice_lines(&mut self, range: Range<usize>, lines: impl IntoIterator<Item = Arc<str>>) {
         let tail = self.lines.split_off(range.end);
-        self.lines.truncate(range.start);
-        self.lines.extend(lines);
+        let removed = self.lines.split_off(range.start);
+        let removed_bytes = removed.iter().map(|line| line.len() + 1).sum();
+        let mut added_bytes = 0;
+        let mut longest = 0;
+        for line in lines {
+            added_bytes += line.len() + 1;
+            longest = longest.max(line.len());
+            self.lines.push_back(line);
+        }
         self.lines.append(tail);
+        self.update_size(removed_bytes, added_bytes, longest);
     }
 
     fn replace(&mut self, r: Range<Pt>, with: &str) -> Pt {
         let pieces: Vec<&str> = with.split('\n').collect();
-        self.estimated_bytes = self.estimated_bytes.saturating_add(with.len());
+
         if pieces.len() - 1 != r.end.line - r.start.line {
             if let Some(endings) = &mut self.format.mixed_endings {
                 endings.splice(
@@ -543,9 +571,8 @@ impl Buffer {
             line.push_str(head);
             line.push_str(pieces[0]);
             line.push_str(tail);
-            self.fast_layout |= line.len() > 4096;
             if r.start.line == r.end.line {
-                self.lines.set(r.start.line, Arc::from(line));
+                self.set_line(r.start.line, Arc::from(line));
             } else {
                 self.splice_lines(r.start.line..r.end.line + 1, [Arc::from(line)]);
             }
@@ -559,7 +586,6 @@ impl Buffer {
             }
             let last = format!("{}{tail}", pieces[pieces.len() - 1]);
             new_lines.push(Arc::from(last));
-            self.fast_layout |= new_lines.iter().any(|text: &Arc<str>| text.len() > 4096);
             self.splice_lines(r.start.line..r.end.line + 1, new_lines);
             Pt::new(
                 r.start.line + pieces.len() - 1,
@@ -578,6 +604,8 @@ impl Buffer {
             scroll_x: self.scroll_x,
             format: self.format.clone(),
             version: self.version,
+            fast_layout: self.fast_layout,
+            estimated_bytes: self.estimated_bytes,
         }
     }
 
@@ -624,6 +652,8 @@ impl Buffer {
     fn restore(&mut self, s: Snapshot) {
         self.revision = self.revision.wrapping_add(1);
         self.lines = s.lines;
+        self.fast_layout = s.fast_layout;
+        self.estimated_bytes = s.estimated_bytes;
         self.regions = s.regions;
         self.scroll_y = s.scroll;
         self.scroll_x = s.scroll_x;
@@ -709,8 +739,7 @@ impl Buffer {
         self.normalize();
     }
 
-    /// Insert `text` at every caret, replacing selections (back to front so
-    /// earlier offsets stay valid).
+    /// Insert `text` at every caret, replacing selections in document order.
     pub fn insert(&mut self, text: &str, now_ms: f64) {
         self.insert_inner(text, now_ms, false);
     }
@@ -731,9 +760,8 @@ impl Buffer {
             self.insert(text, now_ms);
             return;
         }
-        let regions = self.regions.clone();
-        let mut operations = Vec::with_capacity(regions.len());
-        for region in regions.iter().rev() {
+        let mut operations = Vec::with_capacity(self.regions.len());
+        for region in &self.regions {
             let range = region.range();
             let next = self.char_at(range.start);
             let skip =
@@ -756,22 +784,20 @@ impl Buffer {
         if operations.iter().any(|(_, value, _)| value.is_some()) {
             self.begin_edit(now_ms, true);
         }
-        let mut output: Vec<Region> = Vec::with_capacity(regions.len());
+        let mut shift = EditOffset::default();
+        self.regions.clear();
         for (range, value, pair) in operations {
-            let mut caret = Pt::new(range.start.line, range.start.col + 1);
+            let start = shift.map(range.start);
+            let mut caret = Pt::new(start.line, start.col + 1);
             if let Some(value) = value {
-                let end = self.replace(range.clone(), &value);
-                for region in &mut output {
-                    region.anchor = move_after_replace(region.anchor, &range, end);
-                    region.head = move_after_replace(region.head, &range, end);
-                }
+                let end = self.replace(start..shift.map(range.end), &value);
+                shift = EditOffset { before: range.end, after: end };
                 if !pair {
                     caret = end;
                 }
             }
-            output.push(Region::caret(caret));
+            self.regions.push(Region::caret(caret));
         }
-        self.regions = output;
         self.normalize();
     }
 
@@ -779,18 +805,13 @@ impl Buffer {
         let text = normalize_newlines(text);
         let text = text.as_ref();
         self.begin_edit(now_ms, separate);
-        let mut regs: Vec<Region> = Vec::with_capacity(self.regions.len());
-        let current: Vec<Region> = self.regions.clone();
-        for r in current.iter().rev() {
-            let range = r.range();
-            let end = self.replace(range.clone(), text);
-            for region in &mut regs {
-                *region = Region::caret(move_after_replace(region.head, &range, end));
-            }
-            regs.push(Region::caret(end));
+        let mut shift = EditOffset::default();
+        for region in std::mem::take(&mut self.regions) {
+            let range = region.range();
+            let end = self.replace(shift.map(range.start)..shift.map(range.end), text);
+            shift = EditOffset { before: range.end, after: end };
+            self.regions.push(Region::caret(end));
         }
-        regs.reverse();
-        self.regions = regs;
         self.normalize();
     }
 
@@ -1029,7 +1050,7 @@ impl Buffer {
         lines.sort_unstable();
         for &l in lines.iter().rev() {
             if self.lines.len() == 1 {
-                self.lines.set(0, Arc::from(""));
+                self.set_line(0, Arc::from(""));
             } else {
                 self.remove_line(l, l.min(self.lines.len() - 2));
             }
@@ -1095,8 +1116,7 @@ impl Buffer {
                 && !self.line_text(l).ends_with(' ')
                 && !self.line_text(l).chars().last().map(|c| matches!(c, '-' | '(' | ',' | '[')).unwrap_or(true);
             let sep = if need_space { " " } else { "" };
-            self.lines
-                .set(l, Arc::from(format!("{}{sep}{add}", self.lines[l])));
+            self.set_line(l, Arc::from(format!("{}{sep}{add}", self.lines[l])));
             moved.push((l, -1));
             let _ = cur_len;
         }
@@ -1241,7 +1261,7 @@ impl Buffer {
                     .unwrap_or(t)
                     .strip_prefix(' ')
                     .unwrap_or(t);
-                self.lines.set(
+                self.set_line(
                     l,
                     Arc::from(format!("{}{rest}", &text[..text.len() - t.len()])),
                 );
@@ -1249,7 +1269,7 @@ impl Buffer {
                 // leave blank lines alone
             } else {
                 let indent_len = text.len() - text.trim_start().len();
-                self.lines.set(
+                self.set_line(
                     l,
                     Arc::from(format!(
                         "{}{} {}",
@@ -1390,8 +1410,12 @@ impl Buffer {
         if self.background_save {
             return true;
         }
+        self.large_document()
+    }
+
+    fn large_document(&self) -> bool {
         self.estimated_bytes >= crate::loading::BACKGROUND_BYTES as usize
-            || self.lines.len() > 100_000
+            || self.lines.len() > FAST_LAYOUT_LINES
     }
 
     fn render_text(&self, format: &Format, trim: bool, final_newline: bool) -> String {
@@ -1446,7 +1470,7 @@ impl Buffer {
             if format.mixed_endings.is_some() {
                 format.mixed_endings = Some(endings);
             }
-            lines
+            (lines, text.len())
         });
         let stamp = file_io::atomic_write(path, expected, |writer| {
             file_io::encode(&text, &format, writer)
@@ -1462,8 +1486,10 @@ impl Buffer {
     pub fn commit_save(&mut self, path: &std::path::Path, result: SaveResult, now_ms: f64) {
         if result.lines.is_some() || result.format != self.format {
             self.begin_edit(now_ms, true);
-            if let Some(lines) = result.lines {
+            if let Some((lines, bytes)) = result.lines {
                 self.lines = lines;
+                self.estimated_bytes = bytes;
+                self.fast_layout |= self.large_document();
                 self.normalize();
             }
             self.format = result.format;
@@ -1543,6 +1569,23 @@ pub fn leading_width(line: &str, tab_size: usize) -> usize {
     w
 }
 
+/// Maps positions in the unedited suffix after applying a batch in document order.
+#[derive(Default)]
+struct EditOffset {
+    before: Pt,
+    after: Pt,
+}
+
+impl EditOffset {
+    fn map(&self, point: Pt) -> Pt {
+        if point.line == self.before.line {
+            Pt::new(self.after.line, self.after.col + (point.col - self.before.col))
+        } else {
+            Pt::new(self.after.line + (point.line - self.before.line), point.col)
+        }
+    }
+}
+
 fn move_after_replace(p: Pt, old: &Range<Pt>, end: Pt) -> Pt {
     if p < old.start {
         p
@@ -1590,6 +1633,38 @@ mod tests {
     fn buf(text: &str) -> Buffer {
         let s = Settings::default();
         Buffer::from_text(text, &s)
+    }
+
+    #[test]
+    fn ordered_multicaret_paste_preserves_suffix_positions_and_history() {
+        let settings = Settings::default();
+        let mut b = Buffer::from_text("ab中cd\nefgh\nijkl", &settings);
+        let regions = vec![
+            Region::sel(Pt::new(0, 3), Pt::new(0, 1)),
+            Region::sel(Pt::new(0, 4), Pt::new(1, 2)),
+            Region::caret(Pt::new(1, 3)),
+            Region::caret(Pt::new(2, 1)),
+        ];
+        b.set_regions(regions.clone());
+        b.insert_transaction("字\r\n!", 1.0);
+        assert_eq!(b.as_text(&settings), "a字\n!c字\n!g字\n!h\ni字\n!jkl");
+        assert_eq!(b.regions(), [1, 2, 3, 5].map(|line| Region::caret(Pt::new(line, 1))));
+        b.undo(2.0);
+        assert_eq!(b.as_text(&settings), "ab中cd\nefgh\nijkl");
+        assert_eq!(b.regions(), &regions);
+    }
+
+    #[test]
+    fn large_short_line_paste_uses_the_same_layout_as_open_and_supports_undo() {
+        let settings = Settings::default();
+        let sample = "r\n".repeat(140_000);
+        let mut b = Buffer::untitled(&settings);
+        b.insert(&sample, 1.0);
+        assert!(b.fast_layout && Buffer::from_text(&sample, &settings).fast_layout);
+        b.undo(2.0);
+        assert!(!b.fast_layout);
+        b.redo(3.0);
+        assert!(b.fast_layout);
     }
 
     #[test]

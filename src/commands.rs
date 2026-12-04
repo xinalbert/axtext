@@ -1241,9 +1241,7 @@ impl App {
             return Vec::new();
         };
         let mut out = Vec::new();
-        let mut state = crate::syntax::LexState::default();
         for (i, line) in b.lines().iter().enumerate() {
-            let _ = crate::syntax::tokenize(line, b.lang, &mut state);
             let t = line.trim_end();
             if t.is_empty() || t.chars().count() > 120 {
                 continue;

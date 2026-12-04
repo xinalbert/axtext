@@ -24,28 +24,76 @@ pub fn bracket_pair(buffer: &Buffer, caret: Pt) -> Option<[Pt; 2]> {
     } else {
         return None;
     };
-    let mut state = LexState::default();
-    let mut stack = Vec::new();
-    for (line, text) in buffer.lines().iter().enumerate() {
-        let tokens = syntax::tokenize(text, buffer.lang, &mut state);
-        for (col, ch) in text.chars().enumerate() {
-            if !"()[]{}".contains(ch) || syntax::protected(&tokens, col) {
-                continue;
-            }
-            let point = Pt::new(line, col);
-            if let Some(closer) = closing(ch) {
-                stack.push((point, closer));
-            } else if stack.last().is_some_and(|&(_, closer)| closer == ch) {
-                if let Some((open, _)) = stack.pop() {
-                    if point == target || open == target {
-                        return Some([open, point]);
-                    }
+    let forward = closing(buffer.char_at(target)?).is_some();
+    let mut expected = Vec::new();
+    let mut block = target.line / LEX_BLOCK;
+    loop {
+        let start = block * LEX_BLOCK;
+        let first = if forward {
+            start.max(target.line)
+        } else {
+            start
+        };
+        let last = (start + LEX_BLOCK).min(buffer.lines().len());
+        let last = if forward {
+            last
+        } else {
+            last.min(target.line + 1)
+        };
+        let mut state = state_at(buffer, first);
+        let mut brackets = Vec::new();
+        for line in first..last {
+            let text = buffer.line_text(line);
+            let tokens = syntax::tokenize(text, buffer.lang, &mut state);
+            for (col, ch) in text.chars().enumerate() {
+                let point = Pt::new(line, col);
+                if !"()[]{}".contains(ch)
+                    || (forward && point < target)
+                    || (!forward && point > target)
+                {
+                    continue;
                 }
-            } else {
-                stack.clear();
+                if !syntax::protected(&tokens, col) {
+                    brackets.push((point, ch));
+                } else if point == target {
+                    return None;
+                }
             }
         }
-        if line >= target.line && stack.iter().all(|&(open, _)| open != target) {
+        if !forward {
+            brackets.reverse();
+        }
+        for (point, ch) in brackets {
+            let mate = if forward {
+                closing(ch)
+            } else {
+                match ch {
+                    ')' => Some('('),
+                    ']' => Some('['),
+                    '}' => Some('{'),
+                    _ => None,
+                }
+            };
+            if let Some(mate) = mate {
+                expected.push(mate);
+            } else if expected.pop() != Some(ch) {
+                return None;
+            } else if expected.is_empty() {
+                return Some(if forward {
+                    [target, point]
+                } else {
+                    [point, target]
+                });
+            }
+        }
+        if forward {
+            if last == buffer.lines().len() {
+                break;
+            }
+            block += 1;
+        } else if let Some(previous) = block.checked_sub(1) {
+            block = previous;
+        } else {
             break;
         }
     }
@@ -181,10 +229,43 @@ pub fn in_code(buffer: &Buffer, point: Pt) -> bool {
                     .is_some_and(|token| token.scope == Scope::Comment && token.end == point.col)))
 }
 
+const LEX_BLOCK: usize = 128;
+
+/// Lexical state at the start of each completed block. Persistent vector leaves
+/// let unrelated edits reuse the common prefix, including after undo and redo.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct LexCache {
+    lines: crate::buffer::Lines,
+    lang: Lang,
+    ends: Vec<LexState>,
+}
+
 fn state_at(buffer: &Buffer, line: usize) -> LexState {
-    let mut state = LexState::default();
-    for text in buffer.lines().iter().take(line) {
-        syntax::advance_state(text, buffer.lang, &mut state);
+    let mut cache = buffer.lex_cache.borrow_mut();
+    if cache.lang != buffer.lang {
+        cache.ends.clear();
+        cache.lang = buffer.lang;
+    }
+    if !cache.lines.ptr_eq(buffer.lines()) {
+        let prefix = cache
+            .lines
+            .leaves()
+            .zip(buffer.lines().leaves())
+            .take_while(|(old, new)| std::ptr::eq(*old, *new))
+            .map(|(leaf, _)| leaf.len())
+            .sum::<usize>();
+        cache.ends.truncate(prefix / LEX_BLOCK);
+        cache.lines = buffer.lines().clone();
+    }
+    let blocks = (line / LEX_BLOCK).min(cache.ends.len());
+    let mut state = blocks
+        .checked_sub(1)
+        .map_or_else(LexState::default, |i| cache.ends[i].clone());
+    for index in blocks * LEX_BLOCK..line {
+        syntax::advance_state(buffer.line_text(index), buffer.lang, &mut state);
+        if (index + 1) % LEX_BLOCK == 0 {
+            cache.ends.push(state.clone());
+        }
     }
     state
 }
@@ -193,6 +274,31 @@ fn state_at(buffer: &Buffer, line: usize) -> LexState {
 mod tests {
     use super::*;
     use crate::prefs::Settings;
+
+    #[test]
+    fn bracket_cache_tracks_preceding_edits_undo_and_language() {
+        let mut b = Buffer::from_text(
+            &format!("{}(\n[ ]\n)", "let x = 1;\n".repeat(260)),
+            &Settings::default(),
+        );
+        b.lang = Lang::Rust;
+        let open = Pt::new(260, 0);
+        let close = Pt::new(262, 0);
+        for point in [open, close] {
+            assert_eq!(bracket_pair(&b, point), Some([open, close]));
+        }
+        b.insert("/*", 1.0);
+        assert_eq!(bracket_pair(&b, close), None);
+        b.lang = Lang::Python;
+        assert_eq!(bracket_pair(&b, close), Some([open, close]));
+        b.lang = Lang::Rust;
+        b.undo(2.0);
+        assert_eq!(bracket_pair(&b, close), Some([open, close]));
+        b.set_single_caret(Pt::new(261, 1));
+        b.insert("}", 3.0);
+        assert_eq!(bracket_pair(&b, open), None);
+        assert_eq!(bracket_pair(&b, close), None);
+    }
 
     #[test]
     fn rust_pairs_and_folds_ignore_multiline_literals_and_comments() {
