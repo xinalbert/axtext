@@ -466,3 +466,22 @@ fn relative_documents_survive_a_different_launch_directory() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
+
+#[test]
+fn quick_open_and_sidebar_reflect_directory_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], Some(root.to_owned()), None);
+    fs::write(root.join("new.txt"), "created externally").unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join(".hidden"), "").unwrap();
+    app.open_path(&root.join("new.txt"), &ctx);
+    assert_eq!(app.side_rows.iter().skip(1).map(|row| row.label.as_str()).collect::<Vec<_>>(), ["sub", "new.txt"]);
+    let items = app.file_items();
+    assert_eq!(items.iter().filter(|item| item.label == "new.txt").count(), 1);
+    assert_eq!(items.len(), 2);
+    fs::remove_file(root.join("new.txt")).unwrap();
+    app.refresh_changed_directories();
+    assert_eq!(app.side_rows.len(), 2);
+}

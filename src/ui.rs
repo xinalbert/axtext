@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod directories;
 mod files;
 mod settings_page;
 pub(crate) mod split;
@@ -388,6 +389,7 @@ pub struct App {
     pub side_open: bool,
     pub side_width: f32,
     pub side_rows: Vec<SideRow>,
+    sidebar_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub side_open_dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     pub panel_open: bool,
     pub panel: PanelKind,
@@ -500,6 +502,7 @@ impl App {
             side_width: theme::SIDEBAR_DEFAULT_WIDTH,
             side_open_dirs,
             side_rows: Vec::new(),
+            sidebar_stamps: Vec::new(),
             panel_open,
             panel: PanelKind::Find,
             prompt: Prompt::None,

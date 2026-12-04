@@ -333,7 +333,7 @@ impl App {
                     self.set_status(&self.locale.with("status-open-file", [("name", file_name(&load.path).into())]));
                     if restored {
                         self.layout_dirty = true;
-                        self.refresh_side();
+                        self.refresh_changed_directories();
                         ctx.request_repaint();
                     } else {
                         self.after_edit(ctx);
@@ -405,7 +405,7 @@ impl App {
             self.cur -= 1;
         }
         self.cur = self.cur.min(self.tabs.len() - 1);
-        self.refresh_side();
+        self.refresh_changed_directories();
         self.after_edit(ctx);
         self.focus_editor(ctx);
     }
@@ -495,7 +495,7 @@ impl App {
         if self.recent.len() > 80 {
             self.recent.truncate(80);
         }
-        self.refresh_side();
+        self.refresh_changed_directories();
     }
 
     pub(crate) fn save_current(&mut self, ctx: &egui::Context) {
