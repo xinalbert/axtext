@@ -337,7 +337,7 @@ pub enum Prompt {
 #[derive(Clone)]
 pub struct SideRow {
     pub label: String,
-    pub path: Option<PathBuf>,
+    pub path: PathBuf,
     pub depth: usize,
     pub dir: bool,
     pub open: bool,
@@ -1693,7 +1693,7 @@ mod component_tests {
         let mut app = App::new(settings, &[], None, None);
         app.side_rows.push(SideRow {
             label: "long-file-name-".repeat(32),
-            path: None,
+            path: PathBuf::from("long-file-name"),
             depth: 0,
             dir: false,
             open: false,
@@ -1733,6 +1733,39 @@ mod component_tests {
         frame(&mut app, &ctx, vec![]);
         assert_eq!(app.reg.status, status);
         assert_eq!(app.reg.side.width(), resized_width);
+    }
+
+    #[test]
+    fn sidebar_expands_children_in_place_and_opens_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let folder = root.join("src");
+        let nested = folder.join("lib");
+        let document = nested.join("text.rs");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(&document, "sample").unwrap();
+        std::fs::write(root.join("README.md"), "readme").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], Some(root.to_path_buf()), None);
+
+        app.side_click(0, &ctx);
+        app.side_click(1, &ctx);
+        let rows: Vec<_> = app
+            .side_rows
+            .iter()
+            .map(|row| (row.label.as_str(), row.depth))
+            .collect();
+        assert_eq!(rows, [("src", 0), ("lib", 1), ("text.rs", 2), ("README.md", 0)]);
+
+        app.side_click(2, &ctx);
+        assert_eq!(app.buf().unwrap().path.as_deref(), Some(document.as_path()));
+        assert_eq!(app.side_rows.len(), 4);
+        assert_eq!(app.side_rows[2].path, document);
+
+        app.side_click(0, &ctx);
+        assert_eq!(app.side_rows.len(), 2);
+        assert_eq!(app.side_rows[1].label, "README.md");
+        assert_eq!(app.buf().unwrap().path.as_deref(), Some(document.as_path()));
     }
 
     #[test]

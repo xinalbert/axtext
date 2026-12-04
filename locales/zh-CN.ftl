@@ -111,7 +111,6 @@ syntax-automatic = 自动识别
 syntax-plain = 纯文本
 sidebar = 侧栏
 untitled = 未命名
-open-files = 打开的文件
 status-saving = 正在保存…
 status-opening = 正在打开…取消
 status-changed = 磁盘文件已修改

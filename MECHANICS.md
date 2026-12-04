@@ -76,13 +76,13 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Interface language | Follow the system preference at startup. English (US) and Simplified Chinese can be selected explicitly. Missing messages use English. | `src/i18n.rs` and `src/prefs.rs` |
 | macOS window controls | AppKit buttons centered in the tab bar. The leading inset follows the measured button group width and is removed in fullscreen. | `src/ui.rs` and `src/view.rs` |
 | macOS window drag area | At least 64 egui points of blank space before the Sidebar button, with the remaining empty tab-bar space included. Tabs and buttons keep their own pointer handling. | `TITLE_DRAG_WIDTH` in `src/theme.rs` and `src/view.rs` |
-| Tab and sidebar appearance | The active tab has rounded top corners and the editor background at its lower edge. The current sidebar file has a thin outline. Keyboard focus uses the accent color. | `src/view.rs` and `axeguiponent::TabBar::connected` |
+| Tab and sidebar appearance | The active tab has rounded top corners and the editor background at its lower edge. In the sidebar tree, open files use a subtle background and the active file uses a stronger one. Keyboard focus uses an accent outline. | `src/view.rs`, `src/view/sidebar.rs` and `axeguiponent::TabBar::connected` |
 | Tab left/right inner margin | 12 px | `Default.sublime-theme:578` |
 | Tab minimum width | 48 px | binary `register_tabset_control_initializer` `0x1003d0c8c` → defaults `f100=48`, `f104=0` (overlap), `f108=0` (=auto) |
 | Tab horizontal padding | 20 px | `edit_window::apply_settings` `0x1003120b4` @ `0x1003134a4`: `mov w8, #20; str w8, [x19, #104]` (the value read from `tab_width`) |
 | `tab_overdraw` | true | `Preferences.sublime-settings:175` |
-| Side bar row padding | `[16, 3, 4, 3]` (left, top, right, bottom) | `Default.sublime-theme:216` |
-| Sidebar width (axtext) | Initial width is 240 egui points. Drag the right edge to resize between 120 and 480 points, capped at 60% of the window width. | Estimated axtext layout values in `src/theme.rs` and `src/view.rs` |
+| Sidebar tree rows (axtext) | 24 egui points high with 12 points of indentation per folder level, reduced when the sidebar is narrow. | `src/theme.rs` and `src/view/sidebar.rs` |
+| Sidebar width (axtext) | Initial width is 240 egui points. Drag the right edge to resize between 120 and 480 points, capped at 60% of the window width. | Estimated axtext layout values in `src/theme.rs` and `src/view/sidebar.rs` |
 | Status bar placement (axtext) | Spans the window below the sidebar and editor. | `src/view.rs` |
 | Status bar content margin | `[8, 0, 8, 0]` | `Default.sublime-theme:2411` |
 | Panel row padding | `[16, 2, 4, 2]` | `Default.sublime-theme:226` |

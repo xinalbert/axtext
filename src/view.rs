@@ -11,6 +11,7 @@
 //! `MECHANICS.md` with how it was measured.
 
 pub(crate) mod dialog;
+mod sidebar;
 
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, OverlayMode, PanelKind};
@@ -69,7 +70,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
         app.draw_settings_toolbar(ui);
     } else {
         status_bar(app, ui, &ctx);
-        side_bar(app, ui, &ctx);
+        sidebar::show(app, ui, &ctx);
     }
     bottom_panel(app, ui, &ctx);
     prompt_line(app, ui, &ctx);
@@ -124,18 +125,14 @@ fn mono(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Monospace)
 }
 
-fn outline_button(ui: &egui::Ui, response: &egui::Response, selected: bool, pal: Palette) {
-    let color = if response.has_focus() {
-        pal.caret
-    } else if selected {
-        theme::blend(pal.side_bar_fg, 0.35, pal.side_bar_bg)
-    } else {
+fn outline_focused_button(ui: &egui::Ui, response: &egui::Response, pal: Palette) {
+    if !response.has_focus() {
         return;
-    };
+    }
     ui.painter().rect_stroke(
         response.rect,
         4.0,
-        Stroke::new(1.0, color),
+        Stroke::new(1.0, pal.caret),
         StrokeKind::Inside,
     );
 }
@@ -233,7 +230,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                             .corner_radius(4)
                             .small(),
                     );
-                    outline_button(ui, &button, false, pal);
+                    outline_focused_button(ui, &button, pal);
                     let left = button.rect.left();
                     if drag_width > 0.0 {
                         // The right side is laid out first, so the tab list shrinks before this gap.
@@ -290,76 +287,6 @@ fn traffic_lights_space(_app: &App, _ctx: &egui::Context) -> f32 {
         return _app.traffic_lights_width / _ctx.zoom_factor();
     }
     0.0
-}
-
-// ----------------------------------------------------------------- side bar
-
-fn side_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    if !app.side_open {
-        return;
-    }
-    let pal = app.pal;
-    let rows = app.side_rows.clone();
-    let current = app.buf().and_then(|b| b.path.clone());
-    let small = mono(theme::UI_FONT_SM);
-
-    let frame = Frame::new()
-        .fill(pal.side_bar_bg)
-        .inner_margin(Margin::symmetric(4, 0));
-    let max_width =
-        (ui.available_width() * theme::SIDEBAR_MAX_FRACTION).min(theme::SIDEBAR_MAX_WIDTH);
-    let ir = egui::Panel::left("side")
-        .default_size(app.side_width)
-        .size_range(theme::SIDEBAR_MIN_WIDTH.min(max_width)..=max_width)
-        .show_separator_line(false)
-        .frame(frame)
-        .show(ui, |ui| {
-            ScrollArea::vertical()
-                .id_salt("side_tree")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let row_h = 2.0 * theme::SIDEBAR_ROW_PAD_T + ctx.fonts_mut(|f| f.row_height(&small));
-                    for (idx, row) in rows.iter().enumerate() {
-                        let text = format!(
-                            "{}{}{}",
-                            "  ".repeat(row.depth),
-                            if row.dir {
-                                if row.open {
-                                    "- "
-                                } else {
-                                    "+ "
-                                }
-                            } else {
-                                "  "
-                            },
-                            row.label
-                        );
-                        let active = !row.dir
-                            && match (&current, &row.path) {
-                                (Some(a), Some(b)) => a == b,
-                                _ => false,
-                            };
-                        let wt = RichText::new(text).font(small.clone()).color(pal.side_bar_fg);
-                        let rect = Rect::from_min_size(
-                            ui.cursor().min,
-                            Vec2::new(ui.available_width(), row_h),
-                        );
-                        let btn = egui::Button::new(wt)
-                            .truncate()
-                            .selected(active)
-                            .frame_when_inactive(active)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(4);
-                        let r = ui.put(rect, btn);
-                        outline_button(ui, &r, active, pal);
-                        if r.clicked() {
-                            app.side_click(idx, ctx);
-                        }
-                    }
-                });
-        });
-    app.reg.side = ir.response.rect;
-    app.side_width = ir.response.rect.width();
 }
 
 // --------------------------------------------------------------- status bar

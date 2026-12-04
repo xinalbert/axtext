@@ -136,8 +136,8 @@
   {
    "name": "tab and sidebar appearance",
    "group": "layout",
-   "value": "Use rounded top corners and the editor background for the active tab, with an outline for the current sidebar file and accent outlines for keyboard focus",
-   "source": "src/view.rs and axeguiponent::TabBar::connected"
+   "value": "Use rounded top corners and the editor background for the active tab. In the sidebar tree, open files use a subtle background and the active file uses a stronger one. Keyboard focus uses an accent outline.",
+   "source": "src/view.rs, src/view/sidebar.rs and axeguiponent::TabBar::connected"
   },
   {
    "name": "tab inner margin",
@@ -175,11 +175,11 @@
    "source": "mach-o .rdata 0x1005db1a8 property slot 104"
   },
   {
-   "name": "side bar row padding",
+   "name": "sidebar tree rows",
    "group": "layout",
-   "value": "16, 3, 4, 3",
-   "unit": "px ltrb",
-   "source": "Default.sublime-theme:216"
+   "value": {"height": 24, "indent_per_level": 12},
+   "unit": "egui points",
+   "source": "src/theme.rs and src/view/sidebar.rs"
   },
   {
    "name": "sidebar width",
@@ -187,7 +187,7 @@
    "value": {"default": 240, "min": 120, "max": 480, "max_window_fraction": 0.6},
    "unit": "egui points, except the window fraction",
    "estimated": true,
-   "source": "src/theme.rs and src/view.rs"
+   "source": "src/theme.rs and src/view/sidebar.rs"
   },
   {
    "name": "status bar placement",

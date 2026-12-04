@@ -82,6 +82,9 @@ Settings opens the same editor with a left and right pane.
 
 ## Files and recovery
 
+- Use **File → Open Folder…** to browse a directory in the sidebar. Expand
+  folders in place, or hover over a name to see its full path. In the tree,
+  open files have a subtle background and the active file has a stronger one.
 - Use **File → Open** or pass a path on the command line. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
 - On macOS, Windows and X11, drop files from the file manager into an editor
   window to open them there. A file already open in that window switches to

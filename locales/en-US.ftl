@@ -113,7 +113,6 @@ syntax-automatic = Automatic
 syntax-plain = Plain Text
 sidebar = Sidebar
 untitled = untitled
-open-files = OPEN FILES
 status-saving = Saving…
 status-opening = Opening… Cancel
 status-changed = Changed on disk

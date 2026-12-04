@@ -177,10 +177,10 @@ impl App {
         }
         match Buffer::open(path, &self.settings, encoding) {
             Ok(buf) => {
-                self.remember(path);
                 let reveal = buf.reveal;
                 self.tabs.push(Tab::new(buf));
                 self.cur = self.tabs.len() - 1;
+                self.remember(path);
                 if let Some(p) = reveal {
                     self.goto_line(p.line);
                 }
