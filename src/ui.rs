@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 
 mod directories;
 mod files;
+#[cfg(test)]
+mod performance_tests;
 mod settings_page;
 pub(crate) mod split;
 pub mod workspace;
