@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 
 mod directories;
 mod files;
+#[cfg(all(test, target_os = "macos"))]
+mod memory_tests;
 #[cfg(test)]
 mod performance_tests;
 #[cfg(test)]

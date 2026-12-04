@@ -31,7 +31,7 @@
 | `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`replace_current` | 编辑、查找和命令面板 |
 | `src/ui/directories.rs` | 快速打开与侧栏目录枚举 | `file_items`、`refresh_side`、`refresh_changed_directories` | 排序与过滤、目录变化检测、符号链接 |
 | `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、批量加载标签及后台结果校验 |
-| `src/buffer.rs` | 文本、选择和历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、编辑事务、缓冲区内联测试 |
+| `src/buffer.rs` | 文本、选择和共享历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、重复短行共享、编辑事务、缓冲区内联测试 |
 | `src/view.rs`、`src/paint.rs` | 窗口布局及文本排版 | `status_bar`、`editor`、`paint_text`、`Doc::sync` | 滚动、折行、命中测试、缩略图和状态栏 |
 | `src/accessibility.rs` | 编辑器正文的无障碍表示 | `DocumentText::update`、`DocumentText::selection` | AccessKit 文本、屏幕坐标、选区和文档版本校验 |
 | `src/grammars.rs`、`src/grammars/highlight.rs` | 语法文件注册、识别与增量高亮 | `Catalog`、`Highlight` | 文件关联、引用和注入、跨行状态、主题配色 |
@@ -60,4 +60,4 @@
 
 ## 最后更新时间
 
-- 2026-12-04 16:50 +0800
+- 2026-12-04 17:35 +0800
