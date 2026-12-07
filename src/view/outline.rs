@@ -69,8 +69,8 @@ pub(super) fn show(
         child.label(RichText::new(locale.text("outline-empty")).color(pal.text_dim));
     }
     let caret_y = tab.doc.y_of(tab.buf.head().line);
-    let reference_line = if caret_y >= tab.buf.scroll_y && caret_y < tab.buf.scroll_y + view_height
-    {
+    let caret_visible = caret_y >= tab.buf.scroll_y && caret_y < tab.buf.scroll_y + view_height;
+    let reference_line = if caret_visible {
         tab.buf.head().line
     } else {
         tab.doc.line_at_y(tab.buf.scroll_y + view_height * 0.25)
@@ -81,22 +81,30 @@ pub(super) fn show(
         .iter()
         .enumerate()
         .filter(|(_, block)| {
-            block.start.line <= reference_line
-                && reference_line <= block.end.line
-                && (brackets || block.kind.named())
+            (brackets || block.kind.named())
+                && if !block.kind.named() && caret_visible {
+                    block.contains(tab.buf.head())
+                } else {
+                    block.start.line <= reference_line && reference_line <= block.end.line
+                }
         })
         .max_by_key(|(_, block)| block.start)
         .map(|(index, _)| index)
         .or_else(|| {
             let first = tab.doc.line_at_y(tab.buf.scroll_y);
             let last = tab.doc.line_at_y(tab.buf.scroll_y + view_height);
-            tab.outline.items.iter().enumerate().find_map(|(index, block)| {
-                (block.start.line >= first && block.start.line <= last
-                    && (brackets || block.kind.named())).then_some(index)
-            })
+            tab.outline
+                .items
+                .iter()
+                .enumerate()
+                .find_map(|(index, block)| {
+                    (block.start.line >= first
+                        && block.start.line <= last
+                        && (brackets || block.kind.named()))
+                    .then_some(index)
+                })
         });
     let row_height = child.spacing().interact_size.y;
-    if reference_line > 280 { eprintln!("ref={} current={:?} rowh={} remaining={}", reference_line, current, row_height, child.available_height()); }
     let mut list = egui::ScrollArea::vertical()
         .id_salt(("outline-list", tab.id))
         .auto_shrink([false, false]);
@@ -114,7 +122,6 @@ pub(super) fn show(
             {
                 let stride = row_height + child.spacing().item_spacing.y;
                 let offset = (row as f32 * stride - child.available_height() * 0.35).max(0.0);
-                eprintln!("follow target row={} offset={}", row, offset);
                 list = list.vertical_scroll_offset(offset);
             }
             child
@@ -126,7 +133,7 @@ pub(super) fn show(
             data.remove::<(Option<Pt>, bool)>(Id::unique("axtext.outline.follow").with(tab.id))
         });
     }
-    let result = list.show_rows(&mut child, row_height, shown.len(), |ui, rows| {
+    list.show_rows(&mut child, row_height, shown.len(), |ui, rows| {
         for row_index in rows {
             let index = shown[row_index];
             let block = &tab.outline.items[index];
@@ -153,7 +160,6 @@ pub(super) fn show(
             });
         }
     });
-    if reference_line > 280 { eprintln!("scroll={} inner={:?} total={:?}", result.state.clamped_offset().y, result.inner_rect, result.content_size); }
     action
 }
 

@@ -1822,10 +1822,45 @@ mod component_tests {
             .read_response(distant)
             .expect("follow must render an offscreen outline row");
         assert!(response.interact_rect.is_positive());
+        assert!(
+            response.rect.top() >= app.reg.text.top()
+                && response.rect.bottom() <= app.reg.text.bottom(),
+            "outline row must be fully visible: {:?}, editor {:?}",
+            response.rect,
+            app.reg.text
+        );
         assert!(app
             .reg
             .text
             .contains(view::caret_rect(&app).unwrap().center()));
+        app.goto_line(0);
+        app.after_edit(&ctx);
+        settle(&mut app);
+        app.tabs[0].outline_query = "task_75".into();
+        settle(&mut app);
+        let pos = ctx.read_response(distant).unwrap().interact_rect.center();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                &ctx,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        settle(&mut app);
+        assert_eq!(app.buf().unwrap().head().line, 300);
+        assert!(app
+            .reg
+            .text
+            .contains(view::caret_rect(&app).unwrap().center()));
+        app.tabs[0].outline_query.clear();
         app.goto_line(0);
         app.after_edit(&ctx);
         settle(&mut app);
