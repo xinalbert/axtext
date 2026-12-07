@@ -42,7 +42,7 @@ overrides on the right, save, then restart axtext to apply them.
 **Import** loads a JSON or JSONC file into the right pane for review. **Export**
 writes the current contents of that pane, including any unsaved edits.
 The **Minimap** checkbox controls the preview strips for the open settings
-view. Use **View → Toggle Minimap** in the document editor to save your
+view. Use **View → Toggle Right Navigation** in the document editor to save your
 default visibility.
 
 | Platform | User preferences file |
@@ -71,6 +71,42 @@ interface-language preferences still supply fallback values. Keys in the user
 file take precedence. Menu changes save individual keys to the user file
 and serialize it as formatted JSON.
 
+## Typing assistance
+
+Typing `(`, `[` or `{` in code inserts its closing character and keeps the caret
+inside. Typing the existing matching closer moves past it. Backspace inside an
+empty pair removes both characters; typing an opener around selected text wraps
+it and preserves the inner selection, including reverse and multiple selections.
+Enter between an empty bracket pair creates an indented body and a separate
+closing line. A closing bracket typed on an indentation-only line aligns to its
+opener when it can be found within the preceding 512 lines.
+
+The language mode determines quote and indentation behavior. Python supports
+string prefixes and triple quotes, JavaScript supports backticks, and Rust
+handles raw string delimiters and conservative character-literal contexts without
+pairing lifetime apostrophes. Python/YAML colons, Shell `then`/`do` and opening
+brackets increase indentation. Comments, strings and escaped characters are
+checked before completion. Select a language with **Set Syntax…** for an unnamed
+file. Plain Text and simplified large-file mode use literal typing; newline still
+continues existing indentation when enabled. Paste and IME commits insert exactly
+their supplied text. Structural edits have separate undo steps.
+
+These defaults can be overridden independently in the user preferences pane:
+
+```json
+{
+  "auto_close_brackets": true,
+  "auto_close_quotes": true,
+  "auto_surround": true,
+  "auto_delete_pairs": true,
+  "auto_indent": true
+}
+```
+
+Set a key to `false` to disable that behavior; save settings and restart to apply.
+Completion uses lexical context in the supported editing modes; language-server
+suggestions, automatic imports and HTML closing-tag completion are not included.
+
 ## Split editing
 
 Use **View → Split Right** or **View → Split Down** to show two documents in
@@ -86,6 +122,12 @@ Settings opens the same editor with a left and right pane.
   Roots appear in the order they were added. Click a root to collapse it, or
   right-click it and choose **Remove Folder from Sidebar**. In the tree, open
   files have a subtle background and the active file has a stronger one.
+- Right-click a sidebar item to open it to the side, open it with the system's
+  default application, reveal it in the file manager, copy its full or relative
+  path, rename it, or move it to Trash. The same actions appear in **Edit**
+  and apply to the selected sidebar item or the active document.
+  Renaming a folder updates its open documents in every window. Moving an
+  item to Trash requires confirmation and saving or closing its unsaved documents.
 - Use **File → Open** to select one or more files, or pass paths on the command line. Multiple files load in the background and keep their requested tab order. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
 - On macOS, Windows and X11, drop files from the file manager into an editor
   window to open them there. A file already open in that window switches to
@@ -95,10 +137,22 @@ Settings opens the same editor with a left and right pane.
 - Saves replace the destination atomically. An existing Save As target or a change on disk requires confirmation.
 - Files starting at 8 MiB open and save in the background. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
 
+Use the sidebar icon at the far left of the bottom status bar to expand or
+collapse the sidebar. It stays available when the sidebar is hidden or no files
+are open.
+
+Scroll over the tab list to reveal more tabs: a normal mouse wheel scrolls
+it horizontally, and trackpad horizontal scrolling also works. Drag tabs
+within the bar to change their order. Drag blank tab-bar space to move a
+macOS window.
 Use **File → Move Tab to New Window**, or drag a tab out of the tab bar and
 release it. The tab keeps its current text, undo history and selection.
-**Close File** and **Close Window** let you save, discard or cancel when there
-are unsaved changes. With `hot_exit` enabled, **Quit axtext** saves recovery
+**File → Close All Files** closes this window's documents (⌥⌘W on macOS,
+Ctrl+Alt+W on Windows/Linux). **Close File**, **Close All Files** and **Close
+Window** let you save, discard or cancel when there are unsaved changes.
+Closing the last file leaves an empty window; it does not create an Untitled
+document. The empty state is restored on restart. With `hot_exit` enabled,
+**Quit axtext** saves recovery
 drafts for unsaved tabs before exiting. Launch without file arguments to
 restore the windows, sidebar roots, tab order, active tabs, selections and scroll positions.
 On Wayland, window placement is managed by the compositor. If the original
@@ -109,7 +163,149 @@ Find highlights matches as you type. Enter goes to the next match, Shift+Enter g
 
 Copy and Cut include all selected ranges in document order, separated by newlines. Cut can be undone in one step.
 
-Alt-click adds or removes a caret. Alt+Shift-drag selects columns across lines. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
+The right side shows a searchable **Code Outline** by default. It lists functions
+and classes, highlights the block in view, and scrolls the list to follow the editor.
+Click an entry to reveal its code, or hover to preview up to 24 lines. Enable
+**Include bracket blocks** to browse `{}`, `()` and `[]`. Filtering searches the
+entry names and signatures; the document's Find command searches its contents.
+The outline uses lexical rules for Rust, Python, JavaScript/TypeScript, C/C++, R
+and Shell. It is not a complete semantic parser; embedded languages, macros and
+some declarations can be missed. Large-file simplified mode hides right navigation.
+
+Use **View → Switch Code Outline / Minimap**, or the outline's **Minimap** button,
+to change the right-side view. Right-click the minimap to return to the outline.
+**View → Toggle Right Navigation** hides or shows it. In **Settings**, the user
+configuration can override these defaults:
+
+```json
+{
+  "hide_minimap": false,
+  "code_outline": true,
+  "outline_follow_editor": true,
+  "outline_show_brackets": false,
+  "outline_width": 240.0
+}
+```
+
+The outline's follow and bracket checkboxes save the corresponding preferences.
+Width is in logical pixels, clamped to 160–480 and at most 45% of the editor pane.
+
+**Alt-click** (Option-click on macOS) adds or removes a caret. Hold **Alt/Option**
+and drag to select a rectangle across screen rows; **Alt+Shift-drag** also works.
+Type, paste, Backspace or Delete to edit every selection together, and Undo to
+restore the whole edit. **Escape** returns to one caret. The status bar displays
+the number of selections. Column selection follows the actual glyph positions,
+including tabs and Unicode grapheme boundaries; wrapped rows are independent and
+folded lines are excluded. Short lines stop at their ends without padding spaces.
+Dragging beyond the top or bottom edge scrolls the active pane. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
+
+## Invisible characters
+
+**View → White Space Display Mode…** chooses `none`, `selection`, `boundary`,
+`trailing` or `all`. Boundary hides single spaces between words and keeps
+indentation, repeated spaces and tabs. **Toggle White Space** switches between
+hidden and all; the mode picker shows the current choice. These commands are
+also available in the command palette, and changes save as user overrides.
+
+Spaces use centered dots, tabs use arrows, and non-ASCII spaces such as NBSP,
+narrow NBSP and ideographic space use hollow markers. **Show / Hide Line Endings**
+is independent of the whitespace mode: choose a return-arrow symbol or actual
+`LF` / `CRLF` / `CR` labels, including mixed endings. Only real separators get a
+marker; soft wraps and the final empty line do not add one.
+
+**Show / Hide Control Characters** defaults to enabled. It reveals C0/C1 controls,
+zero-width space, embedded BOM, soft hyphen, word joiner and directional formatting
+characters as labels such as `<NUL>`, `<ZWSP>` or `<RLO>`. Set `codepoint` to use
+labels such as `<U+200B>`. Display expansion keeps a mapping to the original
+characters for clicks and selections; copying and saving retain the original
+text. ZWJ, ZWNJ, combining marks and variation selectors keep their text shaping.
+This does not add bidirectional layout support.
+
+Open **Settings** to edit these independent user overrides. Unspecified values
+inherit the commented defaults on the left. For example:
+
+```json
+{
+  "draw_white_space": "boundary",
+  "show_spaces": true,
+  "show_tabs": true,
+  "show_unicode_whitespace": true,
+  "show_line_endings": true,
+  "line_ending_style": "name",
+  "show_control_characters": true,
+  "control_character_style": "name",
+  "whitespace_color": null,
+  "trailing_whitespace_color": null,
+  "control_character_color": null
+}
+```
+
+Ordinary whitespace defaults to `none`, line-ending markers to `false`, and the
+space/tab/Unicode type switches to `true`. The old `tracking` mode is accepted as
+`selection`. Colors accept `#RRGGBB` or `#RRGGBBAA`; `null` uses the active theme.
+As with other configuration-file edits, save the file and restart to load it.
+
+## Git
+
+Click the branch icon in the left activity bar, press **Ctrl+Shift+G** (also on
+macOS), or choose **View → Source Control (Git)**. The activity bar switches
+between files and Git; clicking the active icon collapses its sidebar. Search
+opens document find and the bottom gear opens settings. Git's badge counts
+changed files. Git runs in background processes without opening a terminal.
+
+Open a project folder or choose one in the repository selector. A folder without
+a repository can be initialized after confirmation. Staged and working changes
+appear in collapsible groups with file icons, names, relative directories and
+colored status letters. Hover over a file for **Open**, **+** (stage) or **−**
+(unstage); group headers apply stage/unstage to all files. Click a file to open a
+read-only diff tab in the editor. It shows aligned old/new line numbers, red/green
+changes and synchronized vertical scrolling. Switch to **Unified** for an inline
+patch; narrow panes use that view automatically. Close the diff with its tab
+close button, Escape or the usual close-tab shortcut. Normal document tabs keep
+their edits and undo history while comparing.
+
+The file explorer also shows Git status letters (`M`, `A`, `U`, `R`, `D`, `!`)
+and colors. Parent folders show a dot, with the changed-file count in the tooltip.
+These decorations reflect `git status`, including staged changes; unsaved editor
+text keeps its normal dirty-tab indicator until it is saved. Each opened project
+folder is tracked, including multiple repositories, without first opening Git.
+
+Enter a commit message, then choose **Commit Staged** or press **Cmd+Enter**
+(**Ctrl+Enter** on Windows/Linux). The commit includes the index, preserving later
+unstaged edits. Unsaved editor content is not included until you save and stage
+it. The author fields use Git's configured identity by default; edits there
+apply to the commit without changing your global Git configuration.
+
+Use the branch selector to create or switch local branches. Switching requires a
+clean working tree and no unsaved repository documents in any axtext window.
+The **…** menu contains remote operations and **Remotes**, where you can add a
+remote URL or local path. **Fetch**, **Pull** and
+**Push** use existing Git credentials or an SSH agent. Pull accepts only a fast
+forward and protects ignored local files; a first push sets the upstream to
+`origin`, or to the only configured remote. Authentication errors and diverged
+histories appear in the interface. Interactive login, cloning and a dedicated
+merge-conflict resolver are not included yet; conflicted files can be opened and
+edited normally before staging their resolution.
+
+Git 2.23 or newer must be installed. These settings control the integration:
+
+```json
+{
+  "git_enabled": true,
+  "git_executable": "git"
+}
+```
+
+Use an absolute path for `git_executable` if Git is unavailable in the application's
+PATH. Native filesystem notifications are batched, with automatic Git checks spaced
+at least 250 ms apart, to check the affected paths. Editing a file does not reload branches or history;
+index changes refresh status, and ref/config changes refresh repository metadata.
+Unchanged results retain the current list and comparison data. Only an affected
+open diff is reloaded, preserving its tab, selection and scroll position.
+**Refresh** requests a full check. If native watching is unavailable, checks fall
+back to every 3 seconds; folders without a repository are retried after 30 seconds.
+Diff previews are limited to 4 MiB. A Git command times
+out after 45 seconds. Git writes are serialized across axtext windows.
 
 ## Syntax highlighting
 

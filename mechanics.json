@@ -109,6 +109,20 @@
    "source": "Default.sublime-theme:625 tab_height"
   },
   {
+   "name": "invisible characters",
+   "group": "editing",
+   "value": {"draw_white_space": "none", "modes": ["none", "selection", "boundary", "trailing", "all"], "show_spaces": true, "show_tabs": true, "show_unicode_whitespace": true, "show_line_endings": false, "line_ending_style": "symbol", "show_control_characters": true, "control_character_style": "name", "whitespace_color": null, "trailing_whitespace_color": null, "control_character_color": null},
+   "source": "src/prefs/invisibles.rs, src/paint/invisibles.rs, src/view/invisibles.rs and data/Preferences.default.jsonc",
+   "notes": "Boundary hides single spaces between words. Legacy tracking means selection. Line endings independently show return-arrow symbols or actual LF/CRLF/CR names, including mixed separators; no extra marker for soft wraps or EOF. Controls expand to names or U+ codepoint labels with original/display column mapping, preserving buffer, clipboard and saved bytes. C0/C1, ZWSP, embedded BOM, SHY, WJ and bidi formatting are covered; ZWJ/ZWNJ, combining marks and variation selectors keep shaping. Colors accept hex with optional alpha; null follows the theme. Mode picker and toggles in native/window menus and palette save single-key overrides. File configuration changes load at restart."
+  },
+  {
+   "name": "column selection",
+   "group": "editing",
+   "value": {"add_caret": "Alt/Option+click", "rectangle": ["Alt/Option+drag", "Alt+Shift+drag"], "drag_threshold_points": 3, "collapse": "Escape"},
+   "source": "src/ui/selection.rs, src/paint/selection.rs, src/buffer.rs and src/view.rs",
+   "notes": "Uses actual glyph geometry and grapheme-safe endpoints, with one region per screen row. Tab expansion, wrapping, folded-line exclusion, font zoom and horizontal scroll follow layout. Short lines clamp to EOL without virtual spaces. Vertical edge drag scrolls the active pane; offscreen rows are measured on demand. Status displays multiple region counts. Explicit selection changes break typing undo groups. Clipboard behavior remains document-order nonempty selections joined by newlines on copy, and the complete clipboard text at every caret on paste."
+  },
+  {
    "name": "interface language",
    "group": "layout",
    "value": {"default": "system", "languages": ["en-US", "zh-CN"], "fallback": "en-US"},
@@ -131,12 +145,33 @@
    "group": "layout",
    "value": 64,
    "unit": "egui points",
-   "source": "TITLE_DRAG_WIDTH in src/theme.rs and src/view.rs"
+   "source": "TITLE_DRAG_WIDTH in src/theme.rs, src/view.rs and src/ui/macos_window.rs",
+   "notes": "Window dragging starts explicitly in blank tab-bar space. An additional fixed 32 egui point gap (TITLE_LEADING_DRAG_WIDTH) separates the measured traffic-light area from the first tab and stays outside the tab scrolling and clipping region. Both reservations are removed in fullscreen. Tab gestures remain with egui even when they cross blank space; drag within the bar to reorder or outside it to detach."
+  },
+  {
+   "name": "Git integration",
+   "group": "behavior",
+   "value": {"git_enabled": true, "git_executable": "git", "minimum_refresh_interval_seconds": 0.25, "watch_path_limit": 256, "fallback_refresh_seconds": 3, "non_repository_retry_seconds": 30, "command_timeout_seconds": 45, "output_limit_bytes": 4194304, "history_entries": 30, "activity_bar_width_points": 44, "diff_split_min_width_points": 620, "diff_row_height_points": 20},
+   "source": "data/Preferences.default.jsonc, src/git.rs, src/git/refresh.rs, src/ui/source_control.rs, src/ui/source_control/decorations.rs and src/view/git.rs",
+   "notes": "Native egui activity bar, compact sidebar and read-only diff tabs use system Git 2.23+ in background processes without terminal prompts. Ctrl+Shift+G opens Git. File rows show icons, relative directories, status and hover actions. Diff tabs show aligned columns with synchronized vertical scrolling or unified patches; narrow panes use unified mode. Escape and close-tab close only the diff. Temporary comparisons are not restored. Native filesystem notifications invalidate paths, but Git status determines actual changes. File events refresh affected paths without reloading branch/history/config; index events refresh status and refs/config events refresh repository metadata. Object/log/lock events are ignored. Unchanged shared snapshots/diffs are retained, and only affected file/ancestor decorations and comparisons update. Explorer Git letters/colors and folder aggregate dots work without opening Git, including multiple project roots. Manual Refresh is complete; native watcher failure falls back to 3-second checks. Unsaved memory edits keep their separate dirty-tab marker. Supports repository selection/init, stage/unstage, index-only commits, local branches, remotes, fetch, fast-forward pull and push. Writes are serialized. Switch/pull require clean saved files and no unsaved repository documents in any axtext window. Uses existing credentials or SSH agent. Interactive login, cloning and a dedicated merge-conflict resolver are not implemented."
+  },
+  {
+   "name": "close files",
+   "group": "behavior",
+   "value": "Close File and Close All Files resolve unsaved documents through save, discard or cancel. Closing or detaching the last tab leaves an empty window without an automatic Untitled tab. Empty windows can create/open files or edit settings and persist through Workspace restoration.",
+   "source": "src/ui/files.rs, src/cmd.rs, src/ui.rs and src/ui/workspace/persistence.rs",
+   "notes": "Close All Files uses Option+Cmd+W on macOS and Ctrl+Alt+W on Windows/Linux."
+  },
+  {
+   "name": "tab list scrolling",
+   "group": "layout",
+   "value": "Hover the tab list and scroll vertically with a mouse wheel or horizontally with a trackpad to reveal overflowing tabs. The active tab and tab order remain unchanged. Direction mapping is scoped to the tab list.",
+   "source": "tab_bar in src/view.rs"
   },
   {
    "name": "tab and sidebar appearance",
    "group": "layout",
-   "value": "Use rounded top corners and the editor background for the active tab. In the sidebar tree, open files use a subtle background and the active file uses a stronger one. Keyboard focus uses an accent outline.",
+   "value": "Tabs fill the 34-point bar height with no top inset. Use rounded top corners and the editor background for the active tab. In the sidebar tree, open files use a subtle background and the active file uses a stronger one. Keyboard focus uses an accent outline.",
    "source": "src/view.rs, src/view/sidebar.rs and axeguiponent::TabBar::connected"
   },
   {
@@ -193,6 +228,7 @@
    "name": "status bar placement",
    "group": "layout",
    "value": "Full window width below the sidebar and editor",
+   "notes": "The first item is a 24-point sidebar toggle icon, before Git and status messages. Its state and Show/Hide tooltip follow sidebar visibility; clicks reuse the menu command and persist side_bar_visible. Available in empty windows; no sidebar button remains in the tab bar. Settings keeps its separate pane layout.",
    "source": "src/view.rs"
   },
   {
@@ -231,12 +267,20 @@
    "source": "SkylineMinimap::draw 0x10032547c, constant 3.0 at .rdata 0x1006613a0"
   },
   {
+   "name": "code outline",
+   "group": "layout",
+   "value": {"code_outline": true, "outline_follow_editor": true, "outline_show_brackets": false, "outline_width": 240.0},
+   "unit": "egui points for outline_width",
+   "source": "data/Preferences.default.jsonc, src/view/outline.rs and src/code/blocks.rs",
+   "notes": "Search names/signatures, click to reveal code, hover to preview up to 24 lines and 160 characters per line. Follow the editor's active or visible block. Width clamps to 160–480 and at most 45% of the pane. Lexical ranges cover Rust, Python, JavaScript/TypeScript, C/C++, R and Shell, without full semantic parsing. Bracket blocks are optional. hide_minimap controls both right-side modes; simplified layout and panes at most 360 points wide hide them. Settings preview keeps the minimap."
+  },
+  {
    "name": "minimap width",
    "group": "layout",
    "value": 90,
    "unit": "logical points",
    "source": "src/ui.rs MINIMAP_W",
-   "notes": "Hidden at editor widths of 360 points or less and in simplified layout"
+   "notes": "Used when code_outline is false. Hidden at editor widths of 360 points or less and in simplified layout. Settings preview retains this minimap mode."
   },
   {
    "name": "editor scrollbar track",
@@ -463,6 +507,13 @@
    "group": "editing",
    "value": true,
    "source": "Preferences.sublime-settings:121"
+  },
+  {
+   "name": "typing assistance",
+   "group": "editing",
+   "value": {"auto_close_brackets": true, "auto_close_quotes": true, "auto_surround": true, "auto_delete_pairs": true, "auto_indent": true, "closing_indent_scan_lines": 512},
+   "source": "data/Preferences.default.jsonc, src/buffer/typing.rs, src/code.rs, src/syntax.rs and src/ui.rs",
+   "notes": "Lexical language modes drive brackets, quotes, Python triples, Rust raw strings and conservative character-literal contexts. Matching closers skip without text changes. Surround retains selection direction; Backspace removes empty pairs. Empty brackets expand on Enter; code block markers increase indentation while ignoring comments/literals. Closing brackets can align to their opener. Manual syntax selection updates the editing mode. Plain Text and simplified layout type literally while optionally continuing base indentation. Paste and IME commits remain literal. Structural edits keep separate undo steps. Completion is lexical, without LSP suggestions, import insertion or HTML closing tags."
   },
   {
    "name": "trim trailing white space on save",

@@ -26,26 +26,42 @@
 | Path | Role | Key Symbols / Sections | Read For |
 | --- | --- | --- | --- |
 | `src/main.rs` | 启动和 CLI | `main` | 参数、会话恢复、窗口和截图入口 |
-| `src/ui.rs` | 单个编辑窗口的状态、事件与焦点 | `App`、`process_input`、`on_key` | IME、键盘映射和编辑回归 |
+| `src/ui.rs` | 单个编辑窗口的状态、事件与焦点 | `App`、`process_input`、`on_key` | IME、键盘映射、空窗口输入和编辑回归；无文件时 `cur` 为零 |
 | `src/ui/workspace.rs`、`src/ui/workspace/persistence.rs` | Workspace 窗口协调及状态恢复 | `Workspace`、`move_tab`、`progress_quit`、`commit` | 原生窗口关闭、拆窗、快照与草稿提交 |
 | `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`replace_current` | 编辑、查找和命令面板 |
 | `src/ui/directories.rs` | 快速打开与侧栏目录枚举 | `file_items`、`refresh_side`、`refresh_changed_directories` | 排序与过滤、目录变化检测、符号链接 |
-| `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、批量加载标签及后台结果校验 |
+| `src/ui/file_actions.rs`、`src/view/sidebar.rs` | 文件菜单目标、文件操作与侧栏展示 | `FileAction`、`Target`、`Mutation`、`run_file_action` | 编辑菜单和右键菜单共用命令，重命名与废纸篓操作、跨窗口同步 |
+| `src/git.rs`、`src/git/tests.rs`、`src/git/diff.rs` | 系统 Git 后台接口、差异解析与真实仓库回归 | `Git`、`Snapshot`、`Action`、`parse_status`、`diff::Document` | 仓库发现、差异行号与增删对齐、暂存、提交、分支、远程、输出限额与写操作串行 |
+| `src/git/refresh.rs`、`src/ui/source_control/decorations.rs` | Git 局部刷新与文件树状态索引 | `Invalidation`、`Watch`、`Git::refresh`、`Cache`、`Decoration` | 原生事件按路径失效、索引／refs／config 更新、暂存区版本保护、多仓库文件和父目录状态汇总 |
+| `src/ui/source_control.rs`、`src/view/git.rs`、`src/view/git/diff.rs` | 窗口所属 Git 状态与原生界面 | `State`、`Request`、`App::git_request`、`activate_git_diff`、`sidebar`、`editor` | 后台结果归属、仓库切换、提交草稿、紧凑改动列表、只读差异标签及跨窗口未保存校验 |
+| `src/view/activity.rs`、`src/view/icons.rs` | 原生活动栏与共享线条图标 | `activity::show`、`Icon::button` | 文件／Git 切换与收起、改动角标、查找与设置入口；保留底部状态栏完整宽度 |
+| `src/ui/files.rs` | 已打开文档的文件操作 | `Files`、`FileDialog`、`close_all_tabs`、`finish_tab_removal`、`finish_loads`、`commit_saved_tab` | 保存与重载提交、关闭确认、空窗口与批量关闭、加载标签及后台结果校验 |
 | `src/buffer.rs` | 文本、选择和共享历史 | `Buffer`、`Pt`、`Snapshot`、`commit_save` | 编码与换行现状、重复短行共享、编辑事务、缓冲区内联测试 |
-| `src/view.rs`、`src/paint.rs` | 窗口布局及文本排版 | `status_bar`、`editor`、`paint_text`、`Doc::sync` | 滚动、折行、命中测试、缩略图和状态栏 |
+| `src/ui/selection.rs`、`src/paint/selection.rs` | 鼠标手势与列选择几何 | `on_pointer_button`、`update_drag`、`scroll_column_drag`、`Doc::column_regions` | Alt 单击／拖动分流、屏幕行命中、字素边界、短行、折叠过滤、边缘滚动；复用 Buffer 多选区与编辑事务 |
+| `src/buffer/typing.rs` | 按语言和上下文辅助输入 | `Options`、`Buffer::type_text`、`empty_pair`、`insert_newline` | 配对／跳过、选区包裹、成对退格、缩进与结构编辑撤销边界；沿用 Buffer 的文本替换和多选区事务 |
+| `src/prefs/invisibles.rs`、`src/paint/invisibles.rs`、`src/view/invisibles.rs` | 隐藏字符设置、显示转换及空白叠加 | `WhitespaceMode`、`Controls`、`columns`、`markers`、`show` | 五种范围、字符类型和颜色、控制标签双向坐标映射、原文保真、真实换行及可见行标记 |
+| `src/view.rs`、`src/paint.rs` | 窗口布局及文本排版 | `sidebar_toggle`、`status_bar`、`window_drag_area`、`editor`、`paint_text`、`Doc::sync` | 滚动、折行、命中测试、右侧导航、全宽状态栏及侧栏开关、macOS 标签前后拖窗留白 |
+| `src/view/tab_drag.rs`、`src/ui/macos_window.rs` | 标签排序与 macOS 原生拖动隔离 | `tab_drag::show`、`configure`、`App::reorder_tab` | 从固定组件的稳定响应读取拖动位置，栏内排序、栏外拆窗，空白区显式拖窗 |
+| `src/code/blocks.rs`、`src/view/outline.rs` | 后台代码范围索引和右侧目录 | `Cache::update`、`Cache::matching`、`outline::show` | 函数／类及括号块、词法保护、文档版本失效、查询缓存、可见条目绘制、悬停预览和自动跟随 |
 | `src/accessibility.rs` | 编辑器正文的无障碍表示 | `DocumentText::update`、`DocumentText::selection` | AccessKit 文本、屏幕坐标、选区和文档版本校验 |
 | `src/grammars.rs`、`src/grammars/highlight.rs` | 语法文件注册、识别与增量高亮 | `Catalog`、`Highlight` | 文件关联、引用和注入、跨行状态、主题配色 |
 | `src/i18n.rs` | 界面语言解析、Fluent 格式化和英语回退 | `Language`、`Locale` | 系统语言、菜单共享 ID、动态提示 |
-| `src/syntax.rs` | 编辑命令的语言模式和词法检查 | `Lang::from_path`、`tokenize` | 折叠、括号、注释及代码编辑上下文 |
+| `src/syntax.rs` | 编辑命令的语言模式和词法检查 | `Lang::from_path`、`Lang::from_scope`、`tokenize` | 折叠、括号、注释及代码编辑上下文，手动语法选择与输入辅助共用语言模式 |
 | `src/file_io.rs`、`src/loading.rs`、`src/editorconfig.rs` | 文件持久化、后台打开和配置规则 | 编解码、磁盘版本、原子提交、后台加载队列与并发限制 | 文件格式、覆盖防护与分页预览 |
 | `src/search.rs`、`src/code.rs` | 搜索和代码结构 | 查询键、匹配结果生命周期、词法检查点、括号和折叠 | 替换与语言级交互 |
-| `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedWorkspace`、`WorkspaceStore` | 配置加载、版本迁移、快照文件和恢复草稿 |
+| `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedWorkspace`、`WorkspaceStore`、`Recovery` | 配置加载、版本迁移、快照文件、恢复草稿及显式释放会话锁 |
 | `AGENTS.md`、`MECHANICS.md`、`mechanics.json` | 开发约定和编辑器机制 | 构建命令、指标、快捷键说明 | 默认行为变化时用于同步文档 |
 
 ## 常用定位
 
 - 输入从 `ui::App` 进入，通过 `Cmd` 或 `Intent` 到 `commands.rs`，再修改 `Buffer`。
+- 键入、退格和换行在 `buffer::typing` 决策，通过 `code::cursor_context`、`closing_quote` 和行 token 识别注释／字符串。`Tab::sync_editing_language` 在编辑派发时同步手动语言；粘贴和 IME 提交使用原有字面插入路径。
 - 文件命令和确认对话框通过 `ui::files` 提交。后台重载、查找和 AccessKit 使用 `Tab::document_version` 检查文档版本。
+- Git 从侧栏或 `Cmd::ShowGit` 进入，通过 `ui::source_control` 发起后台请求，由 `git::Git` 调系统可执行文件。切分支和 Pull 经 Workspace 检查全部窗口的未保存文档。
+- Git 差异在后台解析成行范围；视图消费共享结果，顶部保留临时差异标签。活动差异不接收正文输入，普通文档、撤销和分屏状态保持在原窗口中；临时差异不写入 Workspace 快照。
+- Git 文件树状态从每个根目录后台发现仓库，原生通知只标记失效路径，`Git::refresh` 查询真实状态。结果按仓库合并；只有变化的文件／祖先及受影响比较被更新。手动刷新完整检查，原生监听失败时保留定时后备。
+- 鼠标手势由 `ui::selection` 识别；矩形按 `paint::Doc` 的实际 galley 坐标生成多选区，通过 `Intent::SelectRegions` 交给 Buffer 规范化。屏外行按需排版，短行不补空格；显式选择操作切断此前输入的撤销合并。
+- 隐藏字符配置由 `prefs::invisibles` 验证。`Doc::configure_invisibles` 将控制字符策略纳入布局缓存键；渲染标签与列映射使用同一规则。普通空白和真实换行由 `view::invisibles` 根据原字符、选区和混合分隔符叠加绘制，Buffer 内容及读屏原文不替换。
 - 展示从 `view::editor` 进入 `paint::Doc`，文档 `revision` 参与布局缓存失效。
 - 全量检查从仓库根目录运行 `cargo build --locked` 和 `cargo test --locked`，热缓存可加 `--offline`。
 
@@ -56,8 +72,8 @@
 ## 刷新规则
 
 - 刷新触发：入口、文件职责、运行路径或项目范围发生变化。
-- 最近依据：2026-12-04 工作树的 `Cargo.toml`、`README.md`、`src/`、`grammars/`、`locales/` 和仓库规则。
+- 最近依据：2026-12-07 工作树的 `Cargo.toml`、`README.md`、`src/`、`grammars/`、`locales/` 和仓库规则。
 
 ## 最后更新时间
 
-- 2026-12-04 17:35 +0800
+- 2026-12-07 13:48 +0800
