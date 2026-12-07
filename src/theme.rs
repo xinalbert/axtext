@@ -8,6 +8,7 @@ use egui::Color32;
 
 pub const TAB_BAR_H: f32 = 34.0;
 pub const TITLE_DRAG_WIDTH: f32 = 64.0;
+pub const TITLE_LEADING_DRAG_WIDTH: f32 = 32.0;
 pub const TAB_INNER_MARGIN: f32 = 12.0;
 pub const TAB_MIN_WIDTH: f32 = 48.0;
 pub const STATUS_MARGIN: f32 = 8.0;

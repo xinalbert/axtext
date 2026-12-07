@@ -15,6 +15,7 @@ pub(super) enum Icon {
     Minus,
     Open,
     Check,
+    Sidebar,
 }
 
 impl Icon {
@@ -30,6 +31,15 @@ impl Icon {
             p.circle_stroke(point(x, y), radius * scale, stroke);
         };
         match self {
+            Self::Sidebar => {
+                p.rect_stroke(
+                    Rect::from_min_max(point(-9.0, -7.0), point(9.0, 7.0)),
+                    1.5,
+                    stroke,
+                    egui::StrokeKind::Inside,
+                );
+                line((-3.0, -7.0), (-3.0, 7.0));
+            }
             Self::Files => {
                 p.rect_stroke(
                     Rect::from_min_max(point(-5.0, -9.0), point(7.0, 7.0)),

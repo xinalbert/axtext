@@ -162,6 +162,12 @@ fn outline_focused_button(ui: &egui::Ui, response: &egui::Response, pal: Palette
 
 fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let traffic_lights_space = traffic_lights_space(app, ctx);
+    let leading_drag_width = if traffic_lights_space > 0.0 {
+        theme::TITLE_LEADING_DRAG_WIDTH
+    } else {
+        0.0
+    };
+    let leading_space = traffic_lights_space + leading_drag_width;
     let drag_width = if traffic_lights_space > 0.0 {
         theme::TITLE_DRAG_WIDTH
     } else {
@@ -224,7 +230,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             ).expand(12.0);
             let sides = Sides::new().height(height).shrink_left();
             let settings_open = settings_tabs.is_some();
-            let (((event, reorder), tabs_right), (toggle_sidebar, sidebar_left)) = sides.show(
+            let (((event, reorder), tabs_right), drag_right) = sides.show(
                 ui,
                 |ui| {
                     // The tab component starts nested horizontal layouts at the interaction height.
@@ -232,10 +238,14 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     // Map a normal vertical wheel onto this horizontal tab list.
                     ui.style_mut().always_scroll_the_only_direction = true;
                     let tabs_limit = ui.max_rect();
-                    if drag_width > 0.0 {
+                    let tab_clip = Rect::from_min_max(
+                        Pos2::new(tabs_limit.left() + leading_space, tabs_limit.top()),
+                        tabs_limit.max,
+                    );
+                    if leading_space > 0.0 {
                         // Keep scrolled tabs and their controls out of the reserved drag area.
-                        ui.set_clip_rect(ui.clip_rect().intersect(tabs_limit));
-                        ui.add_space(traffic_lights_space);
+                        ui.add_space(leading_space);
+                        ui.set_clip_rect(ui.clip_rect().intersect(tab_clip));
                     }
                     let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected();
                     let bar = if settings_open {
@@ -244,56 +254,36 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         bar.detach_outside(detach_bounds)
                     };
                     let event = bar.show(ui, &tabs, active);
-                    let tab_clip = Rect::from_min_max(
-                        Pos2::new(tabs_limit.left() + traffic_lights_space, tabs_limit.top()),
-                        tabs_limit.max,
-                    );
                     let documents = if diff_tab { &tabs[..tabs.len() - 1] } else { &tabs[..] };
                     let reorder = tab_drag::show(ui, documents, detach_bounds, tab_clip);
                     ((event, reorder), ui.min_rect().right().min(tabs_limit.right()))
                 },
                 |ui| {
-                    if settings_open {
-                        let right = ui.max_rect().right();
-                        ui.add_space(drag_width);
-                        return (false, right);
-                    }
-                    let button = ui.add(
-                        egui::Button::new(locale.text("sidebar").into_owned())
-                            .selected(app.side_open)
-                            .frame_when_inactive(app.side_open)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(4)
-                            .small(),
-                    );
-                    outline_focused_button(ui, &button, pal);
-                    let left = button.rect.left();
-                    if drag_width > 0.0 {
-                        // The right side is laid out first, so the tab list shrinks before this gap.
-                        ui.add_space(drag_width);
-                    }
-                    let toggled = button
-                        .on_hover_text(locale.text("cmd-toggle-side-bar").into_owned())
-                        .clicked();
-                    (toggled, left)
+                    let right = ui.max_rect().right();
+                    // The right side is laid out first, reserving blank window-drag space.
+                    ui.add_space(drag_width);
+                    right
                 },
             );
-            if drag_width > 0.0 && tabs_right < sidebar_left {
+            if leading_drag_width > 0.0 {
+                let left = ui.max_rect().left() + traffic_lights_space;
+                let rect = Rect::from_min_max(
+                    Pos2::new(left, top),
+                    Pos2::new(left + leading_drag_width, top + height),
+                );
+                window_drag_area(ui, ctx, rect, "axtext.leading_title_drag");
+            }
+            if drag_width > 0.0 && tabs_right < drag_right {
                 let rect = Rect::from_min_max(
                     Pos2::new(tabs_right, top),
-                    Pos2::new(sidebar_left, top + height),
+                    Pos2::new(drag_right, top + height),
                 );
-                let drag = ui
-                    .interact(rect, Id::unique("axtext.title_drag"), Sense::drag())
-                    .on_hover_cursor(egui::CursorIcon::Grab);
-                if drag.drag_started_by(egui::PointerButton::Primary) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
+                window_drag_area(ui, ctx, rect, "axtext.title_drag");
             }
-            (event, reorder, toggle_sidebar)
+            (event, reorder)
         });
     app.reg.tabs = panel.response.rect;
-    let (event, reorder, toggle_side_bar) = panel.inner;
+    let (event, reorder) = panel.inner;
     if let Some(drag) = reorder {
         if let Some(index) = app.tabs.iter().position(|tab| tab.id == drag.id) {
             if app.cur != index {
@@ -330,8 +320,14 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         Some(TabBarEvent::New) => app.run(Cmd::New, ctx),
         None => {}
     }
-    if toggle_side_bar {
-        app.run(Cmd::ToggleSideBar, ctx);
+}
+
+fn window_drag_area(ui: &mut egui::Ui, ctx: &egui::Context, rect: Rect, id: &'static str) {
+    let drag = ui
+        .interact(rect, Id::unique(id), Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    if drag.drag_started_by(egui::PointerButton::Primary) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
 }
 
@@ -348,6 +344,7 @@ fn traffic_lights_space(_app: &App, _ctx: &egui::Context) -> f32 {
 fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     #[derive(Clone, Copy, Debug, Hash)]
     enum Action {
+        Sidebar,
         Line,
         Encoding,
         Ending,
@@ -463,12 +460,18 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         .exact_size(STATUS_H)
         .frame(frame)
         .show(ui, |ui| {
-            StatusBar::new(Id::unique("axtext.status"))
-                .style(style)
-                .show(ui, message.as_slice(), &right)
+            ui.spacing_mut().interact_size.y = ui.available_height();
+            ui.horizontal(|ui| {
+                let toggle = sidebar_toggle(app, ui);
+                let action = StatusBar::new(Id::unique("axtext.status"))
+                    .style(style)
+                    .show(ui, message.as_slice(), &right);
+                if toggle.clicked() { Some(Action::Sidebar) } else { action }
+            }).inner
         });
     app.reg.status = panel.response.rect;
     match panel.inner {
+        Some(Action::Sidebar) => app.run(Cmd::ToggleSideBar, ctx),
         Some(Action::Line) => app.run(Cmd::GotoLine, ctx),
         Some(Action::Encoding | Action::Ending) => app.run(Cmd::FileFormat, ctx),
         Some(Action::Syntax) => app.run(Cmd::SelectSyntax, ctx),
@@ -479,6 +482,47 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         Some(Action::Git) => app.run(Cmd::ShowGit, ctx),
         None => {}
     }
+}
+
+fn sidebar_toggle(app: &App, ui: &mut egui::Ui) -> egui::Response {
+    let label = app.locale.text(if app.side_open {
+        "sidebar-hide"
+    } else {
+        "sidebar-show"
+    });
+    let rect = ui.allocate_space(Vec2::new(24.0, ui.available_height())).1;
+    let response = ui.interact(rect, Id::unique("axtext.status.sidebar"), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::accesskit::Role::Button,
+            ui.is_enabled(),
+            app.side_open,
+            &label,
+        )
+    });
+    if response.hovered() || app.side_open {
+        ui.painter().rect_filled(
+            rect.shrink(1.0),
+            3.0,
+            if response.hovered() {
+                app.pal.widget_button_hover
+            } else {
+                app.pal.widget_bg
+            },
+        );
+    }
+    icons::Icon::Sidebar.paint(
+        ui,
+        rect.center(),
+        if app.side_open {
+            app.pal.caret
+        } else {
+            app.pal.panel_fg
+        },
+        17.0,
+    );
+    outline_focused_button(ui, &response, app.pal);
+    response.on_hover_text(label)
 }
 
 // ------------------------------------------------------------- bottom panel
@@ -1937,55 +1981,81 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn crowded_tab_bar_reserves_window_drag_space_away_from_tabs() {
-        let ctx = egui::Context::default();
-        let settings = Settings::default();
-        let mut app = App::new(settings, &[], None, None);
-        app.pal.apply(&ctx);
-        app.traffic_lights_width = 72.0;
-        for _ in 0..20 {
-            app.run(Cmd::New, &ctx);
-        }
-        app.cur = 0;
-        let first_tab = app.tabs[0].id;
-        let mut frame = |events| {
-            let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0))),
-                events,
-                ..Default::default()
+        for zoom in [1.0, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_zoom_factor(zoom);
+            let settings = Settings::default();
+            let mut app = App::new(settings, &[], None, None);
+            app.pal.apply(&ctx);
+            app.traffic_lights_width = 72.0;
+            for _ in 0..20 {
+                app.run(Cmd::New, &ctx);
+            }
+            app.cur = 0;
+            let first_tab = app.tabs[0].id;
+            let mut frame = |events| {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0))),
+                    events,
+                    ..Default::default()
+                };
+                let output = ctx.run_ui(input, |ui| tab_bar(&mut app, ui, &ctx));
+                let starts_drag = output.viewport_output[&ViewportId::ROOT]
+                    .commands
+                    .contains(&ViewportCommand::StartDrag);
+                output.drop_without_applying_deltas();
+                starts_drag
             };
-            let output = ctx.run_ui(input, |ui| tab_bar(&mut app, ui, &ctx));
-            let starts_drag = output.viewport_output[&ViewportId::ROOT]
-                .commands
-                .contains(&ViewportCommand::StartDrag);
-            output.drop_without_applying_deltas();
-            starts_drag
-        };
-        let button = |pos, pressed| Event::PointerButton {
-            pos,
-            pressed,
-            button: PointerButton::Primary,
-            modifiers: Modifiers::NONE,
-        };
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
 
-        frame(vec![]);
-        let drag = ctx
-            .read_response(Id::unique("axtext.title_drag"))
-            .unwrap()
-            .interact_rect;
-        assert!(drag.width() >= theme::TITLE_DRAG_WIDTH);
-        let tab = ctx
-            .read_response(Id::unique("axtext.tabs").with(("tab", first_tab)))
-            .unwrap()
-            .interact_rect;
-        assert!(tab.is_positive() && tab.right() <= drag.left());
-        let tab_center = tab.center();
-        let drag_center = drag.center();
-        assert!(!frame(vec![
-            Event::PointerMoved(tab_center),
-            button(tab_center, true),
-        ]));
-        assert!(!frame(vec![Event::PointerMoved(drag_center)]));
-        assert!(!frame(vec![button(drag_center, false)]));
-        assert!(frame(vec![button(drag_center, true)]));
+            // Zoom changes can begin with a sizing pass; read settled hit regions.
+            for _ in 0..3 {
+                frame(vec![]);
+            }
+            let drag = ctx
+                .read_response(Id::unique("axtext.title_drag"))
+                .unwrap()
+                .interact_rect;
+            assert!(drag.width() >= theme::TITLE_DRAG_WIDTH);
+            let leading = ctx
+                .read_response(Id::unique("axtext.leading_title_drag"))
+                .unwrap()
+                .interact_rect;
+            assert_eq!(leading.width(), theme::TITLE_LEADING_DRAG_WIDTH);
+            assert!(leading.left() >= 72.0 / zoom);
+            let tab = ctx
+                .read_response(Id::unique("axtext.tabs").with(("tab", first_tab)))
+                .unwrap()
+                .interact_rect;
+            assert!(tab.is_positive() && tab.right() <= drag.left());
+            assert!(leading.right() <= tab.left());
+            let tab_center = tab.center();
+            let drag_center = drag.center();
+            assert!(!frame(vec![
+                Event::PointerMoved(tab_center),
+                button(tab_center, true),
+            ]));
+            assert!(!frame(vec![Event::PointerMoved(drag_center)]));
+            assert!(!frame(vec![button(drag_center, false)]));
+            assert!(
+                frame(vec![button(drag_center, true)]),
+                "zoom={zoom} right={drag:?} leading={leading:?} tab={tab:?}"
+            );
+            frame(vec![button(drag_center, false)]);
+            // Crossing into the leading gap keeps ownership with the dragged tab.
+            frame(vec![
+                Event::PointerMoved(tab_center),
+                button(tab_center, true),
+            ]);
+            assert!(!frame(vec![Event::PointerMoved(leading.center())]));
+            assert!(!frame(vec![button(leading.center(), false)]));
+            assert!(frame(vec![button(leading.center(), true)]));
+            frame(vec![button(leading.center(), false)]);
+        }
     }
 }

@@ -2092,6 +2092,9 @@ mod component_tests {
             ..Settings::default()
         };
         let mut app = App::new(settings, &[], None, None);
+        let directory = tempfile::tempdir().unwrap();
+        let preferences = directory.path().join("Preferences.json");
+        app.preferences_path = Some(preferences.clone());
         app.side_rows.push(SideRow {
             label: "long-file-name-".repeat(32),
             path: PathBuf::from("long-file-name"),
@@ -2130,13 +2133,44 @@ mod component_tests {
         frame(&mut app, &ctx, vec![button(target, false)]);
         let resized_width = app.reg.side.width();
 
-        app.run(Cmd::ToggleSideBar, &ctx);
-        frame(&mut app, &ctx, vec![]);
-        assert_eq!(app.reg.status, status);
-        app.run(Cmd::ToggleSideBar, &ctx);
-        frame(&mut app, &ctx, vec![]);
-        assert_eq!(app.reg.status, status);
+        for visible in [false, true] {
+            let toggle = ctx
+                .read_response(Id::unique("axtext.status.sidebar"))
+                .unwrap()
+                .rect;
+            assert!(status.contains_rect(toggle));
+            assert!(toggle.right() < theme::ACTIVITY_BAR_WIDTH);
+            let pos = toggle.center();
+            frame(
+                &mut app,
+                &ctx,
+                vec![Event::PointerMoved(pos), button(pos, true)],
+            );
+            frame(&mut app, &ctx, vec![button(pos, false)]);
+            assert_eq!(app.side_open, visible);
+            assert_eq!(app.reg.status, status);
+            assert_eq!(app.tabs[app.cur].buf.head(), caret);
+            let stored: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&preferences).unwrap()).unwrap();
+            assert_eq!(stored["side_bar_visible"], visible);
+        }
         assert_eq!(app.reg.side.width(), resized_width);
+        app.run(Cmd::CloseAll, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        assert!(app.tabs.is_empty());
+        let pos = ctx
+            .read_response(Id::unique("axtext.status.sidebar"))
+            .unwrap()
+            .rect
+            .center();
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::PointerMoved(pos), button(pos, true)],
+        );
+        frame(&mut app, &ctx, vec![button(pos, false)]);
+        assert!(!app.side_open);
+        assert_eq!(app.reg.status, status);
     }
 
     #[test]
