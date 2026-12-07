@@ -61,21 +61,17 @@ impl Doc {
                 } else {
                     text
                 };
-                let mut job = style_job_text(display, &[], palette, font, glyph_w, buf.tab_size);
+                let mut job = style_job_text(
+                    display,
+                    &[],
+                    palette,
+                    font,
+                    glyph_w,
+                    buf.tab_size,
+                    self.controls,
+                );
                 job.wrap = wrap_setting(key.wrap && !long, key.width);
-                let mut offset = 0;
-                let columns = display.contains('\t').then(|| {
-                    std::iter::once(0)
-                        .chain(display.chars().map(|ch| {
-                            offset += if ch == '\t' {
-                                buf.tab_size.clamp(1, 64)
-                            } else {
-                                1
-                            };
-                            offset
-                        }))
-                        .collect()
-                });
+                let columns = super::invisibles::columns(display, buf.tab_size, self.controls);
                 measured = Cell {
                     galley: ctx.fonts_mut(|fonts| fonts.layout_job(job)),
                     column,

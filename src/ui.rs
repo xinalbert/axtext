@@ -34,6 +34,8 @@ mod performance_tests;
 #[cfg(test)]
 mod stability_tests;
 mod selection;
+#[cfg(test)]
+mod invisibles_tests;
 mod settings_page;
 pub(crate) mod source_control;
 pub(crate) mod split;

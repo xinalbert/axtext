@@ -96,6 +96,9 @@ fn command_list() -> Vec<Cmd> {
         ToggleWordWrap,
         ToggleCentered,
         ToggleWhitespace,
+        SelectWhitespace,
+        ToggleLineEndings,
+        ToggleControlCharacters,
         ToggleIndentGuides,
         ToggleFold,
         ToggleTheme,
@@ -307,7 +310,9 @@ impl App {
             ToggleRulers => Some("show_rulers"),
             ToggleWordWrap => Some("word_wrap"),
             ToggleCentered => Some("draw_centered"),
-            ToggleWhitespace => Some("draw_white_space"),
+            ToggleWhitespace | SetWhitespace(_) => Some("draw_white_space"),
+            ToggleLineEndings => Some("show_line_endings"),
+            ToggleControlCharacters => Some("show_control_characters"),
             ToggleIndentGuides => Some("show_indent_guides"),
             ToggleTheme => Some("theme"),
             ToggleSideBar => Some("side_bar_visible"),
@@ -700,12 +705,14 @@ impl App {
                 self.layout_dirty = true;
             }
             ToggleWhitespace => {
-                self.settings.draw_white_space = if self.settings.draw_white_space == "none" {
-                    "selection".to_string()
-                } else {
-                    "none".to_string()
-                };
+                self.settings.draw_white_space = if self.settings.draw_white_space == crate::prefs::WhitespaceMode::None {
+                    crate::prefs::WhitespaceMode::All
+                } else { crate::prefs::WhitespaceMode::None };
             }
+            SelectWhitespace => self.open_overlay(OverlayMode::Whitespace, ctx),
+            SetWhitespace(mode) => self.settings.draw_white_space = mode,
+            ToggleLineEndings => self.settings.show_line_endings = !self.settings.show_line_endings,
+            ToggleControlCharacters => self.settings.show_control_characters = !self.settings.show_control_characters,
             ToggleIndentGuides => {
                 self.settings.show_indent_guides = Some(!self.settings.indent_guides_enabled());
             }
@@ -1226,6 +1233,11 @@ impl App {
                 };
                 [automatic, plain].into_iter().chain(choices).collect()
             }
+            OverlayMode::Whitespace => crate::prefs::WhitespaceMode::ALL.into_iter().map(|mode| Item {
+                label: self.locale.text(mode.message()).into_owned(),
+                detail: if self.settings.draw_white_space == mode { self.locale.text("language-current").into_owned() } else { String::new() },
+                cmd: Cmd::SetWhitespace(mode),
+            }).collect(),
             OverlayMode::Language => crate::i18n::Language::CHOICES
                 .into_iter()
                 .map(|language| Item {

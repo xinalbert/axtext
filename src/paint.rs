@@ -18,7 +18,9 @@ use egui::{Color32, FontId, Galley, Pos2, Rect, TextFormat, Vec2};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod invisibles;
 mod selection;
+use invisibles::Controls;
 pub use selection::ColumnPoint;
 
 const EXTRA_ROWS: usize = 24;
@@ -33,6 +35,7 @@ struct Key {
     revision: u64,
     theme_dark: bool,
     plain: bool,
+    controls: Controls,
 }
 
 struct Cell {
@@ -51,7 +54,11 @@ impl Cell {
                 Err(after) if after == cols.len() => self.len,
                 Err(after) => {
                     let before = after - 1;
-                    if rendered - cols[before] < cols[after] - rendered { before } else { after }
+                    if rendered - cols[before] < cols[after] - rendered {
+                        before
+                    } else {
+                        after
+                    }
                 }
             }
         } else {
@@ -70,6 +77,7 @@ struct WrapHeight {
 #[derive(Default)]
 pub struct Doc {
     key: Option<Key>,
+    controls: Controls,
     row_h: f32,
     lines: usize,
     cells: std::collections::BTreeMap<usize, Cell>,
@@ -86,6 +94,10 @@ pub fn new_doc() -> Doc {
 }
 
 impl Doc {
+    pub fn configure_invisibles(&mut self, settings: &crate::prefs::Settings) {
+        self.controls = Controls::from(settings);
+    }
+
     pub fn row_height(&self) -> f32 {
         self.row_h.max(1.0)
     }
@@ -234,6 +246,7 @@ impl Doc {
             revision: buf.revision(),
             theme_dark: palette.appearance == crate::theme::Scheme::Dark,
             plain,
+            controls: self.controls,
         };
         let grammar = grammar.filter(|_| !plain);
         let scope = grammar.map(|(_, scope)| scope);
@@ -325,6 +338,7 @@ impl Doc {
                 font,
                 glyph_width,
                 buf.tab_size,
+                self.controls,
             );
             job.wrap = wrap_setting(wrap && !long, width);
             let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
@@ -345,19 +359,7 @@ impl Doc {
             } else {
                 changed |= self.extra_rows.remove(&line).is_some();
             }
-            let columns = display.contains('\t').then(|| {
-                let mut offset = 0;
-                std::iter::once(0)
-                    .chain(display.chars().map(|ch| {
-                        offset += if ch == '\t' {
-                            buf.tab_size.clamp(1, 64)
-                        } else {
-                            1
-                        };
-                        offset
-                    }))
-                    .collect()
-            });
+            let columns = invisibles::columns(display, buf.tab_size, self.controls);
             self.cells.insert(
                 line,
                 Cell {
@@ -406,8 +408,6 @@ impl Doc {
         };
         cell.buffer_column(rendered)
     }
-
-
 }
 
 fn line_slice(text: &str, start: usize, count: usize) -> &str {
@@ -449,6 +449,7 @@ fn style_job_text(
     font_id: &FontId,
     glyph_w: f32,
     tab_size: usize,
+    controls: Controls,
 ) -> LayoutJob {
     let tab_w = tab_size.max(1) as f32 * glyph_w;
     let mut job = LayoutJob {
@@ -463,11 +464,11 @@ fn style_job_text(
         let Some(token) = text.get(span.start..span.end) else {
             continue;
         };
-        push(&mut job, before, font_id, pal.foreground, glyph_w, tab_w);
-        push(&mut job, token, font_id, pal.token(span.scope), glyph_w, tab_w);
+        push(&mut job, before, font_id, pal.foreground, glyph_w, tab_w, controls, pal);
+        push(&mut job, token, font_id, pal.token(span.scope), glyph_w, tab_w, controls, pal);
         last = span.end;
     }
-    push(&mut job, &text[last..], font_id, pal.foreground, glyph_w, tab_w);
+    push(&mut job, &text[last..], font_id, pal.foreground, glyph_w, tab_w, controls, pal);
     if job.text.is_empty() {
         job.append(" ", 0.0, fmt(font_id, pal.foreground));
     }
@@ -483,25 +484,26 @@ fn fmt(font_id: &FontId, color: Color32) -> TextFormat {
     }
 }
 
-fn push(job: &mut LayoutJob, s: &str, font_id: &FontId, color: Color32, glyph_w: f32, tab_w: f32) {
+#[allow(clippy::too_many_arguments)]
+fn push(job: &mut LayoutJob, s: &str, font_id: &FontId, color: Color32, glyph_w: f32, tab_w: f32, controls: Controls, palette: &Palette) {
     if s.is_empty() {
         return;
     }
     let f = fmt(font_id, color);
-    if !s.contains('\t') {
-        job.append(s, 0.0, f);
-        return;
-    }
     let n = (tab_w / glyph_w.max(0.01)).round().max(1.0) as usize;
-    let gap = " ".repeat(n.min(64));
-    for (i, part) in s.split('\t').enumerate() {
-        if i > 0 {
-            job.append(&gap, 0.0, f.clone());
+    let mut start = 0;
+    for (at, ch) in s.char_indices() {
+        let label = controls.label(ch);
+        if ch != '\t' && label.is_none() { continue; }
+        if start < at { job.append(&s[start..at], 0.0, f.clone()); }
+        if ch == '\t' {
+            job.append(&" ".repeat(n.min(64)), 0.0, f.clone());
+        } else if let Some(label) = label {
+            job.append(&label, 0.0, fmt(font_id, controls.color.unwrap_or(palette.invalid)));
         }
-        if !part.is_empty() {
-            job.append(part, 0.0, f.clone());
-        }
+        start = at + ch.len_utf8();
     }
+    if start < s.len() { job.append(&s[start..], 0.0, f); }
 }
 
 pub fn wrap_setting(wrap_on: bool, width: f32) -> TextWrapping {

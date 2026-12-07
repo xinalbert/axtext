@@ -17,6 +17,7 @@ mod outline;
 mod git;
 mod activity;
 mod icons;
+mod invisibles;
 
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, OverlayMode, PanelKind};
@@ -1108,6 +1109,7 @@ fn editor_pane(
         && matches!(app.panel, PanelKind::Find | PanelKind::Replace);
     let tab = &mut app.tabs[index];
     tab.update_folds();
+    tab.doc.configure_invisibles(&settings);
     let grammar_scope = app.grammars.scope(
         &tab.syntax,
         tab.buf.path.as_deref(),
@@ -1116,10 +1118,14 @@ fn editor_pane(
     let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
     let gutter = gutter_width(glyph_w, tab.buf.lines().len());
     let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
+    let ending_width = if settings.show_line_endings {
+        glyph_w * if settings.line_ending_style == crate::prefs::LineEndingStyle::Name { 5.0 } else { 2.0 }
+    } else { 0.0 };
+    let available_width = (content_width - ending_width).max(16.0);
     let wrap_width = if settings.wrap_width > 0 {
-        content_width.min(settings.wrap_width as f32 * glyph_w)
+        available_width.min(settings.wrap_width as f32 * glyph_w)
     } else {
-        content_width
+        available_width
     };
     let mut scroll = Vec2::new(if wrap { 0.0 } else { tab.buf.scroll_x }, tab.buf.scroll_y);
     tab.doc.sync(
@@ -1231,7 +1237,7 @@ fn editor_pane(
             Pos2::new(text.left() + gutter, text.bottom()),
             Pos2::new(text.right(), text.bottom() + scrollbar_width),
         );
-        let max_x = (tab.doc.widest_col() as f32 * glyph_w - content_width).max(scroll.x);
+        let max_x = (tab.doc.widest_col() as f32 * glyph_w + ending_width - content_width).max(scroll.x);
         if let Some(value) =
             scrollbar(ui, horizontal, false, scroll.x, content_width, max_x, &pal)
         {
@@ -1492,49 +1498,7 @@ fn paint_text(
             }
         }
 
-        let whitespace = settings.draw_white_space.as_str();
-        if !document.fast_layout
-            && matches!(whitespace, "all" | "selection" | "boundary" | "tracking")
-        {
-            let text = document.line_text(line);
-            let leading = text.len() - text.trim_start_matches([' ', '\t']).len();
-            let trailing = text.trim_end_matches([' ', '\t']).chars().count();
-            let len = text.chars().count();
-            let show = |col| {
-                whitespace == "all"
-                    || (whitespace == "boundary" && (col < leading || col >= trailing))
-                    || (matches!(whitespace, "selection" | "tracking")
-                        && g.regions
-                            .iter()
-                            .any(|region| region.range().contains(&Pt::new(line, col))))
-            };
-            let mark = |column, symbol, color| {
-                let rect = paint::caret_rect(galley, bound(column), g.row_h).translate(coords);
-                painter.text(
-                    rect.left_center(),
-                    Align2::LEFT_CENTER,
-                    symbol,
-                    g.small.clone(),
-                    color,
-                );
-            };
-            for (col, ch) in text.chars().enumerate() {
-                if matches!(ch, ' ' | '\t') && show(col) {
-                    mark(
-                        col,
-                        if ch == '\t' { ">" } else { "·" },
-                        if col >= trailing {
-                            pal.find_staged
-                        } else {
-                            pal.text_dim
-                        },
-                    );
-                }
-            }
-            if line + 1 < document.lines().len() && show(len) {
-                mark(len, "$", pal.text_dim);
-            }
-        }
+        invisibles::show(&painter, tab, line, coords, g, settings, pal);
 
         let folded = tab.folds.iter().any(|range| range.start == line + 1);
         if folded
@@ -1721,7 +1685,7 @@ fn prompt_text(mode: OverlayMode) -> &'static str {
         OverlayMode::Files => "> ",
         OverlayMode::Commands => ": ",
         OverlayMode::Symbols => "@",
-        OverlayMode::Syntax | OverlayMode::Language => "",
+        OverlayMode::Syntax | OverlayMode::Language | OverlayMode::Whitespace => "",
     }
 }
 

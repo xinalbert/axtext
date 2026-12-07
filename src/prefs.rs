@@ -8,6 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+mod invisibles;
+pub use invisibles::{ControlStyle, LineEndingStyle, WhitespaceMode};
+
 pub(crate) const DEFAULT_PREFERENCES: &str = include_str!("../data/Preferences.default.jsonc");
 const PREFERENCES_NAME: &str = "Preferences.json";
 
@@ -104,7 +107,17 @@ pub struct Settings {
     #[serde(rename = "fallback_encoding")]
     pub fallback_encoding: String,
     #[serde(rename = "draw_white_space")]
-    pub draw_white_space: String,
+    pub draw_white_space: WhitespaceMode,
+    pub show_spaces: bool,
+    pub show_tabs: bool,
+    pub show_unicode_whitespace: bool,
+    pub show_line_endings: bool,
+    pub line_ending_style: LineEndingStyle,
+    pub show_control_characters: bool,
+    pub control_character_style: ControlStyle,
+    pub whitespace_color: Option<String>,
+    pub trailing_whitespace_color: Option<String>,
+    pub control_character_color: Option<String>,
     #[serde(rename = "indent_guide_options")]
     pub indent_guide_options: Vec<String>,
     pub show_indent_guides: Option<bool>,

@@ -81,6 +81,10 @@ pub enum Cmd {
     ToggleWordWrap,
     ToggleCentered,
     ToggleWhitespace,
+    SelectWhitespace,
+    SetWhitespace(crate::prefs::WhitespaceMode),
+    ToggleLineEndings,
+    ToggleControlCharacters,
     ToggleIndentGuides,
     ToggleFold,
     FoldAt(usize),
@@ -212,6 +216,10 @@ impl Cmd {
             ToggleWordWrap => ("cmd-toggle-word-wrap", ""),
             ToggleCentered => ("cmd-toggle-centered", "⇧⌘⌃U"),
             ToggleWhitespace => ("cmd-toggle-whitespace", ""),
+            SelectWhitespace => ("cmd-select-whitespace", ""),
+            SetWhitespace(mode) => (mode.message(), ""),
+            ToggleLineEndings => ("cmd-toggle-line-endings", ""),
+            ToggleControlCharacters => ("cmd-toggle-control-characters", ""),
             ToggleIndentGuides => ("cmd-toggle-indent-guides", ""),
             ToggleFold | FoldAt(_) => ("cmd-toggle-fold", ""),
             ToggleTheme => ("cmd-toggle-theme", ""),
@@ -292,7 +300,8 @@ impl Cmd {
                 | ToggleSideBar | ShowGit | HidePanel | TogglePanel | ShowConsole
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
                 | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
-                | ToggleWordWrap | ToggleCentered | ToggleWhitespace | ToggleIndentGuides
+                | ToggleWordWrap | ToggleCentered | ToggleWhitespace | SelectWhitespace | SetWhitespace(_)
+                | ToggleLineEndings | ToggleControlCharacters | ToggleIndentGuides
                 | ToggleTheme | SelectLanguage | SetLanguage(_)
         )
     }
@@ -363,6 +372,7 @@ pub enum OverlayMode {
     Symbols,
     Syntax,
     Language,
+    Whitespace,
 }
 
 pub struct Overlay {
