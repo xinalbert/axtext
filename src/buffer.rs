@@ -81,6 +81,7 @@ pub struct SaveResult {
     lines: Option<(Lines, usize)>,
     format: Format,
     rules: crate::editorconfig::Rules,
+    pub encoding_conflict: Option<Encoding>,
 }
 
 #[derive(Clone, Debug)]
@@ -1386,7 +1387,10 @@ impl Buffer {
             .final_newline
             .unwrap_or(settings.ensure_newline_at_eof_on_save);
         let mut format = self.format.clone();
-        if let Some(encoding) = rules.encoding.filter(|_| !format.encoding_override) {
+        let project_encoding = rules.encoding.filter(|_| !format.encoding_override);
+        let encoding_conflict = project_encoding
+            .filter(|&encoding| self.path.is_some() && encoding != format.encoding);
+        if let Some(encoding) = project_encoding.filter(|_| self.path.is_none()) {
             format.encoding = encoding;
             format.bom = encoding.has_default_bom();
         }
@@ -1412,6 +1416,7 @@ impl Buffer {
             lines,
             format,
             rules,
+            encoding_conflict,
         })
     }
 
@@ -1879,6 +1884,48 @@ mod tests {
         let stamp = b.disk_stamp.clone();
         b.write_to(&md, &settings, stamp.as_ref(), 1.0).unwrap();
         assert_eq!(fs::read(&md).unwrap(), b"markdown  \r\n");
+    }
+
+    #[test]
+    fn editorconfig_preserves_existing_encoding_until_explicit_conversion() {
+        use std::fs;
+        let settings = Settings::default();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".editorconfig"), "root = true\n[*]\ncharset = latin1\n")
+            .unwrap();
+        let path = dir.path().join("existing.txt");
+        for (bytes, requested) in [
+            (&b"\xc3\xa9"[..], None),
+            (&b"\xef\xbb\xbf\xc3\xa9"[..], None),
+            (&b"\xe9\x00"[..], Some(Encoding::Utf16Le)),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            let mut buffer = Buffer::open(&path, &settings, requested).unwrap();
+            assert_eq!(buffer.line_text(0), "é");
+            let save = buffer
+                .prepare_save(&path, &settings, buffer.disk_stamp.as_ref())
+                .unwrap();
+            assert_eq!(save.encoding_conflict, Some(Encoding::Latin1));
+            buffer.commit_save(&path, save, 0.0);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+
+            buffer.set_encoding(Encoding::Latin1, 1.0);
+            let save = buffer
+                .prepare_save(&path, &settings, buffer.disk_stamp.as_ref())
+                .unwrap();
+            assert_eq!(save.encoding_conflict, None);
+            buffer.commit_save(&path, save, 2.0);
+            assert_eq!(fs::read(&path).unwrap(), b"\xe9");
+        }
+
+        let new_path = dir.path().join("new.txt");
+        let mut buffer = Buffer::from_text("é", &settings);
+        buffer.write_to(&new_path, &settings, None, 0.0).unwrap();
+        assert_eq!(fs::read(&new_path).unwrap(), b"\xe9");
+        buffer.set_encoding(Encoding::Latin1, 1.0);
+        buffer.insert("🧪", 2.0);
+        assert!(buffer.prepare_save(&new_path, &settings, buffer.disk_stamp.as_ref()).is_err());
+        assert_eq!(fs::read(&new_path).unwrap(), b"\xe9");
     }
 
     #[test]

@@ -755,13 +755,25 @@ impl App {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return false;
         };
+        let encoding_conflict = result.encoding_conflict;
         tab.buf.commit_save(path, result, self.time * 1000.0);
+        let encoding = tab.buf.format.encoding;
         tab.clear_recovery();
         tab.external_change = false;
         // Saving can replace the backing file or rebind the tab without editing its text.
         self.cancel_tab_loads(id);
         self.remember(path);
-        self.set_status(&self.locale.with("status-saved", [("name", file_name(path).into())]));
+        if let Some(project_encoding) = encoding_conflict {
+            let message = self.locale.with("status-saved-encoding-conflict", [
+                ("name", file_name(path).into()),
+                ("encoding", encoding.label().into()),
+                ("project", project_encoding.label().into()),
+            ]);
+            self.log_line(&message);
+            self.set_status(&message);
+        } else {
+            self.set_status(&self.locale.with("status-saved", [("name", file_name(path).into())]));
+        }
         true
     }
 

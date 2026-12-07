@@ -266,6 +266,7 @@ status-copy-read-only = Document is read-only. Use Save As to write a copy.
 status-file-open-elsewhere = This file is already open in another tab.
 status-save-error = Save failed: { $error }
 status-saved = Saved { $name }
+status-saved-encoding-conflict = Saved { $name } as { $encoding }. EditorConfig specifies { $project }. Use File Encoding to convert.
 status-save-before-reload = Save this document before reloading it.
 status-reloaded = Reloaded { $name }
 status-reload-error = Reload failed: { $error }

@@ -261,6 +261,7 @@ status-copy-read-only = 文档为只读。可使用另存为保存副本。
 status-file-open-elsewhere = 此文件已在其他标签页中打开。
 status-save-error = 保存失败：{ $error }
 status-saved = 已保存 { $name }
+status-saved-encoding-conflict = 已保存 { $name }，保留 { $encoding } 编码。EditorConfig 指定了 { $project }，可通过文件编码菜单转换。
 status-save-before-reload = 请先保存文档，再重新加载。
 status-reloaded = 已重新加载 { $name }
 status-reload-error = 重新加载失败：{ $error }
