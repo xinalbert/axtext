@@ -49,6 +49,7 @@
 | `src/syntax.rs` | 编辑命令的语言模式和词法检查 | `Lang::from_path`、`Lang::from_scope`、`tokenize` | 折叠、括号、注释及代码编辑上下文，手动语法选择与输入辅助共用语言模式 |
 | `src/file_io.rs`、`src/loading.rs`、`src/editorconfig.rs` | 文件持久化、后台打开和配置规则 | 编解码、磁盘版本、原子提交、后台加载队列与并发限制 | 文件格式、覆盖防护与分页预览 |
 | `src/search.rs`、`src/code.rs` | 搜索和代码结构 | 查询键、匹配结果生命周期、词法检查点、括号和折叠 | 替换与语言级交互 |
+| `src/project_search.rs`、`src/ui/project_search.rs`、`src/view/project_search.rs` | 项目全文搜索 | `Search::start`、`scan`、`open_project_hit`、`show` | 忽略规则、目录和文件筛选、已加载缓冲区快照、异步定位和侧栏结果 |
 | `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedWorkspace`、`WorkspaceStore`、`Recovery` | 配置加载、版本迁移、快照文件、恢复草稿及显式释放会话锁 |
 | `AGENTS.md`、`MECHANICS.md`、`mechanics.json` | 开发约定和编辑器机制 | 构建命令、指标、快捷键说明 | 默认行为变化时用于同步文档 |
 
@@ -57,6 +58,7 @@
 - 输入从 `ui::App` 进入，通过 `Cmd` 或 `Intent` 到 `commands.rs`，再修改 `Buffer`。
 - 键入、退格和换行在 `buffer::typing` 决策，通过 `code::cursor_context`、`closing_quote` 和行 token 识别注释／字符串。`Tab::sync_editing_language` 在编辑派发时同步手动语言；粘贴和 IME 提交使用原有字面插入路径。
 - 文件命令和确认对话框通过 `ui::files` 提交。后台重载、查找和 AccessKit 使用 `Tab::document_version` 检查文档版本。
+- 项目搜索从活动栏或 `Cmd::FindInFiles` 进入。目录遍历和匹配在后台运行。结果定位核对缓冲区版本或磁盘版本与解码编码，后台打开完成后再选中命中。
 - Git 从侧栏或 `Cmd::ShowGit` 进入，通过 `ui::source_control` 发起后台请求，由 `git::Git` 调系统可执行文件。切分支和 Pull 经 Workspace 检查全部窗口的未保存文档。
 - Git 差异在后台解析成行范围；视图消费共享结果，顶部保留临时差异标签。活动差异不接收正文输入，普通文档、撤销和分屏状态保持在原窗口中；临时差异不写入 Workspace 快照。
 - Git 文件树状态从每个根目录后台发现仓库，原生通知只标记失效路径，`Git::refresh` 查询真实状态。结果按仓库合并；只有变化的文件／祖先及受影响比较被更新。手动刷新完整检查，原生监听失败时保留定时后备。
@@ -76,4 +78,4 @@
 
 ## 最后更新时间
 
-- 2026-12-07 13:48 +0800
+- 2026-12-07 17:13 +0800
