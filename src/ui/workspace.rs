@@ -7,7 +7,6 @@ mod tests;
 use super::files::CloseKind;
 use super::settings_page::Close as SettingsClose;
 use super::{App, Tab};
-use crate::buffer::Buffer;
 #[cfg(target_os = "macos")]
 use crate::cmd::Cmd;
 use crate::session::{SavedWorkspace, WorkspaceStore};
@@ -299,15 +298,7 @@ impl Workspace {
             target.tabs = vec![source.tabs.remove(index)];
             target.cur = 0;
             target.refresh_side();
-            if source.tabs.is_empty() {
-                source
-                    .tabs
-                    .push(Tab::new(Buffer::untitled(&source.settings)));
-            }
-            if index < source.cur {
-                source.cur -= 1;
-            }
-            source.cur = source.cur.min(source.tabs.len() - 1);
+            source.finish_tab_removal(index, ctx);
             source.refresh_side();
             source.layout_dirty = true;
             Some(target)
@@ -625,18 +616,19 @@ impl eframe::App for Workspace {
                 (
                     editor.locale,
                     editor.menu_commands_active(),
-                    editor.tabs[editor.cur].is_read_only(),
+                    editor.tabs.get(editor.cur).is_some_and(Tab::is_read_only),
+                    !editor.tabs.is_empty(),
                     editor.native_field_focused,
                     editor.settings_open(),
                     editor.file_action_mask(),
                 )
             });
-            if let (Some(menu), Some((locale, active, read_only, field, settings, file_actions))) = (&self.menu, status) {
+            if let (Some(menu), Some((locale, active, read_only, has_document, field, settings, file_actions))) = (&self.menu, status) {
                 if locale != self.menu_locale {
                     menu.localize(locale);
                     self.menu_locale = locale;
                 }
-                menu.update(active, read_only, field, settings, file_actions);
+                menu.update(active, read_only, has_document, field, settings, file_actions);
             }
         }
     }

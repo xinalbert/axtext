@@ -392,6 +392,7 @@ pub struct App {
     pub(crate) split: Option<split::Split>,
     pub pal: Palette,
     pub tabs: Vec<Tab>,
+    /// Active tab index; zero when the window has no documents.
     pub cur: usize,
     pub folders: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
@@ -704,7 +705,8 @@ impl App {
     }
 
     fn editor_has_input(&self, ctx: &egui::Context) -> bool {
-        self.focused_field(ctx).is_none()
+        !self.tabs.is_empty()
+            && self.focused_field(ctx).is_none()
             && ctx.memory(|memory| match memory.focused() {
                 Some(id) => id == edit_id(),
                 None => !self.started && self.edit_focus,
@@ -721,7 +723,7 @@ impl App {
 
     fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
         use egui::accesskit::{Action, ActionData};
-        if request.target_node != edit_id().accesskit_id() {
+        if self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
             return;
         }
         match (request.action, request.data) {
@@ -792,7 +794,7 @@ impl App {
             if self.settings_prompt_open() || self.file_modal_visible() || self.exit_approved {
                 break;
             }
-            let tab_before_event = self.tabs[self.cur].id;
+            let tab_before_event = self.tabs.get(self.cur).map(|tab| tab.id);
             match ev {
                 egui::Event::Key {
                     key,
@@ -938,7 +940,7 @@ impl App {
                 }
             }
             self.intents = actions;
-            if self.tabs[self.cur].id != tab_before_event {
+            if self.tabs.get(self.cur).map(|tab| tab.id) != tab_before_event {
                 self.cancel_composition();
                 self.sync_split();
             }
@@ -1265,6 +1267,7 @@ impl App {
             (true, false, false, egui::Key::S) => Save,
             (true, false, true, egui::Key::S) => SaveAs,
             (true, true, false, egui::Key::S) => SaveAll,
+            (true, true, _, egui::Key::W) => CloseAll,
             (true, false, _, egui::Key::W) => Close,
             (true, false, false, egui::Key::Z) => Undo,
             (true, false, true, egui::Key::Z) => Redo,
@@ -1695,6 +1698,147 @@ mod component_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn closing_the_last_file_leaves_an_empty_window_that_can_create_open_and_configure() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.txt");
+        let preferences = directory.path().join("Preferences.json");
+        std::fs::write(&path, "from disk").unwrap();
+        std::fs::write(&preferences, "{}").unwrap();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.preferences_path = Some(preferences);
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![
+            key(Key::W, Modifiers::COMMAND),
+            Event::Text("ignored".into()),
+            Event::Ime(egui::ImeEvent::Commit("忽略".into())),
+            key(Key::ArrowDown, Modifiers::NONE),
+        ]);
+        assert!(app.tabs.is_empty());
+        assert_eq!(app.cur, 0);
+        assert!(app.split.is_none());
+        assert!(!app.reg.text.is_positive());
+        assert!(view::caret_rect(&app).is_none());
+        assert!(!app.editor_has_input(&ctx));
+        for (_, commands) in crate::menu::GROUPS {
+            for cmd in commands.iter().filter(|cmd| cmd.requires_document()) {
+                app.run(cmd.clone(), &ctx);
+            }
+        }
+        ctx.run_ui(RawInput::default(), |ui| {
+            app.tick(&ctx);
+            app.draw(ui);
+        }).drop_without_applying_deltas();
+        assert!(app.tabs.is_empty());
+        assert!(app.file_dialog().is_none());
+
+        app.run(Cmd::OpenSettings, &ctx);
+        assert!(app.settings_open());
+        assert_eq!(app.tabs.len(), 2);
+        app.run(Cmd::Close, &ctx);
+        assert!(!app.settings_open());
+        assert!(app.tabs.is_empty());
+        frame(&mut app, &ctx, vec![key(Key::N, Modifiers::COMMAND), Event::Text("new text".into())]);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.buf().unwrap().line_text(0), "new text");
+        app.run(Cmd::Close, &ctx);
+        app.finish_close(true, &ctx);
+        assert!(app.tabs.is_empty());
+        app.open_path(&path, &ctx);
+        frame(&mut app, &ctx, vec![Event::Text("edited ".into())]);
+        assert_eq!(app.buf().unwrap().line_text(0), "edited from disk");
+    }
+
+    #[test]
+    fn close_all_preserves_unsaved_files_on_cancel_and_save_failure() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let first = app.tabs[app.cur].id;
+        app.tabs[app.cur].buf.insert("first unsaved", 0.0);
+        app.run(Cmd::New, &ctx);
+        let second = app.tabs[app.cur].id;
+        app.tabs[app.cur].buf.insert("second unsaved", 0.0);
+        app.run(Cmd::SplitRight, &ctx);
+        app.run(Cmd::CloseAll, &ctx);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(matches!(app.file_dialog(), Some(FileDialog::Close(tab)) if tab.id == first));
+        app.cancel_close();
+        assert!(app.file_dialog().is_none());
+        assert!(app.tabs.iter().all(|tab| tab.buf.dirty));
+        app.run(Cmd::CloseAll, &ctx);
+        app.finish_close(false, &ctx);
+        app.cancel_file_prompt(&ctx);
+        assert!(app.file_dialog().is_none());
+        assert_eq!(app.tabs.len(), 2);
+
+        app.run(Cmd::CloseAll, &ctx);
+        app.finish_close(false, &ctx);
+        app.submit_file_path(directory.path().join("missing/file.txt"), &ctx);
+        assert!(matches!(app.file_dialog(), Some(FileDialog::Close(tab)) if tab.id == first));
+        assert_eq!(app.tabs[0].buf.line_text(0), "first unsaved");
+        app.finish_close(false, &ctx);
+        let saved = directory.path().join("saved.txt");
+        app.submit_file_path(saved.clone(), &ctx);
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "first unsaved");
+        assert_eq!(app.tabs.len(), 1);
+        assert!(matches!(app.file_dialog(), Some(FileDialog::Close(tab)) if tab.id == second));
+        app.finish_close(true, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        assert!(app.tabs.is_empty());
+        assert!(app.split.is_none());
+        assert!(app.file_dialog().is_none());
+    }
+
+    #[test]
+    fn close_all_cancels_background_opens_without_recreating_tabs() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..3).map(|index| {
+            let path = directory.path().join(format!("{index}.txt"));
+            std::fs::write(&path, "background document").unwrap();
+            path
+        }).collect();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::CloseAll, &ctx);
+        app.open_paths(paths, &ctx);
+        assert!(app.is_loading());
+        assert_eq!(app.tabs.len(), 3);
+        frame(&mut app, &ctx, vec![key(Key::W, Modifiers { alt: true, ..Modifiers::COMMAND })]);
+        app.finish_loads(&ctx);
+        assert!(!app.is_loading());
+        assert!(app.tabs.is_empty());
+        frame(&mut app, &ctx, vec![]);
+        assert!(app.tabs.is_empty());
+    }
+
+    #[test]
+    fn close_all_waits_for_background_save_before_removing_the_last_tab() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("saved.txt");
+        std::fs::write(&path, "original").unwrap();
+        let mut app = App::new(Settings::default(), &[path.clone()], None, None);
+        app.tabs[0].buf.background_save = true;
+        app.tabs[0].buf.insert("edited ", 0.0);
+        let id = app.tabs[0].id;
+        app.run(Cmd::CloseAll, &ctx);
+        app.finish_close(false, &ctx);
+        assert!(app.is_saving());
+        assert_eq!(app.tabs[0].id, id);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.is_saving() {
+            assert!(std::time::Instant::now() < deadline);
+            app.finish_save(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(app.tabs.is_empty());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "edited original");
+        frame(&mut app, &ctx, vec![]);
     }
 
     #[test]

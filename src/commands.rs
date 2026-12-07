@@ -27,6 +27,7 @@ fn command_list() -> Vec<Cmd> {
         CancelOpen,
         ToggleReadOnly,
         Close,
+        CloseAll,
         CopyPath,
         Undo,
         Redo,
@@ -273,6 +274,9 @@ impl App {
         if self.run_settings_command(&cmd, ctx) {
             return;
         }
+        if cmd.requires_document() && self.tabs.is_empty() {
+            return;
+        }
         let preference = match &cmd {
             FontLarger | FontSmaller | FontReset => Some("font_size"),
             ToggleMinimap => Some("hide_minimap"),
@@ -303,6 +307,7 @@ impl App {
                 self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
                 self.cur = self.tabs.len() - 1;
                 self.after_edit(ctx);
+                self.focus_editor(ctx);
                 self.set_message("status-new");
             }
             Open => {
@@ -354,6 +359,7 @@ impl App {
                 });
             }
             Close => self.close_tab(self.cur, ctx),
+            CloseAll => self.close_all_tabs(ctx),
             Undo => {
                 if let Some(t) = self.tabs.get_mut(self.cur) {
                     t.buf.undo(now);
@@ -568,10 +574,18 @@ impl App {
                 self.refresh_side();
             }
             TogglePanel => {
+                if self.tabs.is_empty() {
+                    self.panel = PanelKind::Console;
+                }
                 self.panel_open = !self.panel_open;
                 self.settings.panel_visible = self.panel_open;
                 if self.panel_open {
-                    self.focus(ctx, crate::ui::find_id());
+                    let field = if matches!(self.panel, PanelKind::Console) {
+                        crate::ui::console_id()
+                    } else {
+                        crate::ui::find_id()
+                    };
+                    self.focus(ctx, field);
                 } else {
                     self.search.clear();
                     self.focus_editor(ctx);
@@ -582,11 +596,12 @@ impl App {
                 self.panel_open = true;
                 self.panel = PanelKind::Console;
                 self.settings.panel_visible = true;
-                let tab = &self.tabs[self.cur];
-                self.log_line(&self.locale.with("console-view", [
-                    ("count", tab.buf.lines().len().into()),
-                    ("name", tab.display_name(self.locale).into()),
-                ]));
+                if let Some(tab) = self.tabs.get(self.cur) {
+                    self.log_line(&self.locale.with("console-view", [
+                        ("count", tab.buf.lines().len().into()),
+                        ("name", tab.display_name(self.locale).into()),
+                    ]));
+                }
                 self.focus(ctx, crate::ui::console_id());
             }
             NextFile => {
@@ -1027,7 +1042,8 @@ impl App {
     }
 
     pub fn preview_find(&mut self, ctx: &egui::Context) {
-        let point = self.tabs[self.cur]
+        let Some(tab) = self.tabs.get(self.cur) else { return };
+        let point = tab
             .buf
             .regions()
             .last()
@@ -1042,7 +1058,7 @@ impl App {
     }
 
     pub fn apply_find_navigation(&mut self, ctx: &egui::Context) {
-        let tab = &mut self.tabs[self.cur];
+        let Some(tab) = self.tabs.get_mut(self.cur) else { return };
         if !self.search.is_for_document(tab.document_version()) {
             return;
         }
@@ -1229,6 +1245,7 @@ impl App {
     pub fn command_items(&self) -> Vec<Item> {
         command_list()
             .iter()
+            .filter(|cmd| !cmd.requires_document() || !self.tabs.is_empty())
             .map(|c| {
                 let (id, key) = c.describe();
                 let label = self.locale.text(id);

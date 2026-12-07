@@ -278,9 +278,6 @@ impl App {
             }
             self.tabs.push(tab);
         }
-        if self.tabs.is_empty() {
-            self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
-        }
         self.cur = self
             .tabs
             .iter()
@@ -305,7 +302,7 @@ impl App {
             .map(|tab| tab.snapshot(discarded.contains(&tab.id)))
             .collect();
         let active_tab = if let Some(page) = settings {
-            Some(page.previous_tab)
+            page.previous_tab
         } else {
             self.tabs.get(self.cur).map(|tab| tab.id)
         };

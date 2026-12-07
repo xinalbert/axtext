@@ -49,6 +49,7 @@ struct CloseRequest {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CloseKind {
     Tab,
+    AllTabs,
     Window,
     Quit,
 }
@@ -205,11 +206,13 @@ impl App {
                 self.request_reload(encoding, ctx);
             }
             self.after_edit(ctx);
+            self.focus_editor(ctx);
             self.set_status(&self.locale.with("status-switch-file", [("name", file_name(path).into())]));
             return;
         }
         if background || should_load_in_background(path) {
             self.start_load(path.to_owned(), encoding, None, None, ctx);
+            self.focus_editor(ctx);
             return;
         }
         match Buffer::open(path, &self.settings, encoding) {
@@ -222,6 +225,7 @@ impl App {
                     self.goto_line(p.line);
                 }
                 self.after_edit(ctx);
+                self.focus_editor(ctx);
                 self.set_status(&self.locale.with("status-open-file", [("name", file_name(path).into())]));
             }
             Err(e) => {
@@ -357,7 +361,7 @@ impl App {
     }
 
     pub(crate) fn change_page(&mut self, forward: bool, ctx: &egui::Context) {
-        let tab = &self.tabs[self.cur];
+        let Some(tab) = self.tabs.get(self.cur) else { return };
         let (Some(page), Some(path)) = (tab.page, tab.buf.path.clone()) else {
             return;
         };
@@ -405,16 +409,43 @@ impl App {
         } else {
             tab.clear_recovery();
         }
-        if self.tabs.is_empty() {
-            self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
-        }
+        self.finish_tab_removal(index, ctx);
+    }
+
+    pub(super) fn finish_tab_removal(&mut self, index: usize, ctx: &egui::Context) {
         if index < self.cur {
             self.cur -= 1;
         }
-        self.cur = self.cur.min(self.tabs.len() - 1);
+        self.cur = self.cur.min(self.tabs.len().saturating_sub(1));
+        self.sync_split();
+        self.cancel_composition();
+        self.dragging = false;
+        self.search.clear();
+        if self.tabs.is_empty() {
+            self.reg.text = egui::Rect::NOTHING;
+            self.reg.minimap = egui::Rect::NOTHING;
+            if matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
+                self.panel_open = false;
+            }
+            if matches!(self.prompt, Prompt::GotoLine) {
+                self.prompt = Prompt::None;
+            }
+        }
         self.refresh_changed_directories();
         self.after_edit(ctx);
         self.focus_editor(ctx);
+    }
+
+    pub(crate) fn close_all_tabs(&mut self, ctx: &egui::Context) {
+        if self.is_saving() || self.file_modal_visible() {
+            return;
+        }
+        self.files.close_request = Some(CloseRequest {
+            tabs: self.tabs.iter().map(|tab| tab.id).collect(),
+            discarded: Vec::new(),
+            kind: CloseKind::AllTabs,
+        });
+        self.advance_close(ctx);
     }
 
     pub fn request_quit(&mut self, ctx: &egui::Context) {
@@ -468,6 +499,20 @@ impl App {
         let Some(mut request) = self.files.close_request.take() else {
             return;
         };
+        if matches!(request.kind, CloseKind::Tab | CloseKind::AllTabs) {
+            while let Some(id) = request.tabs.first().copied() {
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                    if self.tabs[index].buf.dirty && !request.discarded.contains(&id) {
+                        self.files.close_request = Some(request);
+                        break;
+                    }
+                    self.remove_tab(index, ctx);
+                }
+                request.tabs.remove(0);
+            }
+            ctx.request_repaint();
+            return;
+        }
         request.tabs.retain(|id| {
             self.tabs
                 .iter()
@@ -485,11 +530,7 @@ impl App {
                     self.suspended = true;
                     self.close_decision = Some(CloseDecision::Quit(Some(request.discarded)));
                 }
-                CloseKind::Tab => {
-                    if let Some(index) = self.tabs.iter().position(|t| request.discarded.contains(&t.id)) {
-                        self.remove_tab(index, ctx);
-                    }
-                }
+                CloseKind::Tab | CloseKind::AllTabs => unreachable!("handled tab closure above"),
             }
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
@@ -506,11 +547,13 @@ impl App {
     }
 
     pub(crate) fn save_current(&mut self, ctx: &egui::Context) {
-        self.save_tab(self.tabs[self.cur].id, ctx);
+        if let Some(tab) = self.tabs.get(self.cur) {
+            self.save_tab(tab.id, ctx);
+        }
     }
 
     pub(crate) fn save_current_as(&mut self, ctx: &egui::Context) {
-        let source = self.tabs[self.cur].document_version();
+        let Some(source) = self.tabs.get(self.cur).map(Tab::document_version) else { return };
         self.open_prompt(Prompt::SaveAs(source), ctx);
     }
 
@@ -643,6 +686,9 @@ impl App {
     pub fn cancel_save_conflict(&mut self) {
         self.files.save_conflict = None;
         self.files.save_queue.clear();
+        if self.files.close_request.as_ref().is_some_and(|request| request.kind == CloseKind::AllTabs) {
+            self.cancel_close();
+        }
     }
 
     pub fn cancel_close(&mut self) {
@@ -660,14 +706,7 @@ impl App {
         {
             return;
         }
-        if self.files.close_request.as_ref().is_some_and(|r| r.kind == CloseKind::Tab) {
-            self.files.close_request = None;
-            if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
-                self.remove_tab(index, ctx);
-            }
-        } else {
-            self.advance_close(ctx);
-        }
+        self.advance_close(ctx);
     }
 
     fn write_tab(
@@ -756,6 +795,9 @@ impl App {
     pub fn cancel_file_prompt(&mut self, ctx: &egui::Context) {
         if matches!(self.prompt, Prompt::SaveAs(_)) {
             self.files.save_queue.clear();
+            if self.files.close_request.as_ref().is_some_and(|request| request.kind == CloseKind::AllTabs) {
+                self.cancel_close();
+            }
         }
         self.prompt = Prompt::None;
         self.prompt_text.clear();
@@ -769,7 +811,7 @@ impl App {
     }
 
     pub fn request_reload(&mut self, encoding: Option<Encoding>, ctx: &egui::Context) {
-        let tab = &self.tabs[self.cur];
+        let Some(tab) = self.tabs.get(self.cur) else { return };
         if tab.saving {
             self.set_message("status-wait-save");
         } else if tab.buf.path.is_none() {
@@ -835,7 +877,7 @@ impl App {
     }
 
     pub(super) fn check_current_file(&mut self, ctx: &egui::Context) {
-        let tab = &mut self.tabs[self.cur];
+        let Some(tab) = self.tabs.get_mut(self.cur) else { return };
         if tab.pending_view.is_some() {
             return;
         }

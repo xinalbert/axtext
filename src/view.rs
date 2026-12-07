@@ -113,7 +113,8 @@ fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, comman
         } else if app.settings_open() {
             cmd.available_in_settings()
         } else {
-            !cmd.edits_document() || !app.tabs[app.cur].is_read_only()
+            (!cmd.requires_document() || !app.tabs.is_empty())
+                && (!cmd.edits_document() || !app.tabs.get(app.cur).is_some_and(Tab::is_read_only))
         };
         if ui
             .add_enabled(
@@ -438,7 +439,9 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 // ------------------------------------------------------------- bottom panel
 
 fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    if !app.panel_open {
+    if !app.panel_open
+        || (app.tabs.is_empty() && matches!(app.panel, PanelKind::Find | PanelKind::Replace))
+    {
         return;
     }
     let kind = app.panel.clone();
@@ -902,6 +905,21 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let frame = Frame::new().fill(app.pal.background).inner_margin(Margin::same(0));
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let rect = ui.available_rect_before_wrap();
+        if app.tabs.is_empty() {
+            app.apply_pane_geometry(Pane::default());
+            ui.vertical_centered(|ui| {
+                ui.add_space((rect.height() * 0.5 - 48.0).max(0.0));
+                ui.label(RichText::new(app.locale.text("empty-editor")).color(app.pal.text_dim));
+                ui.add_space(12.0);
+                if ui.button(app.locale.text("cmd-new")).clicked() {
+                    app.run(Cmd::New, ctx);
+                }
+                if ui.button(app.locale.text("cmd-open")).clicked() {
+                    app.run(Cmd::Open, ctx);
+                }
+            });
+            return;
+        }
         let Some(split) = &mut app.split else {
             let geometry = editor_pane(app, ui, ctx, rect, app.cur, true);
             app.apply_pane_geometry(geometry);

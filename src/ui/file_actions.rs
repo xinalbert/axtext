@@ -168,10 +168,10 @@ impl App {
                 Ok(())
             }
             FileAction::OpenSide => {
-                let first = self.tabs[self.cur].id;
+                let first = self.tabs.get(self.cur).map(|tab| tab.id);
                 self.open_path(&target.path, ctx);
-                let second = self.tabs[self.cur].id;
-                if first != second {
+                let second = self.tabs.get(self.cur).map(|tab| tab.id);
+                if let Some((first, second)) = first.zip(second).filter(|(first, second)| first != second) {
                     self.split = Some(Split::new(Direction::Right, [first, second], 1));
                 }
                 self.sync_split();

@@ -19,6 +19,7 @@ struct MenuState {
     pending: RefCell<Vec<usize>>,
     active: Cell<bool>,
     read_only: Cell<bool>,
+    has_document: Cell<bool>,
     text_field_focused: Cell<bool>,
     settings_open: Cell<bool>,
     file_actions: Cell<u16>,
@@ -36,6 +37,9 @@ impl MenuState {
                         _ => true,
                     }
                     && (!self.settings_open.get() || cmd.available_in_settings())
+                    && (self.has_document.get() || !cmd.requires_document()
+                        || (self.text_field_focused.get()
+                            && matches!(cmd, Cmd::Undo | Cmd::Redo | Cmd::Cut | Cmd::Copy | Cmd::RequestPaste | Cmd::SelectAll)))
                     && (!cmd.edits_document()
                         || self.text_field_focused.get()
                         || !self.read_only.get()))
@@ -100,6 +104,7 @@ impl NativeMenu {
             pending: RefCell::default(),
             active: Cell::new(true),
             read_only: Cell::new(false),
+            has_document: Cell::new(true),
             text_field_focused: Cell::new(false),
             settings_open: Cell::new(false),
             file_actions: Cell::new(0),
@@ -200,10 +205,11 @@ impl NativeMenu {
         pending.drain(..edits);
     }
 
-    pub(crate) fn update(&self, active: bool, read_only: bool, text_field_focused: bool, settings_open: bool, file_actions: u16) {
+    pub(crate) fn update(&self, active: bool, read_only: bool, has_document: bool, text_field_focused: bool, settings_open: bool, file_actions: u16) {
         let state = self.target.ivars();
         state.active.set(active);
         state.read_only.set(read_only);
+        state.has_document.set(has_document);
         state.text_field_focused.set(text_field_focused);
         state.settings_open.set(settings_open);
         state.file_actions.set(file_actions);
@@ -232,6 +238,7 @@ fn key_equivalent(cmd: &Cmd) -> (&'static str, Flags) {
         SaveAs => ("s", shift),
         SaveAll => ("s", option),
         Close => ("w", command),
+        CloseAll => ("w", option),
         Undo => ("z", command),
         Redo => ("z", shift),
         Cut => ("x", command),
@@ -287,4 +294,31 @@ fn route_field_edit(cmd: &Cmd, events: &mut Vec<Event>) -> bool {
         });
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_window_disables_document_commands_but_keeps_field_edits() {
+        let state = MenuState {
+            ctx: egui::Context::default(),
+            commands: vec![Cmd::New, Cmd::Open, Cmd::Save, Cmd::CloseAll, Cmd::Copy, Cmd::CloseWindow],
+            pending: RefCell::default(),
+            active: Cell::new(true),
+            read_only: Cell::new(false),
+            has_document: Cell::new(false),
+            text_field_focused: Cell::new(false),
+            settings_open: Cell::new(false),
+            file_actions: Cell::new(0),
+        };
+        assert!(state.allows(0) && state.allows(1) && state.allows(5));
+        assert!(!state.allows(2) && !state.allows(3) && !state.allows(4));
+        state.text_field_focused.set(true);
+        assert!(state.allows(4));
+        assert!(!state.allows(2) && !state.allows(3));
+        state.has_document.set(true);
+        assert!(state.allows(2) && state.allows(3));
+    }
 }

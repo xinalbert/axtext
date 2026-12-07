@@ -39,7 +39,7 @@ enum Action {
 
 pub(super) struct SettingsPage {
     pub tabs: [u64; 2],
-    pub previous_tab: u64,
+    pub previous_tab: Option<u64>,
     pub previous_split: Option<Split>,
     previous_panel: (bool, PanelKind),
     feedback: Option<(String, bool)>,
@@ -90,7 +90,7 @@ impl App {
         let ids = [defaults.id, user.id];
         self.settings_page = Some(SettingsPage {
             tabs: ids,
-            previous_tab: self.tabs[self.cur].id,
+            previous_tab: self.tabs.get(self.cur).map(|tab| tab.id),
             previous_split: self.split.take(),
             previous_panel: (self.panel_open, self.panel.clone()),
             feedback: None,
@@ -117,7 +117,7 @@ impl App {
         self.cur = self
             .tabs
             .iter()
-            .position(|tab| tab.id == page.previous_tab)
+            .position(|tab| Some(tab.id) == page.previous_tab)
             .unwrap_or(0);
         self.split = page.previous_split;
         self.sync_split();

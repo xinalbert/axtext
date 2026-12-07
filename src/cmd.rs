@@ -22,6 +22,7 @@ pub enum Cmd {
     NextPage,
     ToggleReadOnly,
     Close,
+    CloseAll,
     Undo,
     Redo,
     Cut,
@@ -149,6 +150,7 @@ impl Cmd {
             NextPage => ("cmd-next-page", ""),
             ToggleReadOnly => ("cmd-toggle-read-only", ""),
             Close => ("cmd-close", "⌘W"),
+            CloseAll => ("cmd-close-all", "⌥⌘W"),
             Undo => ("cmd-undo", "⌘Z"),
             Redo => ("cmd-redo", "⇧⌘Z"),
             Cut => ("cmd-cut", "⌘X"),
@@ -240,7 +242,7 @@ impl Cmd {
     pub fn group(&self) -> &'static str {
         use Cmd::*;
         match self {
-            New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CopyPath | OpenFolder(_)
+            New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
             SplitSelectionIntoLines
@@ -273,6 +275,19 @@ impl Cmd {
 }
 
 impl Cmd {
+    /// Commands which operate on the active document require an open tab.
+    pub(crate) fn requires_document(&self) -> bool {
+        use Cmd::*;
+        !matches!(self,
+            New | Open | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
+                | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
+                | ToggleSideBar | HidePanel | TogglePanel | ShowConsole
+                | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleRulers
+                | ToggleWordWrap | ToggleCentered | ToggleWhitespace | ToggleIndentGuides
+                | ToggleTheme | SelectLanguage | SetLanguage(_)
+        )
+    }
+
     pub fn edits_document(&self) -> bool {
         use Cmd::*;
         matches!(

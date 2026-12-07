@@ -106,6 +106,11 @@ impl App {
     }
 
     pub(crate) fn sync_split(&mut self) {
+        if self.tabs.is_empty() {
+            self.split = None;
+            self.apply_pane_geometry(Default::default());
+            return;
+        }
         let Some(split) = &mut self.split else { return };
         let current = self.tabs[self.cur].id;
         let previous = split.active;

@@ -19,6 +19,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::Reload,
             Cmd::FileFormat,
             Cmd::Close,
+            Cmd::CloseAll,
             Cmd::MoveToNewWindow,
             Cmd::CloseWindow,
             Cmd::OpenSettings,

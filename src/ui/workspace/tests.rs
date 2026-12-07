@@ -1,5 +1,5 @@
 use super::*;
-use crate::buffer::{Pt, Region};
+use crate::buffer::{Buffer, Pt, Region};
 use crate::cmd::Cmd;
 use crate::prefs::Settings;
 use std::fs;
@@ -9,6 +9,54 @@ fn workspace(path: &std::path::Path) -> Workspace {
     let (store, saved) = WorkspaceStore::open(path.join("session.json")).unwrap();
     let root = App::new(Settings::default(), &[], None, None);
     Workspace::new(root, Some(store), saved, true)
+}
+
+#[test]
+fn empty_windows_restore_without_placeholder_tabs_or_discarded_drafts() {
+    let directory = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(directory.path());
+    app.root.run(Cmd::CloseAll, &ctx);
+    assert!(app.root.tabs.is_empty());
+    app.root.open_path(directory.path(), &ctx);
+    app.root.run(Cmd::New, &ctx);
+    app.root.tabs[0].buf.insert("draft", 0.0);
+    let moved = app.root.tabs[0].id;
+    app.move_tab(app.root_id, moved, &ctx);
+    assert!(app.root.tabs.is_empty());
+    assert!(app.root.split.is_none());
+    assert!(app.checkpoint().unwrap());
+    {
+        let mut child = app.children[0].editor.lock().unwrap();
+        child.run(Cmd::CloseAll, &ctx);
+        child.finish_close(true, &ctx);
+        assert!(child.tabs.is_empty());
+    }
+    app.commit(None, &BTreeSet::new()).unwrap();
+    let snapshot = app.committed.as_ref().unwrap();
+    assert_eq!(snapshot.windows.len(), 2);
+    assert!(snapshot.windows.iter().all(|window| window.tabs.is_empty() && window.active_tab.is_none()));
+    drop(app);
+    let mut restored = workspace(directory.path());
+    assert!(restored.root.tabs.is_empty());
+    assert_eq!(restored.root.folders, [directory.path()]);
+    assert_eq!(restored.children.len(), 1);
+    assert!(restored.children[0].editor.lock().unwrap().tabs.is_empty());
+    assert!(crate::session::recover(&directory.path().join("recovery")).is_empty());
+    restored.root.preferences_path = Some(directory.path().join("Preferences.json"));
+    restored.root.run(Cmd::OpenSettings, &ctx);
+    let empty = restored.root.snapshot(restored.root_id, &BTreeSet::new());
+    assert!(empty.tabs.is_empty());
+    assert!(empty.active_tab.is_none());
+    restored.root.run(Cmd::Close, &ctx);
+    assert!(restored.root.tabs.is_empty());
+    restored.root.run(Cmd::New, &ctx);
+    assert_eq!(restored.root.tabs.len(), 1);
+    restored.root.run(Cmd::Close, &ctx);
+    restored.quit = Some(Quit::Waiting);
+    restored.progress_quit(&ctx);
+    assert!(restored.root.exit_approved);
 }
 
 #[test]
@@ -445,8 +493,7 @@ fn window_close_excludes_its_draft_even_if_cleanup_is_interrupted() {
         .exists());
     let restored = workspace(directory.path());
     assert!(restored.children.is_empty());
-    assert_eq!(restored.root.tabs.len(), 1);
-    assert!(restored.root.tabs[0].buf.is_empty_file());
+    assert!(restored.root.tabs.is_empty());
     assert!(!directory
         .path()
         .join("recovery")
