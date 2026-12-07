@@ -14,6 +14,9 @@ pub(crate) mod dialog;
 mod sidebar;
 mod tab_drag;
 mod outline;
+mod git;
+mod activity;
+mod icons;
 
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, OverlayMode, PanelKind};
@@ -57,6 +60,14 @@ struct Geo {
 
 pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    if app.source_control.confirm_init {
+        // Block background text fields from consuming this frame's events
+        // before the Git modal has been laid out.
+        ui.disable();
+        ctx.memory_mut(|memory| {
+            if let Some(focused) = memory.focused() { memory.surrender_focus(focused); }
+        });
+    }
     app.reg = Reg::default();
 
     if cfg!(target_os = "macos") {
@@ -72,6 +83,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
         app.draw_settings_toolbar(ui);
     } else {
         status_bar(app, ui, &ctx);
+        activity::show(app, ui, &ctx);
         sidebar::show(app, ui, &ctx);
     }
     bottom_panel(app, ui, &ctx);
@@ -81,6 +93,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     file_dialog(app, &ctx);
     app.draw_settings_confirmation(&ctx);
     app.draw_file_operation(&ctx);
+    git::dialogs(app, &ctx);
 }
 
 fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -154,7 +167,10 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         0.0
     };
     let pal = app.pal;
-    let active = app.tabs.get(app.cur).map(|tab| tab.id);
+    let diff_tab = app.source_control.diff_open && !app.settings_open();
+    let active = if diff_tab && app.source_control.diff_active {
+        Some(crate::ui::source_control::DIFF_TAB)
+    } else { app.tabs.get(app.cur).map(|tab| tab.id) };
     let locale = app.locale;
     let settings_tabs = app.settings_tab_ids();
     let names: Vec<_> = app
@@ -163,7 +179,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         .filter(|tab| settings_tabs.is_none_or(|ids| ids.contains(&tab.id)))
         .map(|tab| (tab, app.tab_label(tab)))
         .collect();
-    let tabs: Vec<_> = names
+    let mut tabs: Vec<_> = names
         .iter()
         .map(|(tab, name)| TabItem {
             id: tab.id,
@@ -171,6 +187,12 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             dirty: tab.buf.dirty,
         })
         .collect();
+    let diff_label = app.source_control.selected.as_ref().map(|(change, _)| {
+        format!("{} · {}", change.path.file_name().unwrap_or_default().to_string_lossy(), locale.text("git-diff"))
+    }).unwrap_or_default();
+    if diff_tab {
+        tabs.push(TabItem { id: crate::ui::source_control::DIFF_TAB, label: &diff_label, dirty: false });
+    }
     let style = TabBarStyle {
         height: theme::TAB_BAR_H,
         min_tab_width: theme::TAB_MIN_WIDTH,
@@ -225,7 +247,8 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         Pos2::new(tabs_limit.left() + traffic_lights_space, tabs_limit.top()),
                         tabs_limit.max,
                     );
-                    let reorder = tab_drag::show(ui, &tabs, detach_bounds, tab_clip);
+                    let documents = if diff_tab { &tabs[..tabs.len() - 1] } else { &tabs[..] };
+                    let reorder = tab_drag::show(ui, documents, detach_bounds, tab_clip);
                     ((event, reorder), ui.min_rect().right().min(tabs_limit.right()))
                 },
                 |ui| {
@@ -285,7 +308,9 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     match event {
         Some(TabBarEvent::Select(id)) => {
-            if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
+            if id == crate::ui::source_control::DIFF_TAB {
+                app.activate_git_diff(ctx);
+            } else if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
                 app.cur = index;
                 app.sync_split();
                 app.layout_dirty = true;
@@ -293,11 +318,14 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
         }
         Some(TabBarEvent::Close(id)) => {
-            if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
+            if id == crate::ui::source_control::DIFF_TAB {
+                app.close_git_diff(ctx);
+            } else if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
                 app.close_tab(index, ctx);
             }
         }
-        Some(TabBarEvent::Detach(id)) => app.move_to_new_window(id, ctx),
+        Some(TabBarEvent::Detach(id)) if id != crate::ui::source_control::DIFF_TAB => app.move_to_new_window(id, ctx),
+        Some(TabBarEvent::Detach(_)) => {},
         Some(TabBarEvent::New) => app.run(Cmd::New, ctx),
         None => {}
     }
@@ -327,6 +355,7 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         CancelOpen,
         PreviousPage,
         NextPage,
+        Git,
     }
     let pal = app.pal;
     let locale = app.locale;
@@ -334,11 +363,15 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let opening = locale.text("status-opening");
     let changed = locale.text("status-changed");
     let read_only = locale.text("status-read-only");
+    let diff_read_only = locale.text("git-diff-readonly");
     let previous = locale.text("previous");
     let next = locale.text("next");
     let plain = locale.text("syntax-plain");
     let mixed = locale.text("status-mixed-endings");
     let mut message = Vec::new();
+    let git_branch = app.source_control.snapshot.as_ref().filter(|_| app.settings.git_enabled)
+        .map(|snapshot| format!("Git: {}", snapshot.branch));
+    if let Some(branch) = &git_branch { message.push(StatusItem::button(branch, Action::Git)); }
     if app.is_saving() {
         message.push(StatusItem::text(&saving).color(pal.caret));
     } else if app.is_loading() {
@@ -351,7 +384,9 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut right = Vec::new();
     let tab_info;
     let page_info;
-    if let Some(buffer) = app.buf() {
+    if app.source_control.diff_active {
+        right.push(StatusItem::text(&diff_read_only));
+    } else if let Some(buffer) = app.buf() {
         let head = buffer.head();
         tab_info = (
             locale.with(
@@ -433,6 +468,7 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         Some(Action::CancelOpen) => app.run(Cmd::CancelOpen, ctx),
         Some(Action::PreviousPage) => app.run(Cmd::PreviousPage, ctx),
         Some(Action::NextPage) => app.run(Cmd::NextPage, ctx),
+        Some(Action::Git) => app.run(Cmd::ShowGit, ctx),
         None => {}
     }
 }
@@ -906,6 +942,11 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let frame = Frame::new().fill(app.pal.background).inner_margin(Margin::same(0));
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let rect = ui.available_rect_before_wrap();
+        if app.source_control.diff_active {
+            app.apply_pane_geometry(Pane::default());
+            git::editor(app, ui, ctx);
+            return;
+        }
         if app.tabs.is_empty() {
             app.apply_pane_geometry(Pane::default());
             ui.vertical_centered(|ui| {

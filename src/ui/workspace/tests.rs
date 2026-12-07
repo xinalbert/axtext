@@ -12,6 +12,41 @@ fn workspace(path: &std::path::Path) -> Workspace {
 }
 
 #[test]
+fn branch_switch_checks_unsaved_documents_in_other_windows() {
+    use crate::git::{Action, Git};
+    use crate::ui::source_control::Request;
+    use std::sync::atomic::AtomicBool;
+    let directory = tempfile::tempdir().unwrap();
+    let git = Git::new("git", Arc::new(AtomicBool::new(false)));
+    git.init(directory.path()).unwrap();
+    let path = directory.path().join("notes.txt");
+    fs::write(&path, "disk").unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(&directory.path().join("session"));
+    app.root.open_path(&path, &ctx);
+    app.root.run(Cmd::MoveToNewWindow, &ctx);
+    app.dispatch_requests(&ctx);
+    {
+        let mut child = app.children[0].editor.lock().unwrap();
+        child.tabs[0].buf.insert("unsaved ", 0.0);
+    }
+    app.root.source_control.snapshot = Some(Arc::new(git.inspect(directory.path()).unwrap()));
+    app.root
+        .source_control
+        .select_directory(directory.path().to_owned());
+    app.root.source_control.snapshot = Some(Arc::new(git.inspect(directory.path()).unwrap()));
+    app.root
+        .git_request(Request::Apply(Action::SwitchBranch("other".into())), &ctx);
+    app.dispatch_requests(&ctx);
+    assert!(!app.root.source_control.busy());
+    assert!(app.root.source_control.error.is_some());
+    let child = app.children[0].editor.lock().unwrap();
+    assert_eq!(child.tabs[0].buf.line_text(0), "unsaved disk");
+    assert_eq!(fs::read_to_string(path).unwrap(), "disk");
+}
+
+#[test]
 fn empty_windows_restore_without_placeholder_tabs_or_discarded_drafts() {
     let directory = tempfile::tempdir().unwrap();
     let ctx = Context::default();

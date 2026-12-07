@@ -59,6 +59,7 @@ pub enum Cmd {
     GotoSymbol,
     GotoLine,
     ToggleSideBar,
+    ShowGit,
     NextFile,
     PrevFile,
     MoveFileLeft,
@@ -189,6 +190,7 @@ impl Cmd {
             GotoSymbol => ("cmd-goto-symbol", "⌘R"),
             GotoLine => ("cmd-goto-line", "⌃G"),
             ToggleSideBar => ("cmd-toggle-side-bar", "⌘K ⌘B"),
+            ShowGit => ("cmd-show-git", "⌃⇧G"),
             NextFile => ("cmd-next-file", "⌃⇥"),
             PrevFile => ("cmd-prev-file", "⌃⇧⇥"),
             MoveFileLeft => ("cmd-move-file-left", "⌘⇧←"),
@@ -287,7 +289,7 @@ impl Cmd {
         !matches!(self,
             New | Open | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
-                | ToggleSideBar | HidePanel | TogglePanel | ShowConsole
+                | ToggleSideBar | ShowGit | HidePanel | TogglePanel | ShowConsole
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
                 | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
                 | ToggleWordWrap | ToggleCentered | ToggleWhitespace | ToggleIndentGuides

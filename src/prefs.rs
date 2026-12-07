@@ -19,6 +19,8 @@ static DEFAULTS: LazyLock<Settings> = LazyLock::new(|| {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     pub interface_language: crate::i18n::Language,
+    pub git_enabled: bool,
+    pub git_executable: String,
     // --- typography (Preferences.sublime-settings) ---
     #[serde(rename = "font_face")]
     pub font_face: String,

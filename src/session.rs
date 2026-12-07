@@ -145,6 +145,10 @@ pub struct WorkspaceStore {
     _lock: fs::File,
 }
 
+impl Drop for WorkspaceStore {
+    fn drop(&mut self) { let _ = self._lock.unlock(); }
+}
+
 impl WorkspaceStore {
     pub(crate) fn path(&self) -> &Path {
         &self.path
@@ -208,6 +212,14 @@ pub struct Recovery {
     _lock: fs::File,
 }
 
+impl Drop for Recovery {
+    fn drop(&mut self) {
+        // A concurrently spawned process can temporarily inherit the open file
+        // before exec closes it. Release the lock explicitly when its owner ends.
+        let _ = self._lock.unlock();
+    }
+}
+
 impl Recovery {
     pub fn new(directory: &Path) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
@@ -251,7 +263,7 @@ impl Recovery {
     pub fn discard(self) {
         if fs::remove_file(&self.path).is_ok() || !self.path.exists() {
             let lock_path = self.path.with_extension("lock");
-            drop(self._lock);
+            let _ = self._lock.unlock();
             let _ = fs::remove_file(lock_path);
         }
     }
@@ -334,6 +346,31 @@ mod tests {
         assert_eq!(fs::read_to_string(&original).unwrap(), "disk\r\n");
         recovery.discard();
         assert!(recover(directory.path()).is_empty());
+    }
+
+    #[test]
+    fn ending_draft_ownership_unlocks_even_if_a_child_inherited_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let recovery = Recovery::new(directory.path()).unwrap();
+        let buffer = Buffer::from_text("draft", &Settings::default());
+        recovery.write(None, &buffer).unwrap();
+        let inherited = recovery._lock.try_clone().unwrap();
+        drop(recovery);
+        let recovered = recover(directory.path());
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].1.text, "draft");
+        drop(inherited);
+    }
+
+    #[test]
+    fn ending_workspace_ownership_releases_inherited_lock_handles() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.json");
+        let (store, _) = WorkspaceStore::open(path.clone()).unwrap();
+        let inherited = store._lock.try_clone().unwrap();
+        drop(store);
+        let (_reopened, _) = WorkspaceStore::open(path).unwrap();
+        drop(inherited);
     }
 
     #[test]

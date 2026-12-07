@@ -21,6 +21,7 @@ pub(super) enum WindowRequest {
     CancelQuit,
     Move(u64),
     FileMutation(super::file_actions::Mutation),
+    Git(crate::git::Action),
 }
 
 pub(super) enum CloseDecision {
@@ -238,6 +239,39 @@ impl Workspace {
             match request {
                 WindowRequest::Move(tab) => self.move_tab(id, tab, ctx),
                 WindowRequest::FileMutation(mutation) => self.mutate_file(id, mutation, ctx),
+                WindowRequest::Git(action) => {
+                    let root = self
+                        .with_editor(id, |editor| {
+                            editor
+                                .source_control
+                                .snapshot
+                                .as_ref()
+                                .map(|snapshot| snapshot.root.clone())
+                        })
+                        .flatten();
+                    if let Some(root) = root {
+                        let mut blocked = false;
+                        self.for_editors(|_, editor| {
+                            blocked |= editor.tabs.iter().any(|tab| {
+                                tab.buf.path.as_ref().is_some_and(|path| {
+                                    super::source_control::path_in_repository(path, &root)
+                                }) && (tab.buf.dirty || tab.is_saving())
+                            });
+                        });
+                        self.with_editor(id, |editor| {
+                            if blocked {
+                                editor.source_control.error =
+                                    Some(editor.locale.text("git-unsaved-blocked").into_owned());
+                            } else {
+                                editor.source_control.start(
+                                    super::source_control::Request::Apply(action),
+                                    &editor.settings.git_executable,
+                                    ctx,
+                                );
+                            }
+                        });
+                    }
+                }
                 WindowRequest::Close => {
                     let accepted = self.with_editor(id, |editor| {
                         editor.prepare_settings_close(SettingsClose::Window)
@@ -379,7 +413,7 @@ impl Workspace {
             return;
         };
         let mut busy = false;
-        self.for_editors(|_, editor| busy |= editor.is_saving());
+        self.for_editors(|_, editor| busy |= editor.is_saving() || editor.source_control.mutating());
         if busy {
             self.quit = Some(quit);
             return;

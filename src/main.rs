@@ -14,6 +14,7 @@ mod commands;
 mod editorconfig;
 mod file_io;
 mod grammars;
+mod git;
 mod i18n;
 mod loading;
 mod menu;

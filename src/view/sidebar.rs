@@ -1,4 +1,4 @@
-mod icons;
+pub(super) mod icons;
 
 use self::icons::Icon;
 use crate::theme::{self, Palette};
@@ -34,6 +34,28 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
         )
         .show(ui, |ui| {
             ui.add_space(8.0);
+            if app.settings.git_enabled && app.source_control.open {
+                super::git::sidebar(app, ui, ctx);
+                return None;
+            }
+            let mut add_folder = false;
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(app.locale.text("git-files"))
+                        .size(11.0)
+                        .strong()
+                        .color(pal.text_dim),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    add_folder = super::icons::Icon::Plus
+                        .button(ui, pal, &app.locale.text("cmd-open-folder"), true)
+                        .clicked();
+                });
+            });
+            if add_folder {
+                app.run(crate::cmd::Cmd::OpenFolder(None), ctx);
+            }
             let current = app
                 .buf()
                 .and_then(|buffer| buffer.path.as_deref())
@@ -58,8 +80,25 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
                             let path = absolute_path(&row.path);
                             let active = !row.dir && current.as_ref() == Some(&path);
                             let opened = !row.dir && open_files.contains(&path);
-                            let response =
-                                draw_row(ui, &row, &app.folders[row.root], active, opened, pal);
+                            let response = draw_row(
+                                ui,
+                                &row,
+                                &app.folders[row.root],
+                                active,
+                                opened,
+                                pal,
+                                app.settings
+                                    .git_enabled
+                                    .then(|| {
+                                        app.source_control.decoration(
+                                            &row.path,
+                                            row.dir,
+                                            &app.folders[row.root],
+                                        )
+                                    })
+                                    .flatten(),
+                                app.locale,
+                            );
                             if response.clicked() {
                                 if row.dir {
                                     response.request_focus();
@@ -144,6 +183,8 @@ fn draw_row(
     active: bool,
     opened: bool,
     pal: Palette,
+    git: Option<crate::ui::source_control::decorations::Decoration>,
+    locale: crate::i18n::Locale,
 ) -> Response {
     let size = vec2(ui.available_width(), theme::SIDEBAR_ROW_HEIGHT);
     let rect = ui.allocate_space(size).1;
@@ -192,7 +233,11 @@ fn draw_row(
     let root = row.depth == 0 && row.dir;
     draw_label(
         painter,
-        rect,
+        if git.is_some() {
+            rect.with_max_x(rect.right() - 22.0)
+        } else {
+            rect
+        },
         icon.x + 12.0,
         row.label.clone(),
         if root {
@@ -200,13 +245,55 @@ fn draw_row(
         } else {
             theme::UI_FONT
         },
-        if root {
+        if let Some(item) = git {
+            match item.status {
+                crate::ui::source_control::decorations::Status::Added
+                | crate::ui::source_control::decorations::Status::Untracked => {
+                    super::git::added(pal)
+                }
+                crate::ui::source_control::decorations::Status::Deleted
+                | crate::ui::source_control::decorations::Status::Conflict => {
+                    super::git::removed(pal)
+                }
+                _ => pal.number,
+            }
+        } else if root {
             pal.foreground
         } else {
             pal.side_bar_fg
         },
     );
-    response.on_hover_text(row.path.display().to_string())
+    let tooltip = if let Some(item) = git {
+        let color = match item.status {
+            crate::ui::source_control::decorations::Status::Added
+            | crate::ui::source_control::decorations::Status::Untracked => super::git::added(pal),
+            crate::ui::source_control::decorations::Status::Deleted
+            | crate::ui::source_control::decorations::Status::Conflict => super::git::removed(pal),
+            _ => pal.number,
+        };
+        if row.dir {
+            painter.circle_filled(pos2(rect.right() - 10.0, rect.center().y), 3.0, color);
+        } else {
+            painter.text(
+                pos2(rect.right() - 10.0, rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                item.status.letter(),
+                FontId::monospace(11.0),
+                color,
+            );
+        }
+        let status = if row.dir {
+            locale
+                .with("git-status-directory", [("count", item.count.into())])
+                .into_owned()
+        } else {
+            locale.text(item.status.message()).into_owned()
+        };
+        format!("{}\n{}", row.path.display(), status)
+    } else {
+        row.path.display().to_string()
+    };
+    response.on_hover_text(tooltip)
 }
 
 fn draw_label(

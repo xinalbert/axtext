@@ -72,6 +72,7 @@ fn command_list() -> Vec<Cmd> {
         GotoSymbol,
         GotoLine,
         ToggleSideBar,
+        ShowGit,
         TogglePanel,
         ShowConsole,
         NextFile,
@@ -273,6 +274,21 @@ impl App {
     // ---------------------------------------------------------------- run one
 
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
+        if matches!(cmd, Cmd::CloseAll) {
+            self.source_control.diff_open = false;
+            self.source_control.diff_active = false;
+        }
+        if self.source_control.diff_active {
+            if matches!(cmd, Cmd::Close) {
+                self.close_git_diff(ctx);
+                return;
+            }
+            if matches!(cmd, Cmd::New | Cmd::OpenSettings | Cmd::NextFile | Cmd::PrevFile | Cmd::CloseAll) {
+                self.source_control.diff_active = false;
+            } else if cmd.requires_document() {
+                return;
+            }
+        }
         use Cmd::*;
         if self.run_settings_command(&cmd, ctx) {
             return;
@@ -574,6 +590,9 @@ impl App {
             GotoSymbol => self.open_overlay(OverlayMode::Symbols, ctx),
             GotoLine => self.open_prompt(Prompt::GotoLine, ctx),
             GotoLineNum(line) => self.goto_line(line),
+            ShowGit => {
+                if self.settings.git_enabled { self.show_source_control(ctx); }
+            }
             ToggleSideBar => {
                 self.side_open = !self.side_open;
                 self.settings.side_bar_visible = self.side_open;

@@ -4,6 +4,8 @@
 
   // Interface and text
   "interface_language": "system", // system, en-US, or zh-CN
+  "git_enabled": true, // Native Git sidebar; no embedded terminal
+  "git_executable": "git", // System Git executable, or an absolute executable path
   "theme": "Default", // Default or dark for the dark palette, light for the light palette
   "font_size": 12.0, // Editor text size in logical points
   "line_spacing": 1.0, // Extra spacing between rows, in logical points

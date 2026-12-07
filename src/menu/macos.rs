@@ -248,6 +248,7 @@ fn key_equivalent(cmd: &Cmd) -> (&'static str, Flags) {
         Find => ("f", command),
         Replace => ("f", option),
         GotoLine => ("g", Flags::Control),
+        ShowGit => ("g", Flags::Control | Flags::Shift),
         CommandPalette => ("p", shift),
         FontLarger => ("=", command),
         FontSmaller => ("-", command),

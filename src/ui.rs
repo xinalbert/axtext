@@ -34,6 +34,7 @@ mod performance_tests;
 #[cfg(test)]
 mod stability_tests;
 mod settings_page;
+pub(crate) mod source_control;
 pub(crate) mod split;
 pub mod workspace;
 pub(crate) use files::{file_name, FileDialog};
@@ -409,6 +410,7 @@ pub struct App {
     pub side_width: f32,
     pub side_rows: Vec<SideRow>,
     pub(crate) file_actions: file_actions::State,
+    pub(crate) source_control: source_control::State,
     sidebar_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub side_open_dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     pub panel_open: bool,
@@ -517,6 +519,7 @@ impl App {
             side_open_dirs,
             side_rows: Vec::new(),
             file_actions: file_actions::State::default(),
+            source_control: source_control::State::default(),
             sidebar_stamps: Vec::new(),
             panel_open,
             panel: PanelKind::Find,
@@ -699,6 +702,7 @@ impl App {
     }
 
     pub fn focus_editor(&mut self, ctx: &egui::Context) {
+        self.source_control.diff_active = false;
         self.focus(ctx, edit_id());
     }
 
@@ -706,7 +710,7 @@ impl App {
     /// area, which is not an egui widget).
     pub fn focused_field(&self, ctx: &egui::Context) -> Option<Id> {
         let focused = ctx.memory(|memory| memory.focused());
-        if focused.is_some_and(|id| field_ids().contains(&id)
+        if focused.is_some_and(|id| field_ids().contains(&id) || source_control::field_ids().contains(&id)
             || self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
             return focused;
         }
@@ -716,6 +720,7 @@ impl App {
 
     fn editor_has_input(&self, ctx: &egui::Context) -> bool {
         !self.tabs.is_empty()
+            && !self.source_control.diff_active
             && self.focused_field(ctx).is_none()
             && ctx.memory(|memory| match memory.focused() {
                 Some(id) => id == edit_id(),
@@ -733,7 +738,7 @@ impl App {
 
     fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
         use egui::accesskit::{Action, ActionData};
-        if self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
+        if self.source_control.diff_active || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
             return;
         }
         match (request.action, request.data) {
@@ -805,6 +810,12 @@ impl App {
                 break;
             }
             let tab_before_event = self.tabs.get(self.cur).map(|tab| tab.id);
+            if self.source_control.diff_active && matches!(ev,
+                egui::Event::PointerButton { .. } | egui::Event::PointerMoved(_)
+                    | egui::Event::MouseWheel { .. } | egui::Event::AccessKitActionRequest(_)
+            ) {
+                continue;
+            }
             match ev {
                 egui::Event::Key {
                     key,
@@ -1095,6 +1106,10 @@ impl App {
         use Cmd::*;
         let field = self.focused_field(ctx);
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        if key == egui::Key::G && m.ctrl && m.shift && !m.alt && !m.mac_cmd {
+            self.intents.push(Intent::Cmd(ShowGit));
+            return;
+        }
         if key == egui::Key::Tab && m.ctrl && !m.alt {
             self.intents
                 .push(Intent::Cmd(if m.shift { PrevFile } else { NextFile }));
@@ -1126,6 +1141,10 @@ impl App {
         if matches!(field, Some(id) if id == prompt_id() || id == console_id()) {
             return;
         }
+        if field.is_some_and(|id| source_control::field_ids().contains(&id)) {
+            if key == egui::Key::Escape { self.focus_editor(ctx); }
+            return;
+        }
         if field.is_some_and(|id| self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
             if key == egui::Key::Escape {
                 self.focus_editor(ctx);
@@ -1134,6 +1153,14 @@ impl App {
             if !m.command || !matches!(key, egui::Key::N | egui::Key::O | egui::Key::W | egui::Key::P | egui::Key::Comma) {
                 return;
             }
+        }
+
+        if self.source_control.diff_active {
+            if key == egui::Key::Escape && !m.any() {
+                self.close_git_diff(ctx);
+                return;
+            }
+            if !m.command { return; }
         }
 
         if self.editor_has_input(ctx) && !self.preedit.is_empty() && !m.command && !m.ctrl {
@@ -1481,6 +1508,19 @@ impl App {
 
 impl App {
     fn tick(&mut self, ctx: &egui::Context) {
+        self.source_control.poll();
+        if self.settings.git_enabled {
+            let mut directories = self.folders.clone();
+            if let Some(directory) = &self.source_control.directory {
+                if !directories.contains(directory) { directories.push(directory.clone()); }
+            }
+            if directories.is_empty() {
+                if let Some(parent) = self.buf().and_then(|buffer| buffer.path.as_deref()).and_then(Path::parent) {
+                    directories.push(parent.to_owned());
+                }
+            }
+            self.source_control.observe(&directories, &self.settings.git_executable, ctx);
+        }
         if std::mem::take(&mut self.file_actions.restore_focus) {
             self.focus_editor(ctx);
         }
@@ -2078,9 +2118,10 @@ mod component_tests {
         assert_eq!(status.bottom(), 700.0);
         assert_eq!(app.reg.side.bottom(), status.top());
         assert_eq!(app.reg.side.width(), theme::SIDEBAR_DEFAULT_WIDTH);
+        assert_eq!(app.reg.side.left(), theme::ACTIVITY_BAR_WIDTH);
 
         let grip = Pos2::new(app.reg.side.right() + 1.0, app.reg.side.center().y);
-        let target = Pos2::new(360.0, grip.y);
+        let target = Pos2::new(app.reg.side.left() + 360.0, grip.y);
         let button = |pos, pressed| Event::PointerButton {
             pos,
             pressed,

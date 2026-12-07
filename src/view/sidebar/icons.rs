@@ -4,7 +4,7 @@ use egui::{
 };
 use std::path::Path;
 
-pub(super) struct Icon {
+pub(in crate::view) struct Icon {
     name: &'static str,
     png: &'static [u8],
 }
@@ -19,7 +19,7 @@ macro_rules! icon {
 }
 
 impl Icon {
-    pub(super) fn file(name: &str) -> Self {
+    pub(in crate::view) fn file(name: &str) -> Self {
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "cargo.toml" => return icon!("cargo"),
@@ -87,7 +87,7 @@ impl Icon {
         }
     }
 
-    pub(super) fn paint(&self, painter: &Painter, center: Pos2, scheme: Scheme) {
+    pub(in crate::view) fn paint(&self, painter: &Painter, center: Pos2, scheme: Scheme) {
         let ctx = painter.ctx();
         let id = Id::unique(("axtext-sidebar-icon", self.name));
         let cached = ctx.data(|data| data.get_temp::<TextureHandle>(id));

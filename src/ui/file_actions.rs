@@ -607,11 +607,18 @@ mod tests {
             Some(root.to_path_buf()),
             None,
         );
-        paint(&mut app, &ctx, vec![]).drop_without_applying_deltas();
-        let pos = egui::pos2(
-            app.reg.side.left() + 70.0,
-            app.reg.side.top() + 8.0 + 2.5 * crate::theme::SIDEBAR_ROW_HEIGHT,
-        );
+        let output = paint(&mut app, &ctx, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "b.txt" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("sidebar file label");
+        output.drop_without_applying_deltas();
         let button = |pressed| Event::PointerButton {
             pos,
             button: PointerButton::Secondary,

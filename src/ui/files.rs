@@ -454,12 +454,16 @@ impl App {
     }
 
     pub(crate) fn request_close_window(&mut self, ctx: &egui::Context) {
+        if self.source_control.mutating() {
+            self.set_message("git-wait-operation");
+            return;
+        }
         self.window_request = Some(WindowRequest::Close);
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 
     pub(super) fn begin_window_close(&mut self, kind: CloseKind, ctx: &egui::Context) -> bool {
-        if self.is_saving() || self.file_modal_visible() {
+        if self.is_saving() || self.file_modal_visible() || self.source_control.mutating() {
             return false;
         }
         let tabs = self
@@ -902,6 +906,7 @@ impl App {
 
     pub fn file_modal_visible(&self) -> bool {
         self.file_dialog().is_some() || self.file_actions.pending.is_some()
+            || self.source_control.confirm_init
     }
 
     pub fn file_dialog(&self) -> Option<FileDialog<'_>> {

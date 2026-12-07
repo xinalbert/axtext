@@ -11,6 +11,7 @@ pub const TITLE_DRAG_WIDTH: f32 = 64.0;
 pub const TAB_INNER_MARGIN: f32 = 12.0;
 pub const TAB_MIN_WIDTH: f32 = 48.0;
 pub const STATUS_MARGIN: f32 = 8.0;
+pub const ACTIVITY_BAR_WIDTH: f32 = 44.0;
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 240.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 120.0;
 pub const SIDEBAR_MAX_WIDTH: f32 = 480.0;

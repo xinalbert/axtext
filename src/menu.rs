@@ -58,6 +58,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::FocusOtherPane,
             Cmd::CloseSplit,
             Cmd::ToggleSideBar,
+            Cmd::ShowGit,
             Cmd::ToggleMinimap,
             Cmd::ToggleCodeOutline,
             Cmd::ToggleOutlineFollow,
