@@ -1,6 +1,6 @@
 //! Commands, overlay model and input intents.
 
-use crate::buffer::Pt;
+use crate::buffer::{Pt, Region};
 use crate::grammars::Selection;
 use axeguiponent::{CommandPaletteState, PaletteItem};
 
@@ -342,7 +342,7 @@ pub enum Intent {
     DragTo(Pt),
     BeginDrag(Pt),
     AddCaret(Pt),
-    RectSelect(Pt, Pt),
+    SelectRegions(Vec<Region>),
     Wheel(f32),
     WheelH(f32),
     MinimapClick(f32),

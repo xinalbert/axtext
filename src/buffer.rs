@@ -760,16 +760,19 @@ impl Buffer {
     }
 
     pub fn set_single_caret(&mut self, p: Pt) {
+        self.last_edit_ms = f64::NEG_INFINITY;
         let p = self.clamp(p);
         self.regions = vec![Region::caret(p)];
     }
 
     pub fn set_regions(&mut self, regions: Vec<Region>) {
+        self.last_edit_ms = f64::NEG_INFINITY;
         self.regions = regions;
         self.normalize();
     }
 
     pub fn extend_selection(&mut self, head: Pt) {
+        self.last_edit_ms = f64::NEG_INFINITY;
         if let Some(region) = self.regions.last_mut() {
             region.head = head;
         }
@@ -777,6 +780,7 @@ impl Buffer {
     }
 
     pub fn toggle_caret(&mut self, point: Pt) {
+        self.last_edit_ms = f64::NEG_INFINITY;
         let point = self.clamp(point);
         if let Some(index) = self
             .regions
@@ -915,42 +919,6 @@ impl Buffer {
         } else {
             point
         }
-    }
-
-    pub fn rectangular_select(&mut self, anchor: Pt, head: Pt) {
-        let width = self.tab_size.max(1);
-        let visual = |point: Pt| {
-            self.line_text(point.line)
-                .chars()
-                .take(point.col)
-                .fold(0, |col, ch| if ch == '\t' { col + width } else { col + 1 })
-        };
-        let left = visual(anchor);
-        let right = visual(head);
-        let column = |line, target| {
-            let mut offset = 0;
-            let mut col = 0;
-            for ch in self.line_text(line).chars() {
-                if offset >= target {
-                    break;
-                }
-                let next = if ch == '\t' {
-                    offset + width
-                } else {
-                    offset + 1
-                };
-                if next > target && target - offset < next - target {
-                    break;
-                }
-                offset = next;
-                col += 1;
-            }
-            self.snap_grapheme(Pt::new(line, col))
-        };
-        self.regions = (anchor.line.min(head.line)..=anchor.line.max(head.line))
-            .map(|line| Region::sel(column(line, left), column(line, right)))
-            .collect();
-        self.normalize();
     }
 
     pub fn delete_word_back(&mut self, now_ms: f64) {
@@ -1911,19 +1879,6 @@ mod tests {
         let stamp = b.disk_stamp.clone();
         b.write_to(&md, &settings, stamp.as_ref(), 1.0).unwrap();
         assert_eq!(fs::read(&md).unwrap(), b"markdown  \r\n");
-    }
-
-    #[test]
-    fn rectangle_clamps_short_lines_and_respects_tab_columns() {
-        let mut b = buf("\talpha\nx\n123456");
-        b.rectangular_select(Pt::new(0, 1), Pt::new(2, 6));
-        assert_eq!(b.regions[0].range(), Pt::new(0, 1)..Pt::new(0, 3));
-        assert_eq!(b.regions[1], Region::caret(Pt::new(1, 1)));
-        assert_eq!(b.regions[2].range(), Pt::new(2, 4)..Pt::new(2, 6));
-        b.insert_transaction("!", 1.0);
-        assert_eq!(b.line_text(0), "\t!pha");
-        assert_eq!(b.line_text(1), "x!");
-        assert_eq!(b.line_text(2), "1234!");
     }
 
     #[test]

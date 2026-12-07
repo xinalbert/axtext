@@ -384,10 +384,17 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut right = Vec::new();
     let tab_info;
     let page_info;
+    let selection_info;
     if app.source_control.diff_active {
         right.push(StatusItem::text(&diff_read_only));
     } else if let Some(buffer) = app.buf() {
         let head = buffer.head();
+        if buffer.regions().len() > 1 {
+            selection_info = locale.with(
+                "status-selections", [("count", buffer.regions().len().into())],
+            );
+            right.push(StatusItem::text(&selection_info));
+        }
         tab_info = (
             locale.with(
                 if buffer.translate_tabs_to_spaces {

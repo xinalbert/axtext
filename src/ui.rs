@@ -33,6 +33,7 @@ mod memory_tests;
 mod performance_tests;
 #[cfg(test)]
 mod stability_tests;
+mod selection;
 mod settings_page;
 pub(crate) mod source_control;
 pub(crate) mod split;
@@ -457,7 +458,7 @@ pub struct App {
     pub chord: Option<egui::Key>,
     pub drag_base: Option<Pt>,
     pub dragging: bool,
-    drag_rectangular: bool,
+    column_drag: Option<selection::ColumnDrag>,
     drag_press: Pos2,
     pub glyph_w: f32,
     pub row_h: f32,
@@ -565,7 +566,7 @@ impl App {
             chord: None,
             drag_base: None,
             dragging: false,
-            drag_rectangular: false,
+            column_drag: None,
             drag_press: Pos2::ZERO,
             glyph_w: 7.2,
             row_h: 18.0,
@@ -923,9 +924,9 @@ impl App {
                     if pressed {
                         self.activate_pane_at(pos, ctx);
                     }
-                    self.on_pointer_button(pos, pressed, button, time, modifiers);
+                    self.on_pointer_button(pos, pressed, button, time, modifiers, ctx);
                 }
-                egui::Event::PointerMoved(pos) => self.update_drag(pos),
+                egui::Event::PointerMoved(pos) => self.update_drag(pos, ctx),
                 egui::Event::MouseWheel { unit, delta, .. } => {
                     if self.overlay.is_none()
                         && ctx.input(|input| input.pointer.hover_pos())
@@ -982,6 +983,7 @@ impl App {
                 self.sync_split();
             }
         }
+        self.scroll_column_drag(ctx);
         if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
             self.run_find(ctx);
         }
@@ -992,108 +994,6 @@ impl App {
     pub(crate) fn apply_find_actions(&mut self, ctx: &egui::Context) {
         for command in std::mem::take(&mut self.find_actions) {
             self.run(command, ctx);
-        }
-    }
-
-    /// Clicks and drags inside the text area. A second click selects the word,
-    /// a third the whole line — the same escalation the original uses.
-    fn on_pointer_button(
-        &mut self,
-        pos: Pos2,
-        pressed: bool,
-        button: egui::PointerButton,
-        time: f64,
-        modifiers: Modifiers,
-    ) {
-        if !pressed {
-            if button == egui::PointerButton::Primary && self.dragging {
-                self.update_drag(pos);
-                self.dragging = false;
-            }
-            return;
-        }
-        if self.overlay.is_some() && self.reg.palette.contains(pos) {
-            return;
-        }
-        if self.reg.minimap.contains(pos) && button == egui::PointerButton::Primary {
-            let fraction = (pos.y - self.reg.minimap.top()) / self.reg.minimap.height().max(1.0);
-            self.intents.push(Intent::MinimapClick(fraction));
-            return;
-        }
-        if !self.reg.text.contains(pos) || pos.x < self.reg.text.left() + 16.0 {
-            return;
-        }
-        let Some(point) = self.pt_at(pos) else { return };
-        if button == egui::PointerButton::Secondary {
-            if self
-                .buf()
-                .is_some_and(|buffer| !buffer.regions().iter().any(|r| r.range().contains(&point)))
-            {
-                self.intents.push(Intent::MoveCaret(point, false));
-            }
-            return;
-        }
-        if button != egui::PointerButton::Primary {
-            return;
-        }
-        self.edit_focus = true;
-        if modifiers.alt && !modifiers.shift {
-            self.intents.push(Intent::AddCaret(point));
-            return;
-        }
-        self.drag_rectangular = modifiers.alt && modifiers.shift;
-        self.dragging = true;
-        let same_click = time - self.click_time < 0.45
-            && self.drag_press.distance(pos) <= theme::CLICK_SPACING
-            && point.line == self.click_line;
-        self.drag_press = pos;
-        self.drag_base = Some(point);
-        if self.drag_rectangular {
-            self.intents.push(Intent::RectSelect(point, point));
-            return;
-        }
-        if modifiers.shift {
-            self.intents.push(Intent::MoveCaret(point, true));
-            return;
-        }
-        self.click_count = if same_click {
-            self.click_count % 3 + 1
-        } else {
-            1
-        };
-        self.click_time = time;
-        self.click_line = point.line;
-        let range = match self.click_count {
-            2 => self.buf().and_then(|buffer| buffer.word_at(point)),
-            3 => self.buf().map(|buffer| {
-                Pt::new(point.line, 0)..Pt::new(point.line, buffer.line_len(point.line))
-            }),
-            _ => None,
-        };
-        if let Some(range) = range {
-            self.drag_base = Some(range.start);
-            self.intents.push(Intent::BeginDrag(range.start));
-            self.intents.push(Intent::MoveCaret(range.end, true));
-        } else {
-            self.intents.push(Intent::BeginDrag(point));
-        }
-    }
-
-    fn update_drag(&mut self, position: Pos2) {
-        if !self.dragging
-            || position.distance(self.drag_press) < 1.0
-            || !self.reg.text.contains(position)
-        {
-            return;
-        }
-        if let Some(point) = self.pt_at(position) {
-            if self.drag_rectangular {
-                if let Some(anchor) = self.drag_base {
-                    self.intents.push(Intent::RectSelect(anchor, point));
-                }
-            } else {
-                self.intents.push(Intent::DragTo(point));
-            }
         }
     }
 
@@ -1222,6 +1122,19 @@ impl App {
                 Some(command) => self.find_actions.push(command),
                 Option::None => {}
             }
+            return;
+        }
+
+        // egui drops its focused widget before delivering Escape.
+        if key == egui::Key::Escape && !m.any() && self.edit_focus
+            && field.is_none() && !self.source_control.diff_active
+            && self.buf().is_some_and(|buffer| buffer.regions().len() > 1)
+        {
+            let head = self.buf().expect("editor document").head();
+            self.dragging = false;
+            self.column_drag = None;
+            self.focus_editor(ctx);
+            self.intents.push(Intent::MoveCaret(head, false));
             return;
         }
 

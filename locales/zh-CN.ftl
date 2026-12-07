@@ -183,6 +183,7 @@ status-read-only = 只读
 status-spaces = 空格：{ $count }
 status-tabs = 制表符：{ $count }
 status-position = 第 { $line } 行，第 { $column } 列
+status-selections = { $count } 个选区
 status-page = MiB { $page } / { $total }
 status-mixed-endings = 混合
 previous = 上一页

@@ -183,7 +183,7 @@ impl App {
                 }
                 Intent::BeginDrag(p) => t.buf.set_single_caret(*p),
                 Intent::AddCaret(p) => t.buf.toggle_caret(*p),
-                Intent::RectSelect(anchor, head) => t.buf.rectangular_select(*anchor, *head),
+                Intent::SelectRegions(regions) => t.buf.set_regions(regions.clone()),
                 Intent::DragTo(p) => t.buf.extend_selection(*p),
                 Intent::Wheel(dy) => {
                     let max = (doc_h - view_h).max(0.0);

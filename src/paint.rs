@@ -18,6 +18,9 @@ use egui::{Color32, FontId, Galley, Pos2, Rect, TextFormat, Vec2};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod selection;
+pub use selection::ColumnPoint;
+
 const EXTRA_ROWS: usize = 24;
 const MAX_GLYPHS: usize = 4096;
 
@@ -38,6 +41,24 @@ struct Cell {
     columns: Option<Vec<usize>>,
     len: usize,
     pending_highlight: bool,
+}
+
+impl Cell {
+    fn buffer_column(&self, rendered: usize) -> usize {
+        let local = if let Some(cols) = &self.columns {
+            match cols.binary_search(&rendered) {
+                Ok(exact) => exact,
+                Err(after) if after == cols.len() => self.len,
+                Err(after) => {
+                    let before = after - 1;
+                    if rendered - cols[before] < cols[after] - rendered { before } else { after }
+                }
+            }
+        } else {
+            rendered.min(self.len)
+        };
+        self.column + local
+    }
 }
 
 struct WrapHeight {
@@ -383,24 +404,10 @@ impl Doc {
         let Some(cell) = self.cells.get(&line) else {
             return rendered;
         };
-        let local = if let Some(cols) = &cell.columns {
-            match cols.binary_search(&rendered) {
-                Ok(exact) => exact,
-                Err(after) if after == cols.len() => cell.len,
-                Err(after) => {
-                    let before = after - 1;
-                    if rendered - cols[before] < cols[after] - rendered {
-                        before
-                    } else {
-                        after
-                    }
-                }
-            }
-        } else {
-            rendered.min(cell.len)
-        };
-        cell.column + local
+        cell.buffer_column(rendered)
     }
+
+
 }
 
 fn line_slice(text: &str, start: usize, count: usize) -> &str {
