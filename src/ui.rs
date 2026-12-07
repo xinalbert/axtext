@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 
 mod directories;
 pub(crate) mod file_actions;
+#[cfg(target_os = "macos")]
+mod macos_window;
 mod files;
 #[cfg(all(test, target_os = "macos"))]
 mod memory_tests;
@@ -586,6 +588,9 @@ impl App {
         {
             use raw_window_handle::HasWindowHandle as _;
 
+            if let Err(error) = macos_window::configure(cc) {
+                eprintln!("could not configure tab dragging: {error}");
+            }
             self.traffic_lights_width = cc
                 .window_handle()
                 .ok()

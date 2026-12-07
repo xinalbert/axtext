@@ -12,6 +12,60 @@ fn workspace(path: &std::path::Path) -> Workspace {
 }
 
 #[test]
+fn dragging_a_tab_outside_the_bar_detaches_the_original_buffer() {
+    use egui::{Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    let directory = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(directory.path());
+    app.root.pal.apply(&ctx);
+    app.root.tabs = vec![Tab::new(Buffer::untitled(&app.root.settings))];
+    app.root.tabs[0].buf.insert("unsaved", 0.0);
+    let id = app.root.tabs[0].id;
+    let mut frame = |events| {
+        let mut tab = Rect::NOTHING;
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 500.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                crate::view::paint(&mut app.root, ui);
+                tab = ctx
+                    .read_response(Id::unique("axtext.tabs").with(("tab", id)))
+                    .unwrap()
+                    .rect;
+            },
+        );
+        assert!(!output.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag));
+        output.drop_without_applying_deltas();
+        tab
+    };
+    let start = frame(vec![]).center();
+    let end = start + Vec2::new(0.0, 100.0);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(start), button(start, true)]);
+    frame(vec![Event::PointerMoved(end)]);
+    frame(vec![button(end, false)]);
+    assert!(matches!(app.root.window_request, Some(WindowRequest::Move(tab)) if tab == id));
+    app.dispatch_requests(&ctx);
+    assert_eq!(app.children.len(), 1);
+    let mut child = app.children[0].editor.lock().unwrap();
+    assert_eq!(child.tabs[0].id, id);
+    assert_eq!(child.tabs[0].buf.line_text(0), "unsaved");
+    child.run(Cmd::Undo, &ctx);
+    assert!(child.tabs[0].buf.is_empty_file());
+}
+
+#[test]
 fn renaming_a_sidebar_folder_updates_both_windows_and_recovery_paths() {
     use crate::ui::file_actions::{FileAction, Target};
     let directory = tempfile::tempdir().unwrap();

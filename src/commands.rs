@@ -757,10 +757,22 @@ impl App {
             (from + 1).min(n - 1)
         };
         if to != from {
-            self.tabs.swap(from, to);
-            self.cur = to;
-            self.layout_dirty = true;
+            self.reorder_tab(self.tabs[from].id, to);
         }
+    }
+
+    pub(crate) fn reorder_tab(&mut self, id: u64, target: usize) {
+        let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let target = target.min(self.tabs.len() - 1);
+        if from != target {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(target, tab);
+        }
+        self.cur = target;
+        self.sync_split();
+        self.layout_dirty = true;
     }
 
     fn zoom_font(&mut self, delta: f32, ctx: &egui::Context) {

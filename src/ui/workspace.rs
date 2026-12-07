@@ -662,6 +662,7 @@ fn viewport(editor: &App, root: bool) -> ViewportBuilder {
     #[cfg(target_os = "macos")]
     if root {
         builder = builder
+            .with_movable_by_background(false)
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
             .with_title_shown(false)
