@@ -48,6 +48,44 @@ impl Default for Lang {
 }
 
 impl Lang {
+    pub(crate) fn from_scope(scope: &str) -> Self {
+        let parts: Vec<_> = scope.split('.').collect();
+        if parts.contains(&"rust") {
+            Self::Rust
+        } else if parts.contains(&"python") {
+            Self::Python
+        } else if parts.iter().any(|part| {
+            matches!(
+                *part,
+                "js" | "jsx" | "ts" | "tsx" | "javascript" | "typescript"
+            )
+        }) {
+            Self::JavaScript
+        } else if parts
+            .iter()
+            .any(|part| matches!(*part, "c" | "cpp" | "objc" | "objcpp"))
+        {
+            Self::C
+        } else if parts.iter().any(|part| matches!(*part, "json" | "jsonc")) {
+            Self::Json
+        } else if parts
+            .iter()
+            .any(|part| matches!(*part, "shell" | "shellscript" | "bash"))
+        {
+            Self::Shell
+        } else if parts.contains(&"r") {
+            Self::R
+        } else if parts.iter().any(|part| matches!(*part, "html" | "xml")) {
+            Self::Html
+        } else if parts.contains(&"markdown") {
+            Self::Markdown
+        } else if parts.contains(&"yaml") {
+            Self::Yaml
+        } else {
+            Self::Plain
+        }
+    }
+
     pub fn from_path(p: &str) -> Lang {
         let ext = p.rsplit('.').next().unwrap_or("").to_lowercase();
         match ext.as_str() {
@@ -484,6 +522,7 @@ fn tokenize_md(b: &[char]) -> Vec<Tok> {
         }
         if b[i].is_ascii_digit() || (b[i] == '-' && i + 1 < b.len() && b[i + 1] == ' ') {
             let s = if b[i] == '-' { i } else { i };
+            if b[i] == '-' { i += 1; }
             while i < b.len() && (b[i].is_ascii_digit() || b[i] == '.') {
                 i += 1;
             }

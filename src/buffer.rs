@@ -11,6 +11,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
+mod typing;
+
 pub type Lines = imbl::Vector<Arc<str>>;
 
 pub const TRANSACTION_GROUP_MS: f64 = 350.0; // estimated: the original groups undo by an idle timeout
@@ -95,6 +97,7 @@ pub struct Buffer {
     pub tab_size: usize,
     indent_size: usize,
     pub translate_tabs_to_spaces: bool,
+    typing: typing::Options,
     pub format: Format,
     pub read_only: bool,
     pub disk_stamp: Option<FileStamp>,
@@ -130,6 +133,7 @@ impl Buffer {
             tab_size: 0,
             indent_size: 0,
             translate_tabs_to_spaces: false,
+            typing: Default::default(),
             format: Format::default(),
             read_only: false,
             disk_stamp: None,
@@ -288,6 +292,7 @@ impl Buffer {
         self.tab_size = s.tab_size.max(1);
         self.indent_size = self.tab_size;
         self.translate_tabs_to_spaces = s.translate_tabs_to_spaces;
+        self.typing = typing::Options::from(s);
     }
 
     fn apply_file_rules(&mut self, rules: &crate::editorconfig::Rules) {
@@ -796,59 +801,6 @@ impl Buffer {
         self.insert_inner(text, now_ms, true);
     }
 
-    pub fn type_text(&mut self, text: &str, now_ms: f64) {
-        let mut chars = text.chars();
-        let Some(ch) = chars.next() else { return };
-        if chars.next().is_some() || self.lang == Lang::Plain || self.fast_layout {
-            self.insert(text, now_ms);
-            return;
-        }
-        let closing = crate::code::closing(ch).or_else(|| matches!(ch, '\'' | '"').then_some(ch));
-        if closing.is_none() && !matches!(ch, ')' | ']' | '}') {
-            self.insert(text, now_ms);
-            return;
-        }
-        let mut operations = Vec::with_capacity(self.regions.len());
-        for region in &self.regions {
-            let range = region.range();
-            let next = self.char_at(range.start);
-            let skip =
-                range.is_empty() && matches!(ch, ')' | ']' | '}' | '\'' | '"') && next == Some(ch);
-            let pair = closing
-                .filter(|_| crate::code::in_code(self, range.start))
-                .filter(|_| {
-                    !range.is_empty()
-                        || next.is_none_or(|next| next.is_whitespace() || ")]},:;".contains(next))
-                });
-            let value = if skip {
-                None
-            } else if let Some(close) = pair {
-                Some(format!("{ch}{}{close}", self.text_in(range.clone())))
-            } else {
-                Some(text.to_owned())
-            };
-            operations.push((range, value, pair.is_some()));
-        }
-        if operations.iter().any(|(_, value, _)| value.is_some()) {
-            self.begin_edit(now_ms, true);
-        }
-        let mut shift = EditOffset::default();
-        self.regions.clear();
-        for (range, value, pair) in operations {
-            let start = shift.map(range.start);
-            let mut caret = Pt::new(start.line, start.col + 1);
-            if let Some(value) = value {
-                let end = self.replace(start..shift.map(range.end), &value);
-                shift = EditOffset { before: range.end, after: end };
-                if !pair {
-                    caret = end;
-                }
-            }
-            self.regions.push(Region::caret(caret));
-        }
-        self.normalize();
-    }
-
     fn insert_inner(&mut self, text: &str, now_ms: f64, separate: bool) {
         let text = normalize_newlines(text);
         let text = text.as_ref();
@@ -875,56 +827,6 @@ impl Buffer {
         }
     }
 
-    pub fn insert_newline(&mut self, now_ms: f64, above: bool) {
-        self.begin_edit(now_ms, true);
-        let mut regions: Vec<Region> = Vec::with_capacity(self.regions.len());
-        for region in self.regions.clone().into_iter().rev() {
-            let range = region.range();
-            let line = self.line_text(range.start.line);
-            let prefix = &line[..byte_at_col(line, range.start.col)];
-            let indentation_source = if above { line } else { prefix };
-            let indentation = &indentation_source[..indentation_source.len()
-                - indentation_source.trim_start_matches([' ', '\t']).len()];
-            let add_indent = !above
-                && match self.lang {
-                    Lang::Python => {
-                        prefix.trim_end().ends_with(':')
-                            || prefix.trim_end().ends_with(['(', '[', '{'])
-                    }
-                    Lang::Shell => {
-                        prefix.trim_end().ends_with(['(', '{'])
-                            || matches!(prefix.split_whitespace().last(), Some("then" | "do"))
-                    }
-                    _ => prefix.trim_end().ends_with(['(', '[', '{']),
-                };
-            let unit = if !add_indent {
-                String::new()
-            } else if self.translate_tabs_to_spaces {
-                " ".repeat(self.indent_size)
-            } else {
-                "\t".to_owned()
-            };
-            let (range, text, target) = if above {
-                let start = Pt::new(range.start.line, 0);
-                (
-                    start..start,
-                    format!("{indentation}\n"),
-                    Some(Pt::new(start.line, indentation.len())),
-                )
-            } else {
-                (range, format!("\n{indentation}{unit}"), None)
-            };
-            let end = self.replace(range.clone(), &text);
-            for updated in &mut regions {
-                updated.head = move_after_replace(updated.head, &range, end);
-                updated.anchor = updated.head;
-            }
-            regions.push(Region::caret(target.unwrap_or(end)));
-        }
-        self.regions = regions;
-        self.normalize();
-    }
-
     pub fn backspace(&mut self, now_ms: f64) {
         self.delete_clusters(false, now_ms);
     }
@@ -939,6 +841,9 @@ impl Buffer {
             .iter()
             .map(|region| {
                 if region.is_empty() {
+                    if !forward {
+                        if let Some(pair) = self.empty_pair(region.head) { return pair; }
+                    }
                     let other = self.step_grapheme(region.head, forward);
                     other.min(region.head)..other.max(region.head)
                 } else {

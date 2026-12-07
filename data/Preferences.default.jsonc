@@ -43,6 +43,11 @@
   "indent_guide_color": null, // null uses the theme. Accepts the same hex formats as ruler_color
 
   // Editing and saving
+  "auto_close_brackets": true, // Complete (), [] and {} in code; skip a matching closing bracket
+  "auto_close_quotes": true, // Complete language-appropriate quotes outside comments/strings
+  "auto_surround": true, // Wrap selected text in a typed bracket/quote, keeping the inner selection
+  "auto_delete_pairs": true, // Backspace between an empty code pair removes both characters
+  "auto_indent": true, // Continue indentation; expand empty bracket pairs and indent code blocks
   "hot_exit": true, // Save recovery drafts on quit and restore them on launch
   "copy_with_empty_selection": true, // Copy the current line when nothing is selected
   "find_selected_text": true, // Start Find with the current selection

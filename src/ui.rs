@@ -202,6 +202,22 @@ impl Tab {
         catalog.scope(&self.syntax, self.buf.path.as_deref(), self.buf.line_text(0))
     }
 
+    pub(crate) fn sync_editing_language(&mut self, catalog: &crate::grammars::Catalog) {
+        use crate::{grammars::Selection, syntax::Lang};
+        self.buf.lang = match &self.syntax {
+            Selection::Plain => Lang::Plain,
+            Selection::Grammar(scope) => Lang::from_scope(scope),
+            Selection::Auto => self
+                .buf
+                .path
+                .as_deref()
+                .map(|path| Lang::from_path(&path.to_string_lossy()))
+                .filter(|lang| *lang != Lang::Plain)
+                .or_else(|| self.grammar_scope(catalog).map(Lang::from_scope))
+                .unwrap_or(self.buf.lang),
+        };
+    }
+
     pub fn is_saving(&self) -> bool {
         self.saving
     }
@@ -1757,6 +1773,64 @@ mod component_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn typed_completion_follows_language_selection_and_keeps_paste_and_ime_literal() {
+        let ctx = Context::default();
+        let settings = Settings {
+            translate_tabs_to_spaces: true,
+            git_enabled: false,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
+        app.tabs[0] = Tab::new(Buffer::untitled(&app.settings));
+        app.pal.apply(&ctx);
+        frame(&mut app, &ctx, vec![]);
+        app.focus_editor(&ctx);
+        app.run(
+            Cmd::SetSyntax(crate::grammars::Selection::Grammar("source.rust".into())),
+            &ctx,
+        );
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::Text("{".into()),
+                key(Key::Enter, Modifiers::NONE),
+                Event::Text("value".into()),
+            ],
+        );
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "{\n    value\n}");
+        frame(&mut app, &ctx, vec![key(Key::Z, Modifiers::COMMAND)]);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "{\n    \n}");
+        frame(&mut app, &ctx, vec![key(Key::Z, Modifiers::COMMAND)]);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "{}");
+        frame(&mut app, &ctx, vec![key(Key::Backspace, Modifiers::NONE)]);
+        assert!(app.buf().unwrap().is_empty_file());
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                Event::Paste("(".into()),
+                Event::Ime(egui::ImeEvent::Commit("[".into())),
+            ],
+        );
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "([");
+        app.run(Cmd::SetSyntax(crate::grammars::Selection::Plain), &ctx);
+        frame(&mut app, &ctx, vec![Event::Text("{".into())]);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "([{");
+        assert_eq!(app.buf().unwrap().lang, crate::syntax::Lang::Plain);
+        app.run(
+            Cmd::SetSyntax(crate::grammars::Selection::Grammar("source.python".into())),
+            &ctx,
+        );
+        frame(&mut app, &ctx, vec![Event::Text("'".into())]);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "([{'\'");
+        app.run(Cmd::Find, &ctx);
+        frame(&mut app, &ctx, vec![Event::Text("[".into())]);
+        assert_eq!(app.find_text, "[");
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), "([{'\'");
     }
 
     #[test]

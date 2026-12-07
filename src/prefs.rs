@@ -84,6 +84,11 @@ pub struct Settings {
     pub highlight_line_color: Option<String>,
 
     // --- behaviour ---
+    pub auto_close_brackets: bool,
+    pub auto_close_quotes: bool,
+    pub auto_surround: bool,
+    pub auto_delete_pairs: bool,
+    pub auto_indent: bool,
     #[serde(rename = "hot_exit")]
     pub hot_exit: bool,
     #[serde(rename = "copy_with_empty_selection")]
@@ -391,6 +396,31 @@ mod tests {
                 .interface_language,
             Language::SimplifiedChinese
         );
+    }
+
+    #[test]
+    fn typing_options_inherit_defaults_and_load_independent_user_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PREFERENCES_NAME);
+        let legacy = dir.path().join("legacy.json");
+        let defaults = Settings::load_layers(&legacy, Some(&path)).0;
+        assert!(
+            defaults.auto_close_brackets
+                && defaults.auto_close_quotes
+                && defaults.auto_surround
+                && defaults.auto_delete_pairs
+                && defaults.auto_indent
+        );
+        fs::write(
+            &path,
+            r#"{"auto_close_quotes": false, "auto_indent": false}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load_layers(&legacy, Some(&path)).0;
+        assert!(loaded.auto_close_brackets && loaded.auto_surround && loaded.auto_delete_pairs);
+        assert!(!loaded.auto_close_quotes && !loaded.auto_indent);
+        validate_user_preferences(r#"{"auto_close_brackets": false}"#).unwrap();
+        assert!(validate_user_preferences(r#"{"auto_delete_pairs": "yes"}"#).is_err());
     }
 
     #[test]

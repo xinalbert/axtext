@@ -135,6 +135,7 @@ impl App {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
+        t.sync_editing_language(&self.grammars);
         let doc_h = t.doc.total_height();
         let read_only = t.is_read_only();
         let mut follow_edit = false;
@@ -274,6 +275,7 @@ impl App {
     // ---------------------------------------------------------------- run one
 
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
+        if let Some(tab) = self.tabs.get_mut(self.cur) { tab.sync_editing_language(&self.grammars); }
         if matches!(cmd, Cmd::CloseAll) {
             self.source_control.diff_open = false;
             self.source_control.diff_active = false;
@@ -734,6 +736,8 @@ impl App {
             SetSyntax(selection) => {
                 let tab = &mut self.tabs[self.cur];
                 tab.syntax = selection;
+                if matches!(tab.syntax, crate::grammars::Selection::Auto) { tab.buf.lang = Lang::Plain; }
+                tab.sync_editing_language(&self.grammars);
                 let name = tab.grammar_scope(&self.grammars).map_or_else(
                     || self.locale.text("syntax-plain"),
                     |scope| std::borrow::Cow::Borrowed(self.grammars.name(Some(scope))),

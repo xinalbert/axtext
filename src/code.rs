@@ -217,18 +217,133 @@ fn shell_end(text: &str) -> Option<&'static str> {
     }
 }
 
-pub fn in_code(buffer: &Buffer, point: Pt) -> bool {
-    if buffer.fast_layout || buffer.lang == Lang::Plain {
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CursorContext {
+    Code,
+    Comment,
+    String,
+}
+
+/// Classify the insertion point using a sentinel, rather than the next token.
+/// This distinguishes `|"text"` from `"text|"` and keeps end-of-line comments.
+pub(crate) fn cursor_context(buffer: &Buffer, point: Pt) -> CursorContext {
+    let line = buffer.line_text(point.line);
+    let mut full_state = state_at(buffer, point.line);
+    let tokens = syntax::tokenize(line, buffer.lang, &mut full_state);
+    if buffer.lang == Lang::Html
+        && tokens.iter().any(|token| {
+            token.scope == Scope::Tag && token.start <= point.col && point.col <= token.end
+        })
+    {
+        if let Some(context) = html_quote(line, point.col) {
+            return if context.is_some() {
+                CursorContext::String
+            } else {
+                CursorContext::Code
+            };
+        }
+    }
+    if tokens.iter().any(|token| {
+        token.scope == Scope::String && token.start < point.col && point.col < token.end
+    }) {
+        return CursorContext::String;
+    }
+    let mut prefix: String = line.chars().take(point.col).collect();
+    prefix.push(' ');
+    let mut state = state_at(buffer, point.line);
+    let tokens = syntax::tokenize(&prefix, buffer.lang, &mut state);
+    match tokens
+        .iter()
+        .find(|token| token.start <= point.col && point.col < token.end)
+        .map(|token| token.scope)
+    {
+        Some(Scope::Comment) => CursorContext::Comment,
+        Some(Scope::String) => CursorContext::String,
+        _ => CursorContext::Code,
+    }
+}
+
+pub(crate) fn line_tokens(buffer: &Buffer, line: usize) -> Vec<syntax::Tok> {
+    let mut state = state_at(buffer, line);
+    syntax::tokenize(buffer.line_text(line), buffer.lang, &mut state)
+}
+
+pub(crate) fn closing_quote(buffer: &Buffer, point: Pt, quote: char) -> bool {
+    if buffer.lang == Lang::Html
+        && line_tokens(buffer, point.line).iter().any(|token| {
+            token.scope == Scope::Tag && token.start <= point.col && point.col < token.end
+        })
+    {
+        if let Some(Some(active)) = html_quote(buffer.line_text(point.line), point.col) {
+            return active == quote;
+        }
     }
     let mut state = state_at(buffer, point.line);
+    let initial = state.clone();
+    let chars: Vec<_> = buffer.line_text(point.line).chars().collect();
     let tokens = syntax::tokenize(buffer.line_text(point.line), buffer.lang, &mut state);
-    !syntax::protected(&tokens, point.col)
-        && !(point.col == buffer.line_len(point.line)
-            && (!matches!(state, LexState::Code)
-                || tokens
-                    .last()
-                    .is_some_and(|token| token.scope == Scope::Comment && token.end == point.col)))
+    let Some(token) = tokens.iter().find(|token| {
+        token.scope == Scope::String && token.start <= point.col && point.col < token.end
+    }) else {
+        return false;
+    };
+    let continued = token.start == 0 && matches!(initial, LexState::Quoted { .. });
+    let delimiter = if token.start == 0 {
+        if let LexState::Quoted { closing, .. } = initial {
+            Some(closing)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let delimiter = delimiter.or_else(|| {
+        let start = token.start;
+        let ch = *chars.get(start)?;
+        if matches!(ch, '\'' | '"' | '`') {
+            let triple =
+                buffer.lang == Lang::Python && chars.get(start..start + 3) == Some(&[ch, ch, ch]);
+            Some(std::iter::repeat_n(ch, if triple { 3 } else { 1 }).collect())
+        } else if buffer.lang == Lang::Rust && ch == 'r' {
+            let hashes = chars[start + 1..]
+                .iter()
+                .take_while(|ch| **ch == '#')
+                .count();
+            (chars.get(start + hashes + 1) == Some(&'"'))
+                .then(|| format!("\"{}", "#".repeat(hashes)))
+        } else {
+            None
+        }
+    });
+    let Some(delimiter) = delimiter else {
+        return false;
+    };
+    let closing: Vec<_> = delimiter.chars().collect();
+    let start = token.end.saturating_sub(closing.len());
+    point.col >= start
+        && (token.start < start || continued)
+        && chars.get(point.col) == Some(&quote)
+        && chars.get(start..token.end) == Some(closing.as_slice())
+}
+
+/// The HTML lexer colors whole tags; identify attribute quotes within that tag.
+fn html_quote(line: &str, col: usize) -> Option<Option<char>> {
+    let mut tag = false;
+    let mut quote = None;
+    for ch in line.chars().take(col) {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            }
+        } else if tag && matches!(ch, '\'' | '"') {
+            quote = Some(ch);
+        } else if ch == '<' {
+            tag = true;
+        } else if ch == '>' {
+            tag = false;
+        }
+    }
+    tag.then_some(quote)
 }
 
 const LEX_BLOCK: usize = 128;
