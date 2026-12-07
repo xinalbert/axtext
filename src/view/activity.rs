@@ -18,14 +18,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         .show(ui, |ui| {
             ui.add_space(4.0);
             let selected_git = app.settings.git_enabled && app.source_control.open;
+            let selected_search = app.project_search.open;
             for (icon, label, selected, action) in [
                 (
                     Icon::Files,
                     app.locale.text("git-files"),
-                    app.side_open && !selected_git,
+                    app.side_open && !selected_git && !selected_search,
                     0,
                 ),
-                (Icon::Search, app.locale.text("cmd-find"), false, 1),
+                (Icon::Search, app.locale.text("cmd-find-in-files"), app.side_open && selected_search, 1),
                 (
                     Icon::Git,
                     app.locale.text("cmd-show-git"),
@@ -51,10 +52,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 if response.clicked() {
                     match action {
                         0 => {
+                            app.close_project_search(ctx);
                             app.side_open = !selected;
                             app.source_control.open = false;
                         }
-                        1 => app.run(Cmd::Find, ctx),
+                        1 if selected => {
+                            app.close_project_search(ctx);
+                            app.side_open = false;
+                        }
+                        1 => app.run(Cmd::FindInFiles, ctx),
                         _ if selected => app.side_open = false,
                         _ => app.show_source_control(ctx),
                     }

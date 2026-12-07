@@ -34,6 +34,10 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
         )
         .show(ui, |ui| {
             ui.add_space(8.0);
+            if app.project_search.open {
+                super::project_search::show(app, ui, ctx);
+                return None;
+            }
             if app.settings.git_enabled && app.source_control.open {
                 super::git::sidebar(app, ui, ctx);
                 return None;

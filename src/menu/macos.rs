@@ -246,6 +246,7 @@ fn key_equivalent(cmd: &Cmd) -> (&'static str, Flags) {
         RequestPaste => ("v", command),
         SelectAll => ("a", command),
         Find => ("f", command),
+        FindInFiles => ("f", option | Flags::Shift),
         Replace => ("f", option),
         GotoLine => ("g", Flags::Control),
         ShowGit => ("g", Flags::Control | Flags::Shift),

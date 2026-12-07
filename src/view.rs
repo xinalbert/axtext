@@ -16,6 +16,7 @@ mod tab_drag;
 mod outline;
 mod git;
 mod activity;
+mod project_search;
 mod icons;
 mod invisibles;
 

@@ -156,6 +156,13 @@
    "notes": "Native egui activity bar, compact sidebar and read-only diff tabs use system Git 2.23+ in background processes without terminal prompts. Ctrl+Shift+G opens Git. File rows show icons, relative directories, status and hover actions. Diff tabs show aligned columns with synchronized vertical scrolling or unified patches; narrow panes use unified mode. Escape and close-tab close only the diff. Temporary comparisons are not restored. Native filesystem notifications invalidate paths, but Git status determines actual changes. File events refresh affected paths without reloading branch/history/config; index events refresh status and refs/config events refresh repository metadata. Object/log/lock events are ignored. Unchanged shared snapshots/diffs are retained, and only affected file/ancestor decorations and comparisons update. Explorer Git letters/colors and folder aggregate dots work without opening Git, including multiple project roots. Manual Refresh is complete; native watcher failure falls back to 3-second checks. Unsaved memory edits keep their separate dirty-tab marker. Supports repository selection/init, stage/unstage, index-only commits, local branches, remotes, fetch, fast-forward pull and push. Writes are serialized. Switch/pull require clean saved files and no unsaved repository documents in any axtext window. Uses existing credentials or SSH agent. Interactive login, cloning and a dedicated merge-conflict resolver are not implemented."
   },
   {
+   "name": "find in files",
+   "group": "behavior",
+   "value": {"max_file_bytes": 33554432, "max_results": 2000, "macos_shortcut": "Option+Shift+Cmd+F", "windows_linux_shortcut": "Ctrl+Alt+Shift+F"},
+   "source": "src/project_search.rs, src/ui/project_search.rs and src/cmd.rs",
+   "notes": "Cancellable background search over all sidebar roots. The current window's loaded buffers take precedence over disk reads. File and path filters use globs, and matching files are grouped by path. Results are read-only."
+  },
+  {
    "name": "close files",
    "group": "behavior",
    "value": "Close File and Close All Files resolve unsaved documents through save, discard or cancel. Closing or detaching the last tab leaves an empty window without an automatic Untitled tab. Empty windows can create/open files or edit settings and persist through Workspace restoration.",

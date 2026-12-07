@@ -44,6 +44,7 @@ pub enum Cmd {
     Uppercase,
     Lowercase,
     Find,
+    FindInFiles,
     Replace,
     IncrementalFind,
     FindNext,
@@ -179,6 +180,7 @@ impl Cmd {
             Uppercase => ("cmd-uppercase", "⇧⌘U"),
             Lowercase => ("cmd-lowercase", "⌃⌘U"),
             Find => ("cmd-find", "⌘F"),
+            FindInFiles => ("cmd-find-in-files", "⌥⇧⌘F"),
             Replace => ("cmd-replace", "⌥⌘F"),
             IncrementalFind => ("cmd-incremental-find", "⌘I"),
             FindNext => ("cmd-find-next", "⌘G"),
@@ -278,7 +280,7 @@ impl Cmd {
             | AddLineAbove
             | DeleteToWordEnd
             | DeleteWordBack => "group-line",
-            Find | Replace | IncrementalFind | FindNext | FindPrev | FindAll | NextResult
+            Find | FindInFiles | Replace | IncrementalFind | FindNext | FindPrev | FindAll | NextResult
             | TogglePreserveCase | ToggleWholeWord | ToggleRegex | HidePanel => "group-find",
             GotoOverlay | CommandPalette | GotoSymbol | GotoLine | ToggleSideBar | TogglePanel => {
                 "group-goto"
@@ -297,7 +299,7 @@ impl Cmd {
         !matches!(self,
             New | Open | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
-                | ToggleSideBar | ShowGit | HidePanel | TogglePanel | ShowConsole
+                | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowConsole
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
                 | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
                 | ToggleWordWrap | ToggleCentered | ToggleWhitespace | SelectWhitespace | SetWhitespace(_)

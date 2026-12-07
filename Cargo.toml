@@ -12,6 +12,8 @@ egui = "0.37.0"
 encoding_rs = "0.8"
 fluent-bundle = "0.16"
 epaint = "0.37.0"
+globset = "0.4"
+ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 imbl = { version = "7", features = ["serde"] }
 irosashi = { version = "0.3.2", default-features = false }

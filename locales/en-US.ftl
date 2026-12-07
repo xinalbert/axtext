@@ -200,7 +200,30 @@ status-page = MiB { $page } / { $total }
 status-mixed-endings = Mixed
 previous = Previous
 next = Next
-find-files-unavailable = Find in Files is unavailable in this version.
+cmd-find-in-files = Find in Files…
+project-search-title = Find in Files
+project-search-open-folder = Open a folder to search its files.
+project-search-filter = Include files (e.g. *.rs)
+project-search-case = Match case
+project-search-regex = Regex
+project-search-cancel = Cancel Search
+project-search-cancelled = Search cancelled
+project-search-running = Searching…
+project-search-error = Search failed: { $error }
+project-search-summary = { project-search-hits } in { project-search-files }
+project-search-hits =
+    { $hits ->
+        [one] { $hits } match
+       *[other] { $hits } matches
+    }
+project-search-files =
+    { $files ->
+        [one] { $files } file
+       *[other] { $files } files
+    }
+project-search-limited = Showing the first 2,000 matches. Narrow the search for more specific results.
+project-search-skipped = Skipped { $files } unreadable, non-text or oversized files or entries.
+project-search-stale = This document changed. Search again to locate the match.
 find-placeholder = Search document
 find-close = Close search (Esc)
 find-select-all = Select All

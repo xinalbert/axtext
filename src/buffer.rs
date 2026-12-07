@@ -1541,7 +1541,7 @@ fn move_after_replace(p: Pt, old: &Range<Pt>, end: Pt) -> Pt {
     }
 }
 
-fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains('\r') {
         std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     } else {

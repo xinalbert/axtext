@@ -161,6 +161,8 @@ one remaining editor.
 
 Find highlights matches as you type. Enter goes to the next match, Shift+Enter goes to the previous one, and Escape returns focus to the document. In Replace, Tab moves from Find to the replacement field. Enter in the replacement field replaces the current match and moves to the next. **Replace All** is one undo step. Enable `.*` for regex and use `$1` or `$name` for capture groups in replacement text.
 
+Use the search icon or **Edit → Find in Files…** to search all sidebar roots in the background. Enter a query, optionally filter filenames with `*.rs` or relative paths with `src/**/*.rs`, and press Enter or **Find**. Click a result under its filename to select the match. The search respects ignore files, skips hidden entries by default, and reads open files from the current window's buffers, including unsaved changes. It can be cancelled and skips symlinked entries and files over 32 MiB. Search results show up to 2,000 matches. Run the search again after changing a document or its file on disk.
+
 Copy and Cut include all selected ranges in document order, separated by newlines. Cut can be undone in one step.
 
 The right side shows a searchable **Code Outline** by default. It lists functions
@@ -249,8 +251,8 @@ As with other configuration-file edits, save the file and restart to load it.
 
 Click the branch icon in the left activity bar, press **Ctrl+Shift+G** (also on
 macOS), or choose **View → Source Control (Git)**. The activity bar switches
-between files and Git; clicking the active icon collapses its sidebar. Search
-opens document find and the bottom gear opens settings. Git's badge counts
+between files, project search and Git. Clicking the active icon collapses its
+sidebar, and the bottom gear opens settings. Git's badge counts
 changed files. Git runs in background processes without opening a terminal.
 
 Open a project folder or choose one in the repository selector. A folder without
@@ -342,6 +344,7 @@ the window.
 | ⌘⇧D / ⌘⇧K / ⌘⇧J | Duplicate, delete or join lines |
 | ⌘/ | Toggle comments |
 | ⌘F / ⌘⌥F / ⌘I | Find, replace or incremental find |
+| ⌥⇧⌘F (Ctrl+Alt+Shift+F on Windows/Linux) | Find in Files |
 | ⌘P / ⌘⇧P / Ctrl G / ⌘R | Go to file, open the command palette, go to line or go to symbol |
 | ⌘K ⌘B | Toggle the sidebar |
 | Ctrl + backtick | Open the command console |

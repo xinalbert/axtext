@@ -27,6 +27,7 @@ pub(crate) mod file_actions;
 #[cfg(target_os = "macos")]
 mod macos_window;
 mod files;
+pub(crate) mod project_search;
 #[cfg(all(test, target_os = "macos"))]
 mod memory_tests;
 #[cfg(test)]
@@ -135,8 +136,9 @@ pub(crate) fn outline_id(tab: u64) -> Id {
 }
 
 /// All of our text fields, so focus can be checked in one pass.
-fn field_ids() -> [Id; 5] {
-    [overlay_id(), prompt_id(), console_id(), find_id(), replace_id()]
+fn field_ids() -> [Id; 7] {
+    let [query, filter] = project_search::field_ids();
+    [overlay_id(), prompt_id(), console_id(), find_id(), replace_id(), query, filter]
 }
 
 /// One tab: a text buffer plus the wrap/layout cache that belongs to it.
@@ -454,6 +456,7 @@ pub struct App {
     pub find_regex: bool,
     pub preserve_case: bool,
     pub search: crate::search::Search,
+    pub(crate) project_search: project_search::Panel,
     find_actions: Vec<Cmd>,
     pub console_lines: Vec<String>,
     pub console_text: String,
@@ -562,6 +565,7 @@ impl App {
             find_regex: false,
             preserve_case: false,
             search: crate::search::Search::default(),
+            project_search: project_search::Panel::default(),
             find_actions: Vec::new(),
             console_lines: Vec::new(),
             console_text: String::new(),
@@ -1024,6 +1028,23 @@ impl App {
         use Cmd::*;
         let field = self.focused_field(ctx);
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        if key == egui::Key::F && m.command && m.alt && m.shift {
+            self.intents.push(Intent::Cmd(FindInFiles));
+            return;
+        }
+        if self.project_search.open && self.side_open && !self.edit_focus
+            && key == egui::Key::Escape && !m.any() && self.overlay.is_none()
+            && (field.is_none() || field.is_some_and(|id| project_search::field_ids().contains(&id)))
+        {
+            self.close_project_search(ctx);
+            return;
+        }
+        if field.is_some_and(|id| project_search::field_ids().contains(&id))
+            && !(m.command && matches!(key, egui::Key::N | egui::Key::O | egui::Key::S
+                | egui::Key::W | egui::Key::P | egui::Key::Comma | egui::Key::F))
+        {
+            return;
+        }
         if key == egui::Key::G && m.ctrl && m.shift && !m.alt && !m.mac_cmd {
             self.intents.push(Intent::Cmd(ShowGit));
             return;
@@ -1265,10 +1286,6 @@ impl App {
             (true, false, false, egui::Key::F) => Find,
             (true, true, false, egui::Key::F) => Replace,
             (true, false, true, egui::Key::F) => FindAll,
-            (true, true, true, egui::Key::F) => {
-                self.set_message("find-files-unavailable");
-                return;
-            }
             (true, false, false, egui::Key::I) => IncrementalFind,
             (true, false, false, egui::Key::P) | (true, false, false, egui::Key::T) => GotoOverlay,
             (true, false, true, egui::Key::P) => CommandPalette,
@@ -1478,6 +1495,8 @@ impl App {
         }
         self.start_restored_loads(ctx);
         self.finish_loads(ctx);
+        self.project_search.search.poll();
+        self.finish_project_jump(ctx);
         self.finish_save(ctx);
         if self.shot.is_none() {
             if ctx.input(|i| i.viewport().close_requested()) {
@@ -1688,6 +1707,67 @@ mod component_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn project_search_shortcut_inputs_and_navigation_use_the_current_document_version() {
+        let ctx = Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("open.rs");
+        std::fs::write(&path, "on disk").unwrap();
+        let settings = Settings { git_enabled: false, ..Settings::default() };
+        let mut app = App::new(settings, &[path], Some(temp.path().to_owned()), None);
+        app.tabs[0].buf.insert("中文 target\n", 1.0);
+        let modifiers = Modifiers { command: true, alt: true, shift: true, ..Modifiers::NONE };
+        frame(&mut app, &ctx, vec![key(Key::F, modifiers)]);
+        assert!(app.project_search.open);
+        frame(&mut app, &ctx, vec![Event::Text("target".into())]);
+        assert_eq!(app.project_search.query, "target");
+        frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while app.project_search.search.running() && std::time::Instant::now() < deadline {
+            app.project_search.search.poll();
+            std::thread::yield_now();
+        }
+        assert_eq!(app.project_search.search.results.as_ref().unwrap().count, 1);
+        app.open_project_hit(0, 0, &ctx);
+        assert_eq!(app.buf().unwrap().selection_text(), "target");
+        app.tabs[0].buf.insert("new text", 2.0);
+        app.open_project_hit(0, 0, &ctx);
+        assert_eq!(app.status, app.locale.text("project-search-stale"));
+        assert!(app.buf().unwrap().selection_text().is_empty());
+    }
+
+    #[test]
+    fn project_search_opens_a_background_loaded_file_at_the_match() {
+        use std::io::Write;
+        let ctx = Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("large.txt");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"first\r\nfind this\r\n").unwrap();
+        file.write_all(&vec![b'a'; crate::loading::BACKGROUND_BYTES as usize]).unwrap();
+        drop(file);
+        let settings = Settings { git_enabled: false, ..Settings::default() };
+        let mut app = App::new(settings, &[], Some(temp.path().to_owned()), None);
+        app.project_search.query = "find this".into();
+        app.search_project(&ctx);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.project_search.search.running() && std::time::Instant::now() < deadline {
+            app.project_search.search.poll();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(app.project_search.search.results.as_ref().unwrap().count, 1);
+        app.open_project_hit(0, 0, &ctx);
+        assert!(app.is_loading());
+        while app.is_loading() && std::time::Instant::now() < deadline {
+            app.finish_loads(&ctx);
+            app.finish_project_jump(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let buffer = app.buf().unwrap();
+        assert_eq!(buffer.head(), Pt::new(1, 9));
+        assert_eq!(buffer.selection_text(), "find this");
     }
 
     #[test]

@@ -271,6 +271,14 @@ pub fn read_file_cancellable(
     path: &Path,
     cancel: &AtomicBool,
 ) -> io::Result<(Vec<u8>, FileStamp, bool)> {
+    read_file_up_to(path, cancel, u64::MAX)
+}
+
+pub(crate) fn read_file_up_to(
+    path: &Path,
+    cancel: &AtomicBool,
+    limit: u64,
+) -> io::Result<(Vec<u8>, FileStamp, bool)> {
     check_cancel(cancel)?;
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::new(
@@ -287,13 +295,24 @@ pub fn read_file_cancellable(
         ));
     }
     let stamp = FileStamp::from_metadata(&metadata);
+    let too_large = || io::Error::other("file exceeds the read limit");
+    if metadata.len() > limit {
+        return Err(too_large());
+    }
     let capacity = usize::try_from(metadata.len()).map_err(io::Error::other)?;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
     loop {
         check_cancel(cancel)?;
-        if (&mut file).take(1024 * 1024).read_to_end(&mut bytes)? == 0 {
+        let remaining = limit.saturating_sub(bytes.len() as u64);
+        if (&mut file)
+            .take(remaining.saturating_add(1).min(1024 * 1024))
+            .read_to_end(&mut bytes)? == 0
+        {
             break;
+        }
+        if bytes.len() as u64 > limit {
+            return Err(too_large());
         }
     }
     if FileStamp::at(path)?.as_ref() != Some(&stamp) {

@@ -504,6 +504,7 @@ impl App {
     }
 
     pub(crate) fn show_source_control(&mut self, ctx: &egui::Context) {
+        self.close_project_search(ctx);
         self.side_open = true;
         self.source_control.open = true;
         if self.source_control.directory.is_none() {

@@ -20,6 +20,7 @@ mod loading;
 mod menu;
 mod paint;
 mod prefs;
+mod project_search;
 mod search;
 mod session;
 mod syntax;
