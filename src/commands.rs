@@ -88,6 +88,9 @@ fn command_list() -> Vec<Cmd> {
         FontSmaller,
         FontReset,
         ToggleMinimap,
+        ToggleCodeOutline,
+        ToggleOutlineFollow,
+        ToggleOutlineBrackets,
         ToggleRulers,
         ToggleWordWrap,
         ToggleCentered,
@@ -111,7 +114,7 @@ fn command_list() -> Vec<Cmd> {
 /// Line comment for a language (`//` unless the file type says otherwise).
 pub fn comment_marker(lang: Lang) -> &'static str {
     match lang {
-        Lang::Python | Lang::Shell | Lang::Yaml | Lang::Markdown => "#",
+        Lang::Python | Lang::Shell | Lang::Yaml | Lang::Markdown | Lang::R => "#",
         Lang::Html => "<!--",
         _ => "//",
     }
@@ -280,6 +283,9 @@ impl App {
         let preference = match &cmd {
             FontLarger | FontSmaller | FontReset => Some("font_size"),
             ToggleMinimap => Some("hide_minimap"),
+            ToggleCodeOutline => Some("code_outline"),
+            ToggleOutlineFollow => Some("outline_follow_editor"),
+            ToggleOutlineBrackets => Some("outline_show_brackets"),
             ToggleRulers => Some("show_rulers"),
             ToggleWordWrap => Some("word_wrap"),
             ToggleCentered => Some("draw_centered"),
@@ -636,6 +642,12 @@ impl App {
                 self.settings.font_size = crate::prefs::Settings::default().font_size;
                 self.zoom_font(0.0, ctx);
             }
+            ToggleCodeOutline => {
+                self.settings.code_outline = !self.settings.code_outline;
+                self.layout_dirty = true;
+            }
+            ToggleOutlineFollow => self.settings.outline_follow_editor = !self.settings.outline_follow_editor,
+            ToggleOutlineBrackets => self.settings.outline_show_brackets = !self.settings.outline_show_brackets,
             ToggleMinimap => {
                 self.settings.hide_minimap = !self.settings.hide_minimap;
                 self.layout_dirty = true;

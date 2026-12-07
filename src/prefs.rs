@@ -58,6 +58,11 @@ pub struct Settings {
     pub show_line_numbers: bool,
     #[serde(rename = "hide_minimap")]
     pub hide_minimap: bool,
+    pub code_outline: bool,
+    pub outline_follow_editor: bool,
+    pub outline_show_brackets: bool,
+    #[serde(deserialize_with = "positive_width")]
+    pub outline_width: f32,
     #[serde(rename = "line_padding_top")]
     pub line_padding_top: f32,
     #[serde(rename = "line_padding_bottom")]

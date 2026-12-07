@@ -13,6 +13,7 @@
 pub(crate) mod dialog;
 mod sidebar;
 mod tab_drag;
+mod outline;
 
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, OverlayMode, PanelKind};
@@ -989,7 +990,10 @@ fn editor_pane(
     let plain = app.tabs[index].buf.fast_layout;
     let wrap = app.settings.wrap_enabled() && !plain;
     let show_mini = !plain && app.show_minimap() && rect.width() > 360.0;
-    let minimap_width = if show_mini { MINIMAP_W } else { 0.0 };
+    let show_outline = show_mini && app.settings.code_outline && !app.settings_open();
+    let minimap_width = if show_outline {
+        app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45)
+    } else if show_mini { MINIMAP_W } else { 0.0 };
     let scrollbar_width = 10.0;
     let horizontal_height = if wrap { 0.0 } else { scrollbar_width };
     let text = Rect::from_min_max(
@@ -1151,8 +1155,20 @@ fn editor_pane(
     };
     let doc_height = tab.doc.total_height();
     let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, &hits);
-    if show_mini {
+    let mut outline_action = if show_outline {
+        outline::show(ui, tab, minimap, text.height(), &settings, pal, locale)
+    } else { None };
+    if show_mini && !show_outline {
         paint_minimap(ui, &pal, tab, minimap, text.height());
+        let response = ui.interact(minimap, Id::unique("axtext.minimap").with(tab.id), Sense::hover());
+        let mut switch = false;
+        egui::Popup::context_menu(&response).style(pal.menu_style()).show(|ui| {
+            if ui.button(locale.text("outline-title")).clicked() {
+                switch = true;
+                ui.close();
+            }
+        });
+        if switch { outline_action = Some(outline::Action::Minimap); }
     }
     let vertical = Rect::from_min_max(
         Pos2::new(text.right(), text.top()),
@@ -1183,7 +1199,24 @@ fn editor_pane(
             ctx.request_repaint();
         }
     }
-    Pane { bounds: rect, text, minimap, wrap_width, doc_height }
+    if let Some(action) = outline_action {
+        match action {
+            outline::Action::Jump(point) => {
+                if !active {
+                    app.cur = index;
+                    app.sync_split();
+                }
+                app.goto_line(point.line);
+                app.tabs[index].buf.set_single_caret(point);
+                app.after_edit(ctx);
+                app.focus_editor(ctx);
+            }
+            outline::Action::Minimap => app.run(Cmd::ToggleCodeOutline, ctx),
+            outline::Action::Follow => app.run(Cmd::ToggleOutlineFollow, ctx),
+            outline::Action::Brackets => app.run(Cmd::ToggleOutlineBrackets, ctx),
+        }
+    }
+    Pane { bounds: rect, text, minimap: if show_outline { Rect::NOTHING } else { minimap }, wrap_width, doc_height }
 
 }
 

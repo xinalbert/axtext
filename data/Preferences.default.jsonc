@@ -19,7 +19,11 @@
 
   // Editor display
   "show_line_numbers": true, // Show line numbers in the gutter
-  "hide_minimap": false, // Set to true to hide the minimap
+  "hide_minimap": false, // Hide the right-side outline or minimap
+  "code_outline": true, // true: searchable function/class outline; false: minimap
+  "outline_follow_editor": true, // Scroll the outline to the current code block as you navigate the editor
+  "outline_show_brackets": false, // Include {}, () and [] in addition to functions/classes
+  "outline_width": 240.0, // Right-side outline width in logical pixels
   "highlight_line": true, // Highlight the line at the primary caret
   "highlight_line_color": null, // null uses the theme. Example: "#6389B330"
   "word_wrap": "auto", // auto enables soft wrap, off disables it

@@ -2,6 +2,8 @@ use crate::buffer::{Buffer, Pt};
 use crate::syntax::{self, Lang, LexState, Scope};
 use std::ops::Range;
 
+pub(crate) mod blocks;
+
 pub fn closing(open: char) -> Option<char> {
     match open {
         '(' => Some(')'),

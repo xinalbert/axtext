@@ -30,6 +30,7 @@ pub struct Tok {
 pub enum Lang {
     Plain,
     Rust,
+    R,
     Python,
     JavaScript,
     C,
@@ -51,6 +52,7 @@ impl Lang {
         let ext = p.rsplit('.').next().unwrap_or("").to_lowercase();
         match ext.as_str() {
             "rs" | "ron" => Lang::Rust,
+            "r" | "rprofile" => Lang::R,
             "py" | "pyw" => Lang::Python,
             "js" | "mjs" | "jsx" | "ts" | "tsx" => Lang::JavaScript,
             "c" | "h" | "cpp" | "hpp" | "cc" | "m" | "mm" => Lang::C,
@@ -67,7 +69,7 @@ impl Lang {
     fn line_comment(self) -> Option<&'static str> {
         match self {
             Lang::Rust | Lang::JavaScript | Lang::C | Lang::Json => Some("//"),
-            Lang::Python | Lang::Yaml | Lang::Shell => Some("#"),
+            Lang::Python | Lang::Yaml | Lang::Shell | Lang::R => Some("#"),
             _ => None,
         }
     }
@@ -82,6 +84,7 @@ fn is_ident(c: char) -> bool {
 
 fn kw(l: Lang) -> &'static [&'static str] {
     match l {
+        Lang::R => &["if", "else", "for", "in", "while", "repeat", "function", "break", "next", "TRUE", "FALSE", "NULL", "NA", "Inf", "NaN"],
         Lang::Rust => &[
             "as", "break", "const", "continue", "dyn", "else", "enum", "extern", "false", "fn",
             "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
@@ -309,6 +312,7 @@ pub fn tokenize(line: &str, lang: Lang, state: &mut LexState) -> Vec<Tok> {
             let escape = lang != Lang::Shell || c != '\'';
             let multiline = triple
                 || lang == Lang::Shell
+                || lang == Lang::R
                 || (lang == Lang::Rust && c == '"')
                 || (lang == Lang::JavaScript && c == '`');
             let (end, closed) = scan_quote(&b, i + width, &closing, escape);

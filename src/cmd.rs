@@ -73,6 +73,9 @@ pub enum Cmd {
     FontSmaller,
     FontReset,
     ToggleMinimap,
+    ToggleCodeOutline,
+    ToggleOutlineFollow,
+    ToggleOutlineBrackets,
     ToggleRulers,
     ToggleWordWrap,
     ToggleCentered,
@@ -200,6 +203,9 @@ impl Cmd {
             FontSmaller => ("cmd-font-smaller", "⌘-"),
             FontReset => ("cmd-font-reset", "⌘0"),
             ToggleMinimap => ("cmd-toggle-minimap", "⌘K ⌘M"),
+            ToggleCodeOutline => ("cmd-toggle-code-outline", ""),
+            ToggleOutlineFollow => ("cmd-toggle-outline-follow", ""),
+            ToggleOutlineBrackets => ("outline-brackets", ""),
             ToggleRulers => ("cmd-toggle-rulers", ""),
             ToggleWordWrap => ("cmd-toggle-word-wrap", ""),
             ToggleCentered => ("cmd-toggle-centered", "⇧⌘⌃U"),
@@ -282,7 +288,8 @@ impl Cmd {
             New | Open | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
                 | ToggleSideBar | HidePanel | TogglePanel | ShowConsole
-                | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleRulers
+                | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
+                | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
                 | ToggleWordWrap | ToggleCentered | ToggleWhitespace | ToggleIndentGuides
                 | ToggleTheme | SelectLanguage | SetLanguage(_)
         )

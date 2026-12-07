@@ -36,7 +36,10 @@ fn empty_windows_restore_without_placeholder_tabs_or_discarded_drafts() {
     app.commit(None, &BTreeSet::new()).unwrap();
     let snapshot = app.committed.as_ref().unwrap();
     assert_eq!(snapshot.windows.len(), 2);
-    assert!(snapshot.windows.iter().all(|window| window.tabs.is_empty() && window.active_tab.is_none()));
+    assert!(snapshot
+        .windows
+        .iter()
+        .all(|window| window.tabs.is_empty() && window.active_tab.is_none()));
     drop(app);
     let mut restored = workspace(directory.path());
     assert!(restored.root.tabs.is_empty());

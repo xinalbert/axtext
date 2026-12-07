@@ -304,7 +304,14 @@ mod tests {
     fn empty_window_disables_document_commands_but_keeps_field_edits() {
         let state = MenuState {
             ctx: egui::Context::default(),
-            commands: vec![Cmd::New, Cmd::Open, Cmd::Save, Cmd::CloseAll, Cmd::Copy, Cmd::CloseWindow],
+            commands: vec![
+                Cmd::New,
+                Cmd::Open,
+                Cmd::Save,
+                Cmd::CloseAll,
+                Cmd::Copy,
+                Cmd::CloseWindow,
+            ],
             pending: RefCell::default(),
             active: Cell::new(true),
             read_only: Cell::new(false),

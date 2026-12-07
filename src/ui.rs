@@ -126,6 +126,10 @@ pub fn console_id() -> Id {
     Id::unique("console_field")
 }
 
+pub(crate) fn outline_id(tab: u64) -> Id {
+    Id::unique("axtext.outline.search").with(tab)
+}
+
 /// All of our text fields, so focus can be checked in one pass.
 fn field_ids() -> [Id; 5] {
     [overlay_id(), prompt_id(), console_id(), find_id(), replace_id()]
@@ -142,6 +146,8 @@ pub struct Tab {
     pub external_change: bool,
     pub page: Option<crate::loading::Page>,
     pub folds: Vec<std::ops::Range<usize>>,
+    pub outline: crate::code::blocks::Cache,
+    pub outline_query: String,
     document_generation: u64,
     fold_revision: u64,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
@@ -166,6 +172,8 @@ impl Tab {
             external_change: false,
             page: None,
             folds: Vec::new(),
+            outline: Default::default(),
+            outline_query: String::new(),
             document_generation: 0,
             fold_revision: 0,
             bracket_cache: None,
@@ -214,6 +222,7 @@ impl Tab {
         self.folds.clear();
         self.fold_revision = self.buf.revision();
         self.bracket_cache = None;
+        self.outline = Default::default();
         self.external_change = false;
     }
 
@@ -697,7 +706,8 @@ impl App {
     /// area, which is not an egui widget).
     pub fn focused_field(&self, ctx: &egui::Context) -> Option<Id> {
         let focused = ctx.memory(|memory| memory.focused());
-        if focused.is_some_and(|id| field_ids().contains(&id)) {
+        if focused.is_some_and(|id| field_ids().contains(&id)
+            || self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
             return focused;
         }
         // The palette already owns input while egui is sizing its new area.
@@ -1115,6 +1125,15 @@ impl App {
 
         if matches!(field, Some(id) if id == prompt_id() || id == console_id()) {
             return;
+        }
+        if field.is_some_and(|id| self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
+            if key == egui::Key::Escape {
+                self.focus_editor(ctx);
+                return;
+            }
+            if !m.command || !matches!(key, egui::Key::N | egui::Key::O | egui::Key::W | egui::Key::P | egui::Key::Comma) {
+                return;
+            }
         }
 
         if self.editor_has_input(ctx) && !self.preedit.is_empty() && !m.command && !m.ctrl {
@@ -1701,6 +1720,142 @@ mod component_tests {
     }
 
     #[test]
+    fn outline_search_owns_text_and_navigation_unfolds_the_correct_split_document() {
+        let ctx = Context::default();
+        let settings = Settings {
+            side_bar_visible: false,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
+        let source = "impl Sample {\n    fn alpha() {\n        call();\n    }\n    fn beta(value: i32) {\n        consume(value);\n    }\n}";
+        app.tabs[0] = Tab::new(Buffer::from_text(source, &app.settings));
+        app.tabs[0].buf.lang = crate::syntax::Lang::Rust;
+        let id = app.tabs[0].id;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            frame(&mut app, &ctx, vec![]);
+            if !app.tabs[0].outline.running() && !app.tabs[0].outline.items.is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        ctx.memory_mut(|memory| memory.request_focus(outline_id(id)));
+        frame(&mut app, &ctx, vec![Event::Text("beta".into())]);
+        assert_eq!(app.tabs[0].outline_query, "beta");
+        assert_eq!(app.tabs[0].buf.as_text(&app.settings), source);
+        assert_eq!(app.tabs[0].outline.matching("beta", false).len(), 1);
+        frame(&mut app, &ctx, vec![key(Key::Z, Modifiers::COMMAND)]);
+        assert_eq!(app.tabs[0].buf.as_text(&app.settings), source);
+        app.tabs[0].outline_query.clear();
+        app.focus_editor(&ctx);
+        app.run(Cmd::FoldAt(0), &ctx);
+        assert!(!app.tabs[0].folds.is_empty());
+        app.run(Cmd::New, &ctx);
+        app.tabs[1].buf.insert("other document", 0.0);
+        app.cur = 0;
+        app.run(Cmd::SplitRight, &ctx);
+        assert_eq!(app.cur, 1);
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![]);
+        let entry = Id::unique("axtext.outline.entry").with((id, 4usize, 0usize));
+        let pos = ctx
+            .read_response(entry)
+            .expect("beta outline entry")
+            .interact_rect
+            .center();
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                &ctx,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.cur, 0);
+        assert_eq!(app.buf().unwrap().head().line, 4);
+        assert!(app.tabs[0].folds.is_empty());
+        assert_eq!(app.tabs[1].buf.line_text(0), "other document");
+    }
+
+    #[test]
+    fn outline_follows_distant_code_and_can_disable_following_through_settings() {
+        let ctx = Context::default();
+        let settings = Settings {
+            side_bar_visible: false,
+            ..Settings::default()
+        };
+        assert!(settings.code_outline && settings.outline_follow_editor && !settings.hide_minimap);
+        let source = (0..80)
+            .map(|i| format!("fn task_{i}() {{\n    run();\n}}\n\n"))
+            .collect::<String>();
+        let mut app = App::new(settings, &[], None, None);
+        app.tabs[0] = Tab::new(Buffer::from_text(&source, &app.settings));
+        app.tabs[0].buf.lang = crate::syntax::Lang::Rust;
+        let id = app.tabs[0].id;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            frame(&mut app, &ctx, vec![]);
+            if !app.tabs[0].outline.running() && !app.tabs[0].outline.items.is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let settle = |app: &mut App| {
+            for _ in 0..5 {
+                frame(app, &ctx, vec![]);
+            }
+        };
+        let distant = Id::unique("axtext.outline.entry").with((id, 300usize, 0usize));
+        app.goto_line(300);
+        app.after_edit(&ctx);
+        settle(&mut app);
+        let response = ctx
+            .read_response(distant)
+            .expect("follow must render an offscreen outline row");
+        assert!(response.interact_rect.is_positive());
+        assert!(app
+            .reg
+            .text
+            .contains(view::caret_rect(&app).unwrap().center()));
+        app.goto_line(0);
+        app.after_edit(&ctx);
+        settle(&mut app);
+        app.run(Cmd::ToggleOutlineFollow, &ctx);
+        app.goto_line(300);
+        app.after_edit(&ctx);
+        settle(&mut app);
+        assert!(ctx
+            .read_response(distant)
+            .is_none_or(|response| !response.interact_rect.is_positive()));
+        app.run(Cmd::ToggleOutlineFollow, &ctx);
+        settle(&mut app);
+        assert!(ctx
+            .read_response(distant)
+            .is_some_and(|response| response.interact_rect.is_positive()));
+        let preferences = tempfile::tempdir().unwrap();
+        let path = preferences.path().join("Preferences.json");
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::ToggleOutlineBrackets, &ctx);
+        app.run(Cmd::ToggleOutlineFollow, &ctx);
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(stored["outline_show_brackets"], true);
+        assert_eq!(stored["outline_follow_editor"], false);
+        app.run(Cmd::ToggleCodeOutline, &ctx);
+        settle(&mut app);
+        assert!(app.reg.minimap.is_positive());
+    }
+
+    #[test]
     fn closing_the_last_file_leaves_an_empty_window_that_can_create_open_and_configure() {
         let ctx = Context::default();
         let directory = tempfile::tempdir().unwrap();
@@ -1711,12 +1866,16 @@ mod component_tests {
         let mut app = App::new(Settings::default(), &[], None, None);
         app.preferences_path = Some(preferences);
         frame(&mut app, &ctx, vec![]);
-        frame(&mut app, &ctx, vec![
-            key(Key::W, Modifiers::COMMAND),
-            Event::Text("ignored".into()),
-            Event::Ime(egui::ImeEvent::Commit("忽略".into())),
-            key(Key::ArrowDown, Modifiers::NONE),
-        ]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                key(Key::W, Modifiers::COMMAND),
+                Event::Text("ignored".into()),
+                Event::Ime(egui::ImeEvent::Commit("忽略".into())),
+                key(Key::ArrowDown, Modifiers::NONE),
+            ],
+        );
         assert!(app.tabs.is_empty());
         assert_eq!(app.cur, 0);
         assert!(app.split.is_none());
@@ -1731,7 +1890,8 @@ mod component_tests {
         ctx.run_ui(RawInput::default(), |ui| {
             app.tick(&ctx);
             app.draw(ui);
-        }).drop_without_applying_deltas();
+        })
+        .drop_without_applying_deltas();
         assert!(app.tabs.is_empty());
         assert!(app.file_dialog().is_none());
 
@@ -1741,7 +1901,14 @@ mod component_tests {
         app.run(Cmd::Close, &ctx);
         assert!(!app.settings_open());
         assert!(app.tabs.is_empty());
-        frame(&mut app, &ctx, vec![key(Key::N, Modifiers::COMMAND), Event::Text("new text".into())]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                key(Key::N, Modifiers::COMMAND),
+                Event::Text("new text".into()),
+            ],
+        );
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.buf().unwrap().line_text(0), "new text");
         app.run(Cmd::Close, &ctx);
@@ -1798,17 +1965,29 @@ mod component_tests {
     fn close_all_cancels_background_opens_without_recreating_tabs() {
         let ctx = Context::default();
         let directory = tempfile::tempdir().unwrap();
-        let paths: Vec<_> = (0..3).map(|index| {
-            let path = directory.path().join(format!("{index}.txt"));
-            std::fs::write(&path, "background document").unwrap();
-            path
-        }).collect();
+        let paths: Vec<_> = (0..3)
+            .map(|index| {
+                let path = directory.path().join(format!("{index}.txt"));
+                std::fs::write(&path, "background document").unwrap();
+                path
+            })
+            .collect();
         let mut app = App::new(Settings::default(), &[], None, None);
         app.run(Cmd::CloseAll, &ctx);
         app.open_paths(paths, &ctx);
         assert!(app.is_loading());
         assert_eq!(app.tabs.len(), 3);
-        frame(&mut app, &ctx, vec![key(Key::W, Modifiers { alt: true, ..Modifiers::COMMAND })]);
+        frame(
+            &mut app,
+            &ctx,
+            vec![key(
+                Key::W,
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::COMMAND
+                },
+            )],
+        );
         app.finish_loads(&ctx);
         assert!(!app.is_loading());
         assert!(app.tabs.is_empty());
