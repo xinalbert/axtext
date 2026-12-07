@@ -11,6 +11,55 @@ fn workspace(path: &std::path::Path) -> Workspace {
     Workspace::new(root, Some(store), saved, true)
 }
 
+#[test]
+fn renaming_a_sidebar_folder_updates_both_windows_and_recovery_paths() {
+    use crate::ui::file_actions::{FileAction, Target};
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original");
+    let renamed = directory.path().join("renamed");
+    let path = original.join("notes.txt");
+    fs::create_dir(&original).unwrap();
+    fs::write(&path, "disk").unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(directory.path());
+    app.root.open_path(&original, &ctx);
+    app.root.open_path(&path, &ctx);
+    let moved = app.root.tabs[app.root.cur].id;
+    app.root.run(Cmd::MoveToNewWindow, &ctx);
+    app.dispatch_requests(&ctx);
+    {
+        let mut child = app.children[0].editor.lock().unwrap();
+        child.tabs[0].buf.insert("edited ", 0.0);
+    }
+    app.root.open_path(&path, &ctx);
+    assert!(app.checkpoint().unwrap());
+    app.root.file_actions.selected = Some(Target {
+        path: original.clone(), root: Some(original.clone()),
+    });
+    app.root.run(Cmd::FileAction(FileAction::Rename), &ctx);
+    app.root.file_actions.pending.as_mut().unwrap().name = "renamed".into();
+    app.root.submit_file_operation(&ctx);
+    app.dispatch_requests(&ctx);
+    let new_path = renamed.join("notes.txt");
+    assert!(!original.exists());
+    assert_eq!(app.root.folders, [renamed.clone()]);
+    assert_eq!(app.root.buf().unwrap().path.as_ref(), Some(&new_path));
+    {
+        let child = app.children[0].editor.lock().unwrap();
+        assert_eq!(child.tabs[0].id, moved);
+        assert_eq!(child.tabs[0].buf.path.as_ref(), Some(&new_path));
+        assert_eq!(child.tabs[0].buf.line_text(0), "edited disk");
+        assert_eq!(child.folders, [renamed]);
+    }
+    app.commit(None, &BTreeSet::new()).unwrap();
+    drop(app);
+    let app = workspace(directory.path());
+    let child = app.children[0].editor.lock().unwrap();
+    assert_eq!(child.tabs[0].buf.path.as_ref(), Some(&new_path));
+    assert_eq!(child.tabs[0].buf.line_text(0), "edited disk");
+}
+
 fn wait_for_loads(app: &mut App, ctx: &Context) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while app.is_loading() {

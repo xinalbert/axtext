@@ -1566,6 +1566,12 @@ impl Buffer {
         self.dirty = false;
     }
 
+    pub(crate) fn retarget(&mut self, path: &std::path::Path) {
+        self.path = Some(path.to_path_buf());
+        self.lang = Lang::from_path(&path.to_string_lossy());
+        self.apply_file_rules(&crate::editorconfig::Rules::for_path(path));
+    }
+
     #[cfg(test)]
     pub fn write_to(
         &mut self,

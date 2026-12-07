@@ -11,6 +11,7 @@ pub enum Cmd {
     Open,
     OpenSettings,
     OpenFolder(Option<std::path::PathBuf>),
+    FileAction(crate::ui::file_actions::FileAction),
     Save,
     SaveAs,
     SaveAll,
@@ -137,6 +138,7 @@ impl Cmd {
             New => ("cmd-new", "⌘N"),
             Open => ("cmd-open", "⌘O"),
             OpenSettings => ("cmd-open-settings", "⌘,"),
+            FileAction(action) => (action.message_id(), ""),
             Save => ("cmd-save", "⌘S"),
             SaveAs => ("cmd-save-as", "⇧⌘S"),
             SaveAll => ("cmd-save-all", "⌥⌘S"),
@@ -240,7 +242,7 @@ impl Cmd {
         match self {
             New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
-            Undo | Redo | Cut | Copy | RequestPaste | Paste(_) | SelectAll => "menu-edit",
+            Undo | Redo | Cut | Copy | RequestPaste | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence

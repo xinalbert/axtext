@@ -146,6 +146,10 @@ pub struct WorkspaceStore {
 }
 
 impl WorkspaceStore {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn open(path: PathBuf) -> io::Result<(Self, Option<SavedWorkspace>)> {
         file_io::create_parent(&path)?;
         let lock = fs::File::options()

@@ -78,6 +78,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     overlay(app, &ctx);
     file_dialog(app, &ctx);
     app.draw_settings_confirmation(&ctx);
+    app.draw_file_operation(&ctx);
 }
 
 fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -103,7 +104,12 @@ fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
 fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, commands: &[Cmd]) {
     for cmd in commands {
-        let enabled = if app.settings_open() {
+        if matches!(cmd, Cmd::FileAction(crate::ui::file_actions::FileAction::Open)) {
+            ui.separator();
+        }
+        let enabled = if let Cmd::FileAction(action) = cmd {
+            app.file_action_enabled(*action)
+        } else if app.settings_open() {
             cmd.available_in_settings()
         } else {
             !cmd.edits_document() || !app.tabs[app.cur].is_read_only()

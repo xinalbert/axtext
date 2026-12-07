@@ -2,6 +2,7 @@ mod icons;
 
 use self::icons::Icon;
 use crate::theme::{self, Palette};
+use crate::ui::file_actions::{FileAction, Target};
 use crate::ui::{App, SideRow};
 use egui::{
     accesskit::Role, pos2, vec2, Color32, Context, FontId, Frame, Margin, Painter, Popup, Rect,
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 enum Action {
     Click(usize),
-    RemoveFolder(usize),
+    Command(Target, FileAction),
 }
 
 pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
@@ -53,28 +54,58 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
                     app.side_rows.len(),
                     |ui, range| {
                         for index in range {
-                            let row = &app.side_rows[index];
+                            let row = app.side_rows[index].clone();
                             let path = absolute_path(&row.path);
                             let active = !row.dir && current.as_ref() == Some(&path);
                             let opened = !row.dir && open_files.contains(&path);
                             let response =
-                                draw_row(ui, row, &app.folders[row.root], active, opened, pal);
+                                draw_row(ui, &row, &app.folders[row.root], active, opened, pal);
                             if response.clicked() {
+                                if row.dir {
+                                    response.request_focus();
+                                }
                                 selected = Some(Action::Click(index));
                             }
-                            if row.depth == 0 && row.dir {
-                                Popup::context_menu(&response)
-                                    .style(pal.menu_style())
-                                    .show(|ui| {
+                            let target = Target {
+                                path: row.path.clone(),
+                                root: Some(app.folders[row.root].clone()),
+                            };
+                            if response.secondary_clicked() {
+                                app.file_actions.selected = Some(target.clone());
+                                app.edit_focus = false;
+                                response.request_focus();
+                            }
+                            Popup::context_menu(&response)
+                                .style(pal.menu_style())
+                                .show(|ui| {
+                                    app.file_actions.selected = Some(target.clone());
+                                    for action in FileAction::ALL {
+                                        if matches!(
+                                            action,
+                                            FileAction::CopyPath | FileAction::Rename
+                                        ) {
+                                            ui.separator();
+                                        }
+                                        if action == FileAction::RemoveRoot
+                                            && !(row.depth == 0 && row.dir)
+                                        {
+                                            continue;
+                                        }
                                         if ui
-                                            .button(app.locale.text("sidebar-remove-folder"))
+                                            .add_enabled(
+                                                app.file_action_enabled(action),
+                                                egui::Button::new(
+                                                    app.locale.text(action.message_id()),
+                                                ),
+                                            )
                                             .clicked()
                                         {
-                                            selected = Some(Action::RemoveFolder(row.root));
+                                            selected =
+                                                Some(Action::Command(target.clone(), action));
                                             ui.close();
                                         }
-                                    });
-                            }
+                                    }
+                                });
                         }
                     },
                 );
@@ -83,8 +114,21 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
     app.reg.side = panel.response.rect;
     app.side_width = panel.response.rect.width();
     match panel.inner {
-        Some(Action::Click(index)) => app.side_click(index, ctx),
-        Some(Action::RemoveFolder(index)) => app.remove_sidebar_folder(index, ctx),
+        Some(Action::Click(index)) => {
+            let row = app.side_rows[index].clone();
+            app.side_click(index, ctx);
+            if row.dir {
+                app.file_actions.selected = Some(Target {
+                    path: row.path,
+                    root: Some(app.folders[row.root].clone()),
+                });
+                app.edit_focus = false;
+            }
+        }
+        Some(Action::Command(target, action)) => {
+            app.file_actions.selected = Some(target);
+            app.run(crate::cmd::Cmd::FileAction(action), ctx);
+        }
         None => {}
     }
 }

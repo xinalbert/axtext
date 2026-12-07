@@ -859,7 +859,7 @@ impl App {
     }
 
     pub fn file_modal_visible(&self) -> bool {
-        self.file_dialog().is_some()
+        self.file_dialog().is_some() || self.file_actions.pending.is_some()
     }
 
     pub fn file_dialog(&self) -> Option<FileDialog<'_>> {

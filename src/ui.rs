@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod directories;
+pub(crate) mod file_actions;
 mod files;
 #[cfg(all(test, target_os = "macos"))]
 mod memory_tests;
@@ -395,6 +396,7 @@ pub struct App {
     pub side_open: bool,
     pub side_width: f32,
     pub side_rows: Vec<SideRow>,
+    pub(crate) file_actions: file_actions::State,
     sidebar_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub side_open_dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     pub panel_open: bool,
@@ -502,6 +504,7 @@ impl App {
             side_width: theme::SIDEBAR_DEFAULT_WIDTH,
             side_open_dirs,
             side_rows: Vec::new(),
+            file_actions: file_actions::State::default(),
             sidebar_stamps: Vec::new(),
             panel_open,
             panel: PanelKind::Find,
@@ -661,6 +664,7 @@ impl App {
     }
 
     pub fn focus(&mut self, ctx: &egui::Context, id: Id) {
+        self.file_actions.selected = None;
         self.cancel_composition();
         if id == edit_id() {
             self.edit_focus = true;
@@ -1450,6 +1454,9 @@ impl App {
 
 impl App {
     fn tick(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.file_actions.restore_focus) {
+            self.focus_editor(ctx);
+        }
         if !self.suspended {
             self.process_input(ctx);
         }

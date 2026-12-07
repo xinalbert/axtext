@@ -297,6 +297,7 @@ impl App {
             return;
         }
         match cmd {
+            FileAction(action) => self.run_file_action(action, ctx),
             OpenSettings => self.open_settings(ctx),
             New => {
                 self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));

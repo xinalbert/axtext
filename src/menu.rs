@@ -1,6 +1,7 @@
 //! Commands shared by the native and in-window menus.
 
 use crate::cmd::Cmd;
+use crate::ui::file_actions::FileAction;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
@@ -36,6 +37,15 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::Find,
             Cmd::Replace,
             Cmd::GotoLine,
+            Cmd::FileAction(FileAction::Open),
+            Cmd::FileAction(FileAction::OpenSide),
+            Cmd::FileAction(FileAction::OpenExternal),
+            Cmd::FileAction(FileAction::Reveal),
+            Cmd::FileAction(FileAction::CopyPath),
+            Cmd::FileAction(FileAction::CopyRelativePath),
+            Cmd::FileAction(FileAction::Rename),
+            Cmd::FileAction(FileAction::Trash),
+            Cmd::FileAction(FileAction::RemoveRoot),
         ],
     ),
     (

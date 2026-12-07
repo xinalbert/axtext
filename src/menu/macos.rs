@@ -21,6 +21,7 @@ struct MenuState {
     read_only: Cell<bool>,
     text_field_focused: Cell<bool>,
     settings_open: Cell<bool>,
+    file_actions: Cell<u16>,
 }
 
 impl MenuState {
@@ -28,6 +29,12 @@ impl MenuState {
         self.commands.get(index).is_some_and(|cmd| {
             matches!(cmd, Cmd::Quit)
                 || (self.active.get()
+                    && match cmd {
+                        Cmd::FileAction(action) => crate::ui::file_actions::FileAction::ALL
+                            .iter().position(|candidate| candidate == action)
+                            .is_some_and(|index| self.file_actions.get() & (1 << index) != 0),
+                        _ => true,
+                    }
                     && (!self.settings_open.get() || cmd.available_in_settings())
                     && (!cmd.edits_document()
                         || self.text_field_focused.get()
@@ -95,6 +102,7 @@ impl NativeMenu {
             read_only: Cell::new(false),
             text_field_focused: Cell::new(false),
             settings_open: Cell::new(false),
+            file_actions: Cell::new(0),
         });
         // SAFETY: NSObject's initializer takes no arguments.
         let target: Retained<MenuTarget> = unsafe { msg_send![super(target), init] };
@@ -127,6 +135,9 @@ impl NativeMenu {
             let heading = NSMenuItem::new(mtm);
             heading.setTitle(&title);
             for cmd in commands {
+                if matches!(cmd, Cmd::FileAction(crate::ui::file_actions::FileAction::Open)) {
+                    menu.addItem(&NSMenuItem::separatorItem(mtm));
+                }
                 if !matches!(cmd, Cmd::Quit) {
                     let (key, flags) = key_equivalent(cmd);
                     // SAFETY: The menu item's action takes one NSMenuItem argument.
@@ -189,12 +200,13 @@ impl NativeMenu {
         pending.drain(..edits);
     }
 
-    pub(crate) fn update(&self, active: bool, read_only: bool, text_field_focused: bool, settings_open: bool) {
+    pub(crate) fn update(&self, active: bool, read_only: bool, text_field_focused: bool, settings_open: bool, file_actions: u16) {
         let state = self.target.ivars();
         state.active.set(active);
         state.read_only.set(read_only);
         state.text_field_focused.set(text_field_focused);
         state.settings_open.set(settings_open);
+        state.file_actions.set(file_actions);
     }
 }
 

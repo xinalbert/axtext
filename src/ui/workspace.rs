@@ -21,6 +21,7 @@ pub(super) enum WindowRequest {
     Quit,
     CancelQuit,
     Move(u64),
+    FileMutation(super::file_actions::Mutation),
 }
 
 pub(super) enum CloseDecision {
@@ -98,6 +99,29 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    fn mutate_file(&mut self, source: u64, mutation: super::file_actions::Mutation, ctx: &Context) {
+        let mut result = Ok(());
+        self.for_editors(|_, editor| {
+            if result.is_ok() {
+                result = editor.validate_file_mutation(&mutation);
+            }
+        });
+        if self.store.as_ref().is_some_and(|store| {
+            mutation.affects(&store.recovery) || mutation.affects(store.path())
+                || mutation.affects(&store.path().with_extension("lock"))
+        }) {
+            result = Err(io::Error::other("file-action-busy"));
+        }
+        result = result.and_then(|()| mutation.execute());
+        match result {
+            Ok(()) => self.for_editors(|_, editor| editor.finish_file_mutation(&mutation, ctx)),
+            Err(error) => {
+                self.with_editor(source, |editor| editor.file_action_error(error.to_string()));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     pub fn viewport(&self) -> ViewportBuilder {
         viewport(&self.root, true).with_active(self.focused == self.root_id)
     }
@@ -214,6 +238,7 @@ impl Workspace {
             let viewport = self.viewport_id(id);
             match request {
                 WindowRequest::Move(tab) => self.move_tab(id, tab, ctx),
+                WindowRequest::FileMutation(mutation) => self.mutate_file(id, mutation, ctx),
                 WindowRequest::Close => {
                     let accepted = self.with_editor(id, |editor| {
                         editor.prepare_settings_close(SettingsClose::Window)
@@ -603,14 +628,15 @@ impl eframe::App for Workspace {
                     editor.tabs[editor.cur].is_read_only(),
                     editor.native_field_focused,
                     editor.settings_open(),
+                    editor.file_action_mask(),
                 )
             });
-            if let (Some(menu), Some((locale, active, read_only, field, settings))) = (&self.menu, status) {
+            if let (Some(menu), Some((locale, active, read_only, field, settings, file_actions))) = (&self.menu, status) {
                 if locale != self.menu_locale {
                     menu.localize(locale);
                     self.menu_locale = locale;
                 }
-                menu.update(active, read_only, field, settings);
+                menu.update(active, read_only, field, settings, file_actions);
             }
         }
     }
