@@ -8,7 +8,7 @@
 ## 索引范围
 
 - 根目录：`<repo-root>`
-- 覆盖：Cargo 清单、编辑与文件操作、绘制与交互、会话、内联测试及编辑器能力基线和实施验收。
+- 覆盖：Cargo 清单、编辑与文件操作、绘制与交互、会话、macOS 应用打包、内联测试、编辑器能力基线和实施验收。
 - 排除：构建产物、桌面采集物、本机偏好和临时探针。
 
 ## 目录地图
@@ -19,6 +19,7 @@
 | `src/` | 应用源码与内联测试 | 查功能入口、数据流和回归点 | 每个标签持有 `Buffer` 与独立排版缓存 |
 | `grammars/` | 运行时 TextMate 语法与 VS Code 语言注册数据 | 添加语言或准备独立安装 | [语法文件使用说明](../../grammars/README.md) |
 | `locales/` | axtext 应用界面文案 | 添加或维护译文 | 英文为回退语言 |
+| `packaging/macos/` | 本地 macOS 应用包 | 打包、签名或登记可打开的文件类型 | [打包与版本说明](../../packaging/macos/README.md) |
 | `docs/project-implementation-tracker/` | 功能盘点和实施计划 | 查看里程碑与验收条件 | [当前计划](current.md) · [功能基线](notes/editor-capabilities/audit.md) |
 
 ## 关键文件
@@ -26,6 +27,8 @@
 | Path | Role | Key Symbols / Sections | Read For |
 | --- | --- | --- | --- |
 | `src/main.rs` | 启动和 CLI | `main` | 参数、会话恢复、窗口和截图入口 |
+| `src/macos_open.rs` | AppKit 文档打开事件 | `run`、`open_urls` | 将 Launch Services 发来的路径排队，由 Workspace 交给当前编辑窗口 |
+| `scripts/release_version.py` | 发行版本同步和校验 | `sync`、`verify` | 按日期标签同步 Cargo 清单、锁文件和 macOS 版本字段 |
 | `src/ui.rs` | 单个编辑窗口的状态、事件与焦点 | `App`、`process_input`、`on_key` | IME、键盘映射、空窗口输入和编辑回归；无文件时 `cur` 为零 |
 | `src/ui/workspace.rs`、`src/ui/workspace/persistence.rs` | Workspace 窗口协调及状态恢复 | `Workspace`、`move_tab`、`progress_quit`、`commit` | 原生窗口关闭、拆窗、快照与草稿提交 |
 | `src/cmd.rs`、`src/commands.rs` | 命令与派发 | `Cmd`、`Intent`、`App::run`、`replace_current` | 编辑、查找和命令面板 |
@@ -51,6 +54,7 @@
 | `src/search.rs`、`src/code.rs` | 搜索和代码结构 | 查询键、匹配结果生命周期、词法检查点、括号和折叠 | 替换与语言级交互 |
 | `src/project_search.rs`、`src/ui/project_search.rs`、`src/view/project_search.rs` | 项目全文搜索 | `Search::start`、`scan`、`open_project_hit`、`show` | 忽略规则、目录和文件筛选、已加载缓冲区快照、异步定位和侧栏结果 |
 | `src/prefs.rs`、`src/session.rs` | 偏好和会话数据 | `Settings`、`SavedWorkspace`、`WorkspaceStore`、`Recovery` | 配置加载、版本迁移、快照文件、恢复草稿及显式释放会话锁 |
+| `data/Preferences.ui.json`、`src/prefs/form.rs`、`src/view/settings.rs`、`src/ui/settings_page.rs` | 图形设置与 JSON 草稿 | `Rule`、`Edit`、`State::show`、`SettingsPage` | 分类、搜索、控件推导、单项 JSONC 编辑和共用的保存路径 |
 | `AGENTS.md`、`MECHANICS.md`、`mechanics.json` | 开发约定和编辑器机制 | 构建命令、指标、快捷键说明 | 默认行为变化时用于同步文档 |
 
 ## 常用定位
@@ -69,13 +73,13 @@
 
 ## 忽略与未索引
 
-- `target/`、`data/Preferences.json`、`shots/`、Craft 会话和临时测试夹具。
+- `target/`、`dist/`、`data/Preferences.json`、`shots/`、Craft 会话和临时测试夹具。
 
 ## 刷新规则
 
 - 刷新触发：入口、文件职责、运行路径或项目范围发生变化。
-- 最近依据：2026-12-07 工作树的 `Cargo.toml`、`README.md`、`src/`、`grammars/`、`locales/` 和仓库规则。
+- 最近依据：2026-12-08 工作树的 `Cargo.toml`、`README.md`、`src/`、`packaging/macos/`、`scripts/release_version.py` 和仓库规则。
 
 ## 最后更新时间
 
-- 2026-12-07 17:13 +0800
+- 2026-12-08 11:03 +0800

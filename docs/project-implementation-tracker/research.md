@@ -31,3 +31,13 @@
 - 对实施计划的影响：新增 INVISIBLES，五种模式加类型／颜色设置；换行按真实分隔符独立显示；控制字符在布局层转换并复用命中映射。新增模式选择入口与普通显示开关。
 - 未解决问题：不实现完整双向排版；ZWJ／ZWNJ 与变体选择符保持原样以保留文本字形。
 - 实施与验收：INVISIBLES 已完成。新增五种空白模式、类型／颜色开关、独立真实换行和控制字符标签，排版与原字符共用坐标映射。7 项专项、158 项常规回归、构建及跨平台检查通过；macOS 原生暗亮截图完成检查。配置文件加载机制保持保存后重启，菜单与命令面板操作即时生效并保存用户覆盖值。
+
+## 图形设置
+
+- 时间：2026-12-08 11:03 +0800
+- 检索问题：如何把 JSON 设置规则映射到图形控件，并保留可编辑的 JSONC 文档。
+- 检索原因：用户希望设置页采用类似 VS Code 的图形规则。
+- 来源列表：[VS Code 设置编辑器](https://code.visualstudio.com/docs/configure/settings) · [VS Code 配置贡献点](https://code.visualstudio.com/api/references/contribution-points#contributes.configuration) · [jsonc-parser CST API](https://docs.rs/jsonc-parser/latest/jsonc_parser/cst/index.html)
+- 关键结论：配置的类型和枚举可驱动表单，可搜索分组对应已有偏好。CST 可以在更改单项时保留 JSONC 中其余键和注释。
+- 对实施计划的影响：通过独立规则声明分组、标签和枚举，默认类型取自现有配置。复用同一编辑草稿和保存流程，验证单项修改后保留其他字段和注释。
+- 未解决问题：兼容键和未登记的扩展字段继续通过 JSON 编辑。
