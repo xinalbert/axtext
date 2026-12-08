@@ -3,11 +3,44 @@
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{sel, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSView, NSWindow, NSWindowButton, NSWindowStyleMask};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::{
+    AppKitWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle,
+    RawWindowHandle, WindowHandle,
+};
 
 const CONTENT_VIEW_CLASS: &std::ffi::CStr = c"AxtextTabContentView";
 const DEFERRED_VIEW_CLASS: &std::ffi::CStr = c"AxtextDeferredTabContentView";
 const BUTTONS_LEFT_MARGIN: f64 = 12.0;
+
+struct SheetParent<'a>(&'a NSView);
+
+impl HasWindowHandle for SheetParent<'_> {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let view = std::ptr::NonNull::from(self.0).cast();
+        let handle = AppKitWindowHandle::new(view);
+        // SAFETY: The parent retains the AppKit view for this borrowed handle.
+        Ok(unsafe { WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+impl HasDisplayHandle for SheetParent<'_> {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::appkit())
+    }
+}
+
+pub(super) fn open_save_sheet(
+    mut dialog: rfd::AsyncFileDialog,
+) -> impl std::future::Future<Output = Option<rfd::FileHandle>> {
+    if let Some(main_thread) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(main_thread);
+        let window = app.keyWindow().or_else(|| app.mainWindow());
+        if let Some(view) = window.and_then(|window| window.contentView()) {
+            dialog = dialog.set_parent(&SheetParent(&view));
+        }
+    }
+    dialog.save_file()
+}
 
 extern "C-unwind" fn content_can_move_window(_view: &NSView, _selector: Sel) -> Bool {
     // A tab drag can cross a blank titlebar area. Its ownership stays with egui

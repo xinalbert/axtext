@@ -236,7 +236,6 @@ replace-placeholder = 替换文本
 replace-all-tip = 替换所有匹配项
 replace-next-tip = 替换当前匹配项并跳到下一项
 prompt-line = 跳转到行：
-prompt-save-as = 另存为：
 prompt-open = 打开文件：
 browse = 浏览…
 cancel = 取消

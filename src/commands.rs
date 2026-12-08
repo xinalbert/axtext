@@ -1088,7 +1088,7 @@ impl App {
                 }
                 self.focus_editor(ctx);
             }
-            Prompt::SaveAs(_) | Prompt::OpenEncoded(_) => {
+            Prompt::OpenEncoded(_) => {
                 if !text.is_empty() {
                     let path = if text.starts_with('~') {
                         home_dir()

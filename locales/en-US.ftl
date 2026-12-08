@@ -251,7 +251,6 @@ replace-placeholder = Replacement text
 replace-all-tip = Replace all matches
 replace-next-tip = Replace current match and move to the next
 prompt-line = Go to Line:
-prompt-save-as = Save As:
 prompt-open = Open File:
 browse = Browse…
 cancel = Cancel

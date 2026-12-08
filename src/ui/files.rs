@@ -8,11 +8,16 @@ use crate::file_io::{Encoding, FileStamp, LineEnding};
 use crate::loading::{Load, BACKGROUND_BYTES, MAX_LOADS};
 use crate::prefs::Settings;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Poll, Wake, Waker};
 
 #[derive(Default)]
 pub(super) struct Files {
     close_request: Option<CloseRequest>,
+    save_dialog: Option<SaveDialog>,
     save_conflict: Option<SaveConflict>,
     saving: Option<Saving>,
     save_queue: VecDeque<u64>,
@@ -59,6 +64,21 @@ struct SaveConflict {
     path: PathBuf,
     observed: Option<FileStamp>,
     same_file: bool,
+}
+
+struct SaveDialog {
+    source: DocumentVersion,
+    picker: Option<SavePicker>,
+}
+
+type SavePicker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+
+struct SaveDialogWake(egui::Context, egui::ViewportId);
+
+impl Wake for SaveDialogWake {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint_of(self.1);
+    }
 }
 
 struct Saving {
@@ -569,7 +589,7 @@ impl App {
 
     pub(crate) fn save_current_as(&mut self, ctx: &egui::Context) {
         let Some(source) = self.tabs.get(self.cur).map(Tab::document_version) else { return };
-        self.open_prompt(Prompt::SaveAs(source), ctx);
+        self.request_save_dialog(source, ctx);
     }
 
     pub(crate) fn save_all(&mut self, ctx: &egui::Context) {
@@ -586,7 +606,7 @@ impl App {
         if let Some(path) = tab.buf.path.clone() {
             self.request_write(id, path, ctx)
         } else {
-            self.open_prompt(Prompt::SaveAs(tab.document_version()), ctx);
+            self.request_save_dialog(tab.document_version(), ctx);
             false
         }
     }
@@ -596,7 +616,7 @@ impl App {
             if !self.save_tab(id, ctx) {
                 if self.files.saving.is_none()
                     && self.files.save_conflict.is_none()
-                    && self.prompt == Prompt::None
+                    && self.files.save_dialog.is_none()
                 {
                     self.files.save_queue.clear();
                 }
@@ -693,7 +713,7 @@ impl App {
     pub fn conflict_save_as(&mut self, ctx: &egui::Context) {
         if let Some(conflict) = self.files.save_conflict.take() {
             if self.check_save_source(conflict.source) {
-                self.open_prompt(Prompt::SaveAs(conflict.source), ctx);
+                self.request_save_dialog(conflict.source, ctx);
             }
         }
     }
@@ -820,12 +840,6 @@ impl App {
     }
 
     pub fn cancel_file_prompt(&mut self, ctx: &egui::Context) {
-        if matches!(self.prompt, Prompt::SaveAs(_)) {
-            self.files.save_queue.clear();
-            if self.files.close_request.as_ref().is_some_and(|request| request.kind == CloseKind::AllTabs) {
-                self.cancel_close();
-            }
-        }
         self.prompt = Prompt::None;
         self.prompt_text.clear();
         self.focus_editor(ctx);
@@ -928,7 +942,7 @@ impl App {
     }
 
     pub fn file_modal_visible(&self) -> bool {
-        self.file_dialog().is_some() || self.file_actions.pending.is_some()
+        self.files.save_dialog.is_some() || self.file_dialog().is_some() || self.file_actions.pending.is_some()
             || self.source_control.confirm_init
     }
 
@@ -943,7 +957,7 @@ impl App {
             Some(FileDialog::Reload)
         } else if self.files.format_dialog {
             Some(FileDialog::Format)
-        } else if matches!(self.prompt, Prompt::SaveAs(_)) {
+        } else if self.files.save_dialog.is_some() {
             None
         } else {
             self.files
@@ -976,20 +990,68 @@ impl App {
     pub fn submit_file_path(&mut self, path: PathBuf, ctx: &egui::Context) {
         let prompt = std::mem::replace(&mut self.prompt, Prompt::None);
         self.prompt_text.clear();
-        match prompt {
-            Prompt::SaveAs(source) if self.check_save_source(source) => {
-                let id = source.tab;
-                if self.request_write(id, path, ctx) {
-                    self.finish_saved_close(id, ctx);
-                    self.continue_save_all(ctx);
-                } else if self.files.saving.is_none() && self.files.save_conflict.is_none() {
-                    self.files.save_queue.clear();
-                }
-            }
-            Prompt::OpenEncoded(encoding) => self.open_path_encoded(&path, Some(encoding), false, ctx),
-            _ => {}
+        if let Prompt::OpenEncoded(encoding) = prompt {
+            self.open_path_encoded(&path, Some(encoding), false, ctx);
         }
         self.focus_editor(ctx);
+    }
+
+    fn request_save_dialog(&mut self, source: DocumentVersion, ctx: &egui::Context) {
+        self.files.save_dialog = Some(SaveDialog { source, picker: None });
+        ctx.request_repaint();
+    }
+
+    pub(super) fn poll_native_save_dialog(&mut self, ctx: &egui::Context) {
+        let Some(save) = &mut self.files.save_dialog else { return };
+        if save.picker.is_none() {
+            let source = save.source;
+            let Some(tab) = self.tabs.iter().find(|tab| tab.document_version() == source) else {
+                self.files.save_dialog = None;
+                self.check_save_source(source);
+                ctx.request_repaint();
+                return;
+            };
+            let mut dialog = rfd::AsyncFileDialog::new()
+                .set_title(self.locale.text("cmd-save-as"))
+                .set_file_name(tab.display_name(self.locale));
+            if let Some(directory) = tab.buf.path.as_deref()
+                .and_then(Path::parent)
+                .or_else(|| self.folders.last().map(PathBuf::as_path))
+            {
+                dialog = dialog.set_directory(directory);
+            }
+            #[cfg(target_os = "macos")]
+            let picker = super::macos_window::open_save_sheet(dialog);
+            #[cfg(not(target_os = "macos"))]
+            let picker = dialog.save_file();
+            save.picker = Some(Box::pin(picker));
+        }
+        let waker = Waker::from(Arc::new(SaveDialogWake(ctx.clone(), ctx.viewport_id())));
+        let picker = save.picker.as_mut().expect("native save dialog started");
+        if let Poll::Ready(path) = picker.as_mut().poll(&mut std::task::Context::from_waker(&waker)) {
+            self.finish_save_dialog(path.map(|file| file.path().to_path_buf()), ctx);
+        }
+    }
+
+    pub(super) fn finish_save_dialog(&mut self, path: Option<PathBuf>, ctx: &egui::Context) {
+        let Some(SaveDialog { source, .. }) = self.files.save_dialog.take() else { return };
+        ctx.request_repaint();
+        let Some(path) = path else {
+            self.files.save_queue.clear();
+            if self.files.close_request.as_ref().is_some_and(|request| request.kind == CloseKind::AllTabs) {
+                self.cancel_close();
+            }
+            return;
+        };
+        if !self.check_save_source(source) {
+            return;
+        }
+        if self.request_write(source.tab, path, ctx) {
+            self.finish_saved_close(source.tab, ctx);
+            self.continue_save_all(ctx);
+        } else if self.files.saving.is_none() && self.files.save_conflict.is_none() {
+            self.files.save_queue.clear();
+        }
     }
 
     fn check_save_source(&mut self, source: DocumentVersion) -> bool {
@@ -1031,7 +1093,7 @@ mod tests {
         assert!(app.is_loading());
 
         app.run(Cmd::SaveAs, &ctx);
-        app.submit_file_path(destination.clone(), &ctx);
+        app.finish_save_dialog(Some(destination.clone()), &ctx);
         assert_eq!(
             app.buf().unwrap().path.as_deref(),
             Some(destination.as_path())
@@ -1055,7 +1117,7 @@ mod tests {
     }
 
     #[test]
-    fn save_as_prompt_expires_when_its_document_reloads() {
+    fn save_dialog_ignores_a_path_for_a_replaced_document() {
         let ctx = Context::default();
         let root = tempfile::tempdir().unwrap();
         let original = root.path().join("original.txt");
@@ -1069,13 +1131,39 @@ mod tests {
         );
 
         app.run(Cmd::SaveAs, &ctx);
-        assert!(matches!(app.prompt, Prompt::SaveAs(_)));
+        assert!(app.files.save_dialog.is_some());
+        assert!(app.prompt == Prompt::None);
         std::fs::write(&original, "new text").unwrap();
         app.run(Cmd::Reload, &ctx);
         assert_eq!(app.buf().unwrap().line_text(0), "new text");
 
-        app.submit_file_path(destination.clone(), &ctx);
+        app.finish_save_dialog(Some(destination.clone()), &ctx);
         assert!(!destination.exists());
         assert_eq!(app.buf().unwrap().path.as_deref(), Some(original.as_path()));
+    }
+
+    #[test]
+    fn save_all_uses_one_native_destination_at_a_time_and_stops_on_cancel() {
+        let ctx = Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let first_path = root.path().join("first.txt");
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let first = app.tabs[app.cur].id;
+        app.tabs[app.cur].buf.insert("first draft", 0.0);
+        app.run(Cmd::New, &ctx);
+        let second = app.tabs[app.cur].id;
+        app.tabs[app.cur].buf.insert("second draft", 1.0);
+
+        app.run(Cmd::SaveAll, &ctx);
+        assert_eq!(app.files.save_dialog.as_ref().map(|dialog| dialog.source.tab), Some(first));
+        assert!(app.prompt == Prompt::None && !app.panel_open);
+        app.finish_save_dialog(Some(first_path.clone()), &ctx);
+        assert_eq!(app.files.save_dialog.as_ref().map(|dialog| dialog.source.tab), Some(second));
+        app.finish_save_dialog(None, &ctx);
+        assert!(!app.file_modal_visible());
+        assert!(app.files.save_queue.is_empty());
+        assert_eq!(std::fs::read_to_string(first_path).unwrap(), "first draft");
+        assert!(app.tabs[app.cur].buf.path.is_none() && app.tabs[app.cur].buf.dirty);
     }
 }

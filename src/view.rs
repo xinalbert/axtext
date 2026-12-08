@@ -813,7 +813,6 @@ fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let locale = app.locale;
     let what = match app.prompt {
         Prompt::GotoLine => "prompt-line",
-        Prompt::SaveAs(_) => "prompt-save-as",
         Prompt::OpenEncoded(_) => "prompt-open",
         Prompt::None => return,
     };
@@ -832,15 +831,10 @@ fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     .desired_width(340.0)
                     .id(pid);
                 ui.add(te);
-                if matches!(app.prompt, Prompt::SaveAs(_) | Prompt::OpenEncoded(_))
+                if matches!(app.prompt, Prompt::OpenEncoded(_))
                     && ui.button(locale.text("browse").into_owned()).clicked()
                 {
-                    let dialog = rfd::FileDialog::new().set_title(locale.text(what));
-                    let path = if matches!(app.prompt, Prompt::SaveAs(_)) {
-                        dialog.save_file()
-                    } else {
-                        dialog.pick_file()
-                    };
+                    let path = rfd::FileDialog::new().set_title(locale.text(what)).pick_file();
                     if let Some(path) = path {
                         app.submit_file_path(path, ctx);
                     }

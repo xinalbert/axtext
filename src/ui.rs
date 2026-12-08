@@ -370,7 +370,6 @@ impl Tab {
 pub enum Prompt {
     None,
     GotoLine,
-    SaveAs(DocumentVersion),
     OpenEncoded(Encoding),
 }
 
@@ -1543,6 +1542,7 @@ impl App {
             ui.disable();
         }
         view::paint(self, ui);
+        self.poll_native_save_dialog(&ctx);
         #[cfg(target_os = "macos")]
         {
             if self.traffic_lights_width > 0.0 {
@@ -2293,18 +2293,18 @@ mod component_tests {
         assert!(app.tabs.iter().all(|tab| tab.buf.dirty));
         app.run(Cmd::CloseAll, &ctx);
         app.finish_close(false, &ctx);
-        app.cancel_file_prompt(&ctx);
+        app.finish_save_dialog(None, &ctx);
         assert!(app.file_dialog().is_none());
         assert_eq!(app.tabs.len(), 2);
 
         app.run(Cmd::CloseAll, &ctx);
         app.finish_close(false, &ctx);
-        app.submit_file_path(directory.path().join("missing/file.txt"), &ctx);
+        app.finish_save_dialog(Some(directory.path().join("missing/file.txt")), &ctx);
         assert!(matches!(app.file_dialog(), Some(FileDialog::Close(tab)) if tab.id == first));
         assert_eq!(app.tabs[0].buf.line_text(0), "first unsaved");
         app.finish_close(false, &ctx);
         let saved = directory.path().join("saved.txt");
-        app.submit_file_path(saved.clone(), &ctx);
+        app.finish_save_dialog(Some(saved.clone()), &ctx);
         assert_eq!(std::fs::read_to_string(saved).unwrap(), "first unsaved");
         assert_eq!(app.tabs.len(), 1);
         assert!(matches!(app.file_dialog(), Some(FileDialog::Close(tab)) if tab.id == second));
@@ -2696,14 +2696,14 @@ mod component_tests {
         assert!(app.buf().unwrap().dirty);
         app.run(Cmd::Close, &ctx);
         app.finish_close(false, &ctx);
-        app.submit_file_path(paths.path().join("missing/file.txt"), &ctx);
+        app.finish_save_dialog(Some(paths.path().join("missing/file.txt")), &ctx);
         assert!(matches!(app.file_dialog(), Some(FileDialog::Close(_))));
         assert!(app.buf().unwrap().path.is_none());
         assert_eq!(app.buf().unwrap().line_text(0), "unsaved");
 
         app.finish_close(false, &ctx);
         let saved = paths.path().join("saved.txt");
-        app.submit_file_path(saved.clone(), &ctx);
+        app.finish_save_dialog(Some(saved.clone()), &ctx);
         assert!(app.file_dialog().is_none());
         assert!(app.tabs.iter().all(|item| item.id != tab));
         assert_eq!(std::fs::read_to_string(saved).unwrap(), "unsaved");
@@ -2917,7 +2917,7 @@ mod component_tests {
     }
 
     #[test]
-    fn find_and_path_fields_receive_text_without_editing_the_document() {
+    fn find_field_receives_text_and_save_as_does_not_open_an_inline_prompt() {
         let ctx = Context::default();
         let settings = Settings::default();
         let dir = tempfile::tempdir().unwrap();
@@ -2932,13 +2932,10 @@ mod component_tests {
         app.run(Cmd::HidePanel, &ctx);
         assert!(app.search.matches.is_none() && app.search.key.is_none());
         app.run(Cmd::SaveAs, &ctx);
-        frame(&mut app, &ctx, vec![]);
-        frame(
-            &mut app,
-            &ctx,
-            vec![Event::Text(path.to_string_lossy().into_owned())],
-        );
-        frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(app.prompt == Prompt::None);
+        assert!(app.file_modal_visible());
+        assert!(!app.panel_open);
+        app.finish_save_dialog(Some(path.clone()), &ctx);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "one\nneedle\n");
     }
 
