@@ -1149,8 +1149,18 @@ fn editor_pane(
             );
         });
         if resp.clicked() {
-            app.focus(ctx, crate::ui::edit_id());
+            app.focus(ctx, editor_id);
         }
+        ctx.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                editor_id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
     }
     let focused = active && ctx.memory(|m| m.focused() == Some(editor_id));
 

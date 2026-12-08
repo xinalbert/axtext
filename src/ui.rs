@@ -1271,6 +1271,11 @@ impl App {
                 _ => Option::None,
             };
             if let Some((dline, dcol, extend)) = step {
+                if !m.any() {
+                    // The focus filter takes effect after the editor has held focus
+                    // for a full pass. Cancel pending egui navigation on the first press too.
+                    ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                }
                 self.move_caret_by(dline, dcol, extend);
                 ctx.request_repaint();
                 return;
@@ -1729,6 +1734,37 @@ mod component_tests {
             repeat: false,
             modifiers,
         }
+    }
+
+    #[test]
+    fn arrows_keep_editor_focus_and_move_or_extend_the_caret() {
+        let ctx = Context::default();
+        let settings = Settings { git_enabled: false, ..Settings::default() };
+        let mut app = App::new(settings, &[], None, None);
+        app.tabs[0].replace_buffer(Buffer::from_text("abcd\n汉字xy\nwxyz", &app.settings), None);
+        app.pal.apply(&ctx);
+        frame(&mut app, &ctx, vec![]);
+        app.focus_editor(&ctx);
+        for (arrow, expected) in [
+            (Key::ArrowRight, Pt::new(0, 1)),
+            (Key::ArrowDown, Pt::new(1, 1)),
+            (Key::ArrowLeft, Pt::new(1, 0)),
+            (Key::ArrowUp, Pt::new(0, 0)),
+        ] {
+            frame(&mut app, &ctx, vec![key(arrow, Modifiers::NONE)]);
+            assert_eq!(app.buf().unwrap().head(), expected);
+            assert_eq!(ctx.memory(|memory| memory.focused()), Some(edit_id()), "{arrow:?}");
+        }
+        frame(&mut app, &ctx, vec![key(Key::ArrowRight, Modifiers::SHIFT)]);
+        assert_eq!(app.buf().unwrap().selection_text(), "a");
+
+        app.run(Cmd::Find, &ctx);
+        frame(&mut app, &ctx, vec![Event::Text("xyz".into())]);
+        let document = app.buf().unwrap().head();
+        frame(&mut app, &ctx, vec![key(Key::ArrowLeft, Modifiers::NONE), Event::Text("!".into())]);
+        assert_eq!(app.find_text, "xy!z");
+        assert_eq!(app.buf().unwrap().head(), document);
+        assert_eq!(app.focused_field(&ctx), Some(find_id()));
     }
 
     #[test]
