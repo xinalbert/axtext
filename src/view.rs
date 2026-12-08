@@ -1157,6 +1157,7 @@ fn editor_pane(
             memory.set_focus_lock_filter(
                 editor_id,
                 egui::EventFilter {
+                    tab: true,
                     horizontal_arrows: true,
                     vertical_arrows: true,
                     ..Default::default()

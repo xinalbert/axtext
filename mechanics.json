@@ -177,6 +177,12 @@
    "notes": "A logical line is a paragraph. Windows Ctrl+Down goes to the next start. Linux Ctrl+Down goes to the current or next end. Windows Ctrl+Right goes to the next word start. Shift+Page Up/Down extends the selection on all three platforms."
   },
   {
+   "name": "editor Tab focus",
+   "group": "behavior",
+   "value": "Tab indents and Shift+Tab outdents while keeping focus in the editor. In the Replace panel they move between the input fields.",
+   "source": "src/ui.rs and src/view.rs"
+  },
+  {
    "name": "close files",
    "group": "behavior",
    "value": "Close File and Close All Files resolve unsaved documents through save, discard or cancel. Closing or detaching the last tab leaves an empty window without an automatic Untitled tab. Empty windows can create/open files or edit settings and persist through Workspace restoration.",

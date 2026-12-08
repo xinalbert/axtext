@@ -367,6 +367,7 @@ the window.
 | ⌘P / ⌘⇧P / Ctrl G / ⌘R | Go to file, open the command palette, go to line or go to symbol |
 | ⌘K ⌘B | Toggle the sidebar |
 | Ctrl + backtick | Open the command console |
+| Tab / Shift + Tab | Indent or outdent in the focused editor |
 | Ctrl + Tab / Ctrl + Shift + Tab | Switch tabs on macOS, Windows, and Linux |
 | Ctrl + H / Ctrl + G / Ctrl + Home or End | Replace, go to line, or jump to the document boundary on Windows and Linux |
 

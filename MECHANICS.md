@@ -176,7 +176,9 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `super+shift+up/down` select_line (up/down variants) · `primary+shift+d` duplicate_line (linux-style).
 
 The [platform shortcut table](README.md#document-navigation-and-editing) lists
-the document editor bindings. macOS Control+K cuts the selection or the rest of
+the document editor bindings. Tab and Shift+Tab indent and outdent while keeping
+focus in the editor. In the Replace panel, they move between the two input fields.
+macOS Control+K cuts the selection or the rest of
 the logical line. At the end of a line it cuts the newline. Control+Y pastes the
 most recent such cut from an application-local clipboard. Control+O inserts a
 newline with the caret before it. Control+T transposes adjacent graphemes and

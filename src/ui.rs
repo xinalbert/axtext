@@ -1075,21 +1075,21 @@ impl App {
                 .push(Intent::Cmd(if m.shift { PrevFile } else { NextFile }));
             return;
         }
-        if key == egui::Key::Tab
-            && !m.command
-            && !m.alt
-            && self.panel_open
-            && matches!(self.panel, PanelKind::Replace)
-        {
-            let (from, to) = if m.shift {
-                (replace_id(), find_id())
-            } else {
-                (find_id(), replace_id())
-            };
-            if field == Some(from) {
+        if key == egui::Key::Tab && (!m.any() || m.shift_only()) {
+            if self.editor_has_input(ctx) {
+                // Cancel focus traversal on the first pass, before the focus filter is active.
                 ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-                self.focus(ctx, to);
-                return;
+            } else if self.panel_open && matches!(self.panel, PanelKind::Replace) {
+                let (from, to) = if m.shift {
+                    (replace_id(), find_id())
+                } else {
+                    (find_id(), replace_id())
+                };
+                if field == Some(from) {
+                    ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                    self.focus(ctx, to);
+                    return;
+                }
             }
         }
 
@@ -1729,6 +1729,19 @@ mod component_tests {
         }
     }
 
+    fn tap_tab(modifiers: Modifiers) -> Vec<Event> {
+        [true, false]
+            .into_iter()
+            .map(|pressed| Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            })
+            .collect()
+    }
+
     #[test]
     fn arrows_keep_editor_focus_and_move_or_extend_the_caret() {
         let ctx = Context::default();
@@ -1758,6 +1771,37 @@ mod component_tests {
         assert_eq!(app.find_text, "xy!z");
         assert_eq!(app.buf().unwrap().head(), document);
         assert_eq!(app.focused_field(&ctx), Some(find_id()));
+    }
+
+    #[test]
+    fn tab_indents_without_moving_focus_out_of_the_editor() {
+        let ctx = Context::default();
+        let settings = Settings {
+            git_enabled: false,
+            tab_size: 4,
+            translate_tabs_to_spaces: true,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
+        app.tabs[0].replace_buffer(Buffer::from_text("text", &app.settings), None);
+        app.run(Cmd::Replace, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.focused_field(&ctx), Some(find_id()));
+
+        app.focus_editor(&ctx);
+        for (modifiers, expected) in [
+            (Modifiers::NONE, "    text"),
+            (Modifiers::NONE, "        text"),
+            (Modifiers::SHIFT, "    text"),
+            (Modifiers::SHIFT, "text"),
+        ] {
+            frame(&mut app, &ctx, tap_tab(modifiers));
+            assert_eq!(app.buf().unwrap().line_text(0), expected);
+            assert!(app.editor_has_input(&ctx));
+        }
+        frame(&mut app, &ctx, vec![Event::Text("!".into())]);
+        assert_eq!(app.buf().unwrap().line_text(0), "!text");
+        assert!(app.find_text.is_empty() && app.replace_text.is_empty());
     }
 
     #[test]
@@ -3010,7 +3054,7 @@ mod component_tests {
         app.find_text = "one".to_owned();
         app.run(Cmd::Replace, &ctx);
         frame(&mut app, &ctx, vec![]);
-        frame(&mut app, &ctx, vec![key(Key::Tab, Modifiers::NONE)]);
+        frame(&mut app, &ctx, tap_tab(Modifiers::NONE));
         assert_eq!(app.focused_field(&ctx), Some(replace_id()));
         frame(
             &mut app,
@@ -3023,6 +3067,8 @@ mod component_tests {
         assert_eq!(app.buf().unwrap().line_text(0), "one! one one");
         assert_eq!(app.buf().unwrap().regions()[0].range().start, Pt::new(0, 5));
         assert_eq!(app.focused_field(&ctx), Some(replace_id()));
+        frame(&mut app, &ctx, tap_tab(Modifiers::SHIFT));
+        assert_eq!(app.focused_field(&ctx), Some(find_id()));
         app.run(Cmd::Undo, &ctx);
         assert_eq!(app.buf().unwrap().line_text(0), "one one one");
     }
