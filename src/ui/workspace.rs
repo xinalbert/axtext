@@ -123,7 +123,7 @@ impl Workspace {
     }
 
     pub fn viewport(&self) -> ViewportBuilder {
-        viewport(&self.root, true).with_active(self.focused == self.root_id)
+        viewport(&self.root).with_active(self.focused == self.root_id)
     }
 
     pub fn start(mut self, cc: &eframe::CreationContext<'_>) -> Self {
@@ -142,7 +142,9 @@ impl Workspace {
             self.root.native_menu = self.menu.is_some();
             self.traffic_lights_width = self.root.traffic_lights_width;
             for child in &self.children {
-                child.editor.lock().unwrap().native_menu = self.root.native_menu;
+                let mut editor = child.editor.lock().unwrap();
+                editor.native_menu = self.root.native_menu;
+                editor.traffic_lights_width = self.root.traffic_lights_width;
             }
         }
         self
@@ -348,7 +350,7 @@ impl Workspace {
         self.focused = id;
         self.children.push(Child {
             id,
-            builder: viewport(&target, false),
+            builder: viewport(&target),
             editor: Arc::new(Mutex::new(target)),
         });
         ctx.request_repaint_of(self.viewport_id(window));
@@ -626,21 +628,11 @@ impl eframe::App for Workspace {
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.root_open {
             self.root.draw(ui);
-            #[cfg(target_os = "macos")]
-            if self.root.traffic_lights_width > 0.0 {
-                frame.set_traffic_lights_position(
-                    &ctx,
-                    egui::Rangef::new(self.root.reg.tabs.top(), self.root.reg.tabs.bottom()),
-                    12.0 / ctx.zoom_factor(),
-                );
-            }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = frame;
         for child in &self.children {
             let editor = Arc::clone(&child.editor);
             #[cfg(target_os = "macos")]
@@ -693,7 +685,7 @@ fn child_viewport(id: u64) -> ViewportId {
     ViewportId::from_hash_of(("axtext.window", id))
 }
 
-fn viewport(editor: &App, root: bool) -> ViewportBuilder {
+fn viewport(editor: &App) -> ViewportBuilder {
     let size = editor
         .geometry
         .size
@@ -707,7 +699,7 @@ fn viewport(editor: &App, root: bool) -> ViewportBuilder {
         builder = builder.with_position(position);
     }
     #[cfg(target_os = "macos")]
-    if root {
+    {
         builder = builder
             .with_movable_by_background(false)
             .with_fullsize_content_view(true)
@@ -715,7 +707,6 @@ fn viewport(editor: &App, root: bool) -> ViewportBuilder {
             .with_title_shown(false)
             .with_titlebar_buttons_shown(true);
     }
-    let _ = root;
     builder
 }
 
@@ -734,6 +725,7 @@ impl App {
         #[cfg(target_os = "macos")]
         {
             target.native_menu = self.native_menu;
+            target.traffic_lights_width = self.traffic_lights_width;
         }
         target
     }

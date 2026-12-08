@@ -1545,6 +1545,11 @@ impl App {
         view::paint(self, ui);
         #[cfg(target_os = "macos")]
         {
+            if self.traffic_lights_width > 0.0 {
+                macos_window::layout_titlebars(
+                    egui::Rangef::new(self.reg.tabs.top(), self.reg.tabs.bottom()) * ctx.zoom_factor(),
+                );
+            }
             self.native_field_focused = self.focused_field(&ctx).is_some();
         }
         if let Some(shot) = &self.shot {

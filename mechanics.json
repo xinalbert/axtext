@@ -137,8 +137,8 @@
   {
    "name": "macOS window controls",
    "group": "layout",
-   "value": "AppKit buttons centered in the tab bar with a measured leading inset, removed in fullscreen",
-   "source": "src/ui.rs and src/view.rs"
+   "value": "AppKit buttons centered in the tab bar of each editor window with a measured leading inset, removed in fullscreen",
+   "source": "src/ui/workspace.rs, src/ui/macos_window.rs and src/view.rs"
   },
   {
    "name": "macOS window drag area minimum width",

@@ -66,7 +66,7 @@ impl Workspace {
                 app.restore_window(window, &mut drafts);
                 children.push(Child {
                     id: window.id,
-                    builder: viewport(&app, false).with_active(window.id == focused),
+                    builder: viewport(&app).with_active(window.id == focused),
                     editor: Arc::new(Mutex::new(app)),
                 });
             }
