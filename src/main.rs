@@ -4,7 +4,7 @@
 //! well-known desktop editor and are documented in `MECHANICS.md`; no code,
 //! assets or text from it are used here.
 //!
-//! usage: axtext [--screenshot <out.png>] [file …]
+//! usage: axtext [--version] [--screenshot <out.png>] [file …]
 
 mod accessibility;
 mod buffer;
@@ -17,6 +17,8 @@ mod grammars;
 mod git;
 mod i18n;
 mod loading;
+#[cfg(target_os = "macos")]
+mod macos_open;
 mod menu;
 mod paint;
 mod prefs;
@@ -48,7 +50,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: axtext [--screenshot <out.png>] [file …]");
+                println!("usage: axtext [--version] [--screenshot <out.png>] [file …]");
+                return Ok(());
+            }
+            "-V" | "--version" => {
+                println!("axtext {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             other => files.push(PathBuf::from(other)),
@@ -85,7 +91,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
 
-    let result = eframe::run_native("axtext", opts, Box::new(move |cc| Ok(Box::new(workspace.start(cc)))));
+    let create: eframe::AppCreator<'_> = Box::new(move |cc| Ok(Box::new(workspace.start(cc))));
+    #[cfg(target_os = "macos")]
+    let result = macos_open::run(opts, create);
+    #[cfg(not(target_os = "macos"))]
+    let result = eframe::run_native("axtext", opts, create);
 
     let mut ok = true;
     if let Some(s) = shot.as_ref() {

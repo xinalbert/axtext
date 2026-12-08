@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "axtext"
-version = "0.1.0"
+version = "2026.12.8"
 dependencies = [
  "axeguiponent",
  "editorconfig-core",
@@ -471,6 +471,7 @@ dependencies = [
  "tempfile",
  "trash",
  "unicode-segmentation",
+ "winit",
 ]
 
 [[package]]

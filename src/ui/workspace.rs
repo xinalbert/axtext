@@ -543,6 +543,13 @@ impl Workspace {
             }
         }
     }
+
+    #[cfg(target_os = "macos")]
+    fn open_native_documents(editor: &mut App, ctx: &Context) {
+        if editor.accepts_external_paths() && crate::macos_open::has_pending() {
+            editor.open_external_paths(crate::macos_open::take_pending(), ctx);
+        }
+    }
 }
 
 impl eframe::App for Workspace {
@@ -588,6 +595,14 @@ impl eframe::App for Workspace {
             return;
         }
         self.progress_quit(ctx);
+        #[cfg(target_os = "macos")]
+        if self.quit.is_none() && !self.root.exit_approved && crate::macos_open::has_pending() {
+            if self.focused == self.root_id && self.root_open {
+                Self::open_native_documents(&mut self.root, ctx);
+            } else {
+                ctx.request_repaint_of(self.viewport_id(self.focused));
+            }
+        }
         let time = ctx.input(|input| input.time);
         if self.quit.is_none() && !self.root.exit_approved {
             let closed_tabs = !self.root.closed_tabs.is_empty()
@@ -628,6 +643,8 @@ impl eframe::App for Workspace {
         let _ = frame;
         for child in &self.children {
             let editor = Arc::clone(&child.editor);
+            #[cfg(target_os = "macos")]
+            let receives_documents = self.quit.is_none() && self.focused == child.id;
             ctx.show_viewport_deferred(
                 child_viewport(child.id),
                 child.builder.clone(),
@@ -639,6 +656,10 @@ impl eframe::App for Workspace {
                     let mut editor = editor.lock().unwrap();
                     editor.geometry.capture(&ctx);
                     editor.tick(&ctx);
+                    #[cfg(target_os = "macos")]
+                    if receives_documents {
+                        Self::open_native_documents(&mut editor, &ctx);
+                    }
                     editor.draw(ui);
                 },
             );

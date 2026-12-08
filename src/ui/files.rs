@@ -142,21 +142,28 @@ impl App {
     }
 
     pub(super) fn open_dropped_files(&mut self, ctx: &egui::Context) {
-        if self.suspended
-            || self.settings_open()
-            || self.file_modal_visible()
-            || self.prompt != Prompt::None
-        {
+        if !self.accepts_external_paths() {
             return;
         }
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if files.is_empty() {
             return;
         }
+        self.open_external_paths(files.into_iter().map(|file| file.path().to_owned()).collect(), ctx);
+    }
+
+    pub(super) fn accepts_external_paths(&self) -> bool {
+        !self.suspended
+            && !self.settings_open()
+            && !self.file_modal_visible()
+            && self.prompt == Prompt::None
+    }
+
+    pub(super) fn open_external_paths(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
         self.dragging = false;
         self.cancel_composition();
         self.close_overlay(ctx);
-        self.open_paths(files.into_iter().map(|file| file.path().to_owned()).collect(), ctx);
+        self.open_paths(paths, ctx);
         self.sync_split();
     }
 

@@ -32,6 +32,18 @@ The editor loads an available system monospace font such as Menlo on macOS.
 The layout metrics, colors and keybindings are documented in the
 [editor mechanics](MECHANICS.md) and [machine-readable values](mechanics.json).
 
+## macOS application
+
+Run `sh packaging/macos/build-app.sh` with Rust and Python 3 installed. The
+script verifies the version, builds and signs `dist/axtext.app`, and includes the
+TextMate grammars. Move the app to Applications and choose **Open With → axtext**
+in Finder. To set the default for a file type, use **Get Info → Open with → Change All**.
+
+The app registers `.txt`, `.md`, `.markdown`, `.json`, `.jsonc`, `.yaml`,
+`.yml`, `.toml`, `.ini`, `.log`, `.csv`, `.tsv` and `.xml`.
+Finder can open one or more files in the running editor or launch it with them.
+See the [macOS packaging and version guide](packaging/macos/README.md).
+
 ## Preferences
 
 The [commented defaults](data/Preferences.default.jsonc) list the available
