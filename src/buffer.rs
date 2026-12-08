@@ -424,6 +424,16 @@ impl Buffer {
             .map(|range| range.start..range.end.min(point))
     }
 
+    pub fn next_word_start(&self, point: Pt) -> Pt {
+        for line in point.line..self.lines.len() {
+            if let Some(word) = self.word_ranges(line).find(|word| word.start > point) {
+                return word.start;
+            }
+        }
+        let last = self.lines.len() - 1;
+        Pt::new(last, self.line_len(last))
+    }
+
     fn word_ranges(&self, line: usize) -> impl Iterator<Item = Range<Pt>> + '_ {
         let mut col = 0;
         self.line_text(line)
@@ -552,18 +562,84 @@ impl Buffer {
         self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
     }
 
-    /// Delete the word ahead of every caret (alt+delete).
+    /// Delete from each caret to the next word end, line end, or separator.
     pub fn delete_forward_word(&mut self, now_ms: f64) {
-        let mut ranges: Vec<Range<Pt>> = Vec::new();
-        for r in self.regions.iter() {
-            if !r.is_empty() {
-                ranges.push(r.range());
-            } else if let Some(w) = self.word_after(r.head) {
-                ranges.push(w);
+        let ranges = self.regions.iter().map(|region| {
+            if !region.is_empty() {
+                return region.range();
             }
+            let start = region.head;
+            let line_end = Pt::new(start.line, self.line_len(start.line));
+            let end = if start == line_end {
+                self.step_grapheme(start, true)
+            } else {
+                self.word_after(start).map_or(line_end, |word| word.end)
+            };
+            start..end
+        });
+        self.delete_ranges(ranges.filter(|range| !range.is_empty()).collect(), now_ms);
+    }
+
+    fn delete_ranges(&mut self, ranges: Vec<Range<Pt>>, now_ms: f64) {
+        self.replace_ranges(
+            merge_ranges(ranges).into_iter().rev().map(|range| (range, "")),
+            now_ms,
+        );
+    }
+
+    pub fn delete_to_line_start(&mut self, now_ms: f64) {
+        let ranges = self.regions.iter().map(|region| {
+            if region.is_empty() {
+                Pt::new(region.head.line, 0)..region.head
+            } else {
+                region.range()
+            }
+        });
+        self.delete_ranges(ranges.filter(|range| !range.is_empty()).collect(), now_ms);
+    }
+
+    pub fn kill_to_line_end(&mut self, now_ms: f64) -> Option<String> {
+        let ranges = self.regions.iter().map(|region| {
+            if !region.is_empty() {
+                return region.range();
+            }
+            let start = region.head;
+            let end = Pt::new(start.line, self.line_len(start.line));
+            start..if start == end { self.step_grapheme(start, true) } else { end }
+        });
+        let ranges = merge_ranges(ranges.filter(|range| !range.is_empty()).collect());
+        if ranges.is_empty() {
+            return None;
         }
-        ranges.sort_by(|a, b| b.start.cmp(&a.start));
-        self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
+        let killed = ranges.iter().map(|range| self.text_in(range.clone())).collect::<Vec<_>>().join("\n");
+        self.replace_ranges(ranges.into_iter().rev().map(|range| (range, "")), now_ms);
+        Some(killed)
+    }
+
+    pub fn transpose_graphemes(&mut self, now_ms: f64) {
+        let mut replacements: Vec<(Range<Pt>, String)> = Vec::new();
+        for region in &self.regions {
+            let mut middle = region.head;
+            let line_end = self.line_len(middle.line);
+            if !region.is_empty() || middle.col == 0 {
+                continue;
+            }
+            if middle.col == line_end {
+                middle = self.step_grapheme(middle, false);
+            }
+            if middle.col == 0 {
+                continue;
+            }
+            let start = self.step_grapheme(middle, false);
+            let end = self.step_grapheme(middle, true);
+            if replacements.last().is_some_and(|(previous, _)| previous.end > start) {
+                continue;
+            }
+            let mut text = self.text_in(middle..end);
+            self.append_range(start..middle, &mut text);
+            replacements.push((start..end, text));
+        }
+        self.replace_ranges(replacements.into_iter().rev(), now_ms);
     }
 
     fn splice_endings(&mut self, range: Range<usize>, count: usize) {
@@ -799,23 +875,28 @@ impl Buffer {
 
     /// Insert `text` at every caret, replacing selections in document order.
     pub fn insert(&mut self, text: &str, now_ms: f64) {
-        self.insert_inner(text, now_ms, false);
+        self.insert_inner(text, now_ms, false, false);
     }
 
     pub fn insert_transaction(&mut self, text: &str, now_ms: f64) {
-        self.insert_inner(text, now_ms, true);
+        self.insert_inner(text, now_ms, true, false);
     }
 
-    fn insert_inner(&mut self, text: &str, now_ms: f64, separate: bool) {
+    pub fn open_line(&mut self, now_ms: f64) {
+        self.insert_inner("\n", now_ms, true, true);
+    }
+
+    fn insert_inner(&mut self, text: &str, now_ms: f64, separate: bool, keep_at_start: bool) {
         let text = normalize_newlines(text);
         let text = text.as_ref();
         self.begin_edit(now_ms, separate);
         let mut shift = EditOffset::default();
         for region in std::mem::take(&mut self.regions) {
             let range = region.range();
-            let end = self.replace(shift.map(range.start)..shift.map(range.end), text);
+            let start = shift.map(range.start);
+            let end = self.replace(start..shift.map(range.end), text);
             shift = EditOffset { before: range.end, after: end };
-            self.regions.push(Region::caret(end));
+            self.regions.push(Region::caret(if keep_at_start { start } else { end }));
         }
         self.normalize();
     }

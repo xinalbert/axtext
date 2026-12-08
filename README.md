@@ -366,6 +366,31 @@ the window.
 | Ctrl + Tab / Ctrl + Shift + Tab | Switch tabs on macOS, Windows, and Linux |
 | Ctrl + H / Ctrl + G / Ctrl + Home or End | Replace, go to line, or jump to the document boundary on Windows and Linux |
 
+### Document navigation and editing
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Start or end of line | ⌘← / ⌘→ or Ctrl+A / Ctrl+E | Home / End |
+| Previous or next word | Option+← / → | Ctrl+← / → |
+| Paragraph navigation | Option+↑ / ↓ | Ctrl+↑ / ↓ |
+| Start or end of document | ⌘↑ / ⌘↓ | Ctrl+Home / Ctrl+End |
+| Page up or down | Page Up / Page Down scroll the view | Page Up / Page Down move the caret |
+| Delete a word backward or forward | Option+Delete / Option+Forward Delete | Ctrl+Backspace / Ctrl+Delete |
+| Swap the current line with its neighbor | Ctrl+⌘↑ / ↓ | Alt+Shift+↑ / ↓ |
+| Copy, cut, or paste | ⌘C / ⌘X / ⌘V | Ctrl+C / Ctrl+X / Ctrl+V, or Ctrl+Insert / Shift+Delete / Shift+Insert |
+
+Hold Shift with the navigation arrows or Windows/Linux Home and End to extend
+a selection. Shift+Page Up and Shift+Page Down extend selection by a page on all three platforms. On
+macOS, unmodified Home and End scroll to the document edges. On Windows and
+Linux, Ctrl+Shift+V pastes plain text.
+
+macOS also supports Ctrl+B/F for character movement, Ctrl+P/N for moving between
+lines, and Ctrl+H/D for deleting a character. Ctrl+K cuts the selection or the
+rest of the line to an axtext-only clipboard, and Ctrl+Y pastes it. Ctrl+O
+inserts a newline and leaves the caret before it. Ctrl+T swaps adjacent
+characters, Ctrl+L centers the view on the caret, and ⌘Delete deletes to the
+start of the line.
+
 The command definitions live in [src/cmd.rs](src/cmd.rs).
 
 ## Source map

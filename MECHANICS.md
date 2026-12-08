@@ -175,6 +175,21 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `f5` toggle_record · `f6` toggle_preserve_case · `f4` next result · `primary+\`` show_panel console ·
 `super+shift+up/down` select_line (up/down variants) · `primary+shift+d` duplicate_line (linux-style).
 
+The [platform shortcut table](README.md#document-navigation-and-editing) lists
+the document editor bindings. macOS Control+K cuts the selection or the rest of
+the logical line. At the end of a line it cuts the newline. Control+Y pastes the
+most recent such cut from an application-local clipboard. Control+O inserts a
+newline with the caret before it. Control+T transposes adjacent graphemes and
+Control+L centers the caret vertically. Command+Delete deletes to the start of
+the line. Home and End scroll the viewport to the document boundaries.
+
+Each logical line acts as a paragraph for keyboard navigation. macOS Option+Up
+and Option+Down reach the start or end of the current line, then progress to a
+neighboring line. Windows Ctrl+Down reaches the next line start. Linux Ctrl+Down
+reaches the current or next line end. Windows Ctrl+Right reaches the next word
+start. Windows and Linux Page Up and Page Down move the caret with the viewport.
+macOS switches to caret movement when Shift is held to extend the selection.
+
 ## 5. Current implementation coverage
 
 The command palette and input routing live in `src/cmd.rs` and `src/ui.rs`. Alt-click adds or removes a caret; Alt/Option-drag and Alt+Shift-drag select columns, and Ctrl+Tab switches documents. The editor supports IME preedit and commits, indentation guides, basic folding, a code outline, Find in Files and native Git controls. The Python plugin host, general macro engine, LSP, vim mode, remote editing, cloning, a dedicated merge-conflict resolver and auto-updating remain outside the current implementation.

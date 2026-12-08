@@ -27,6 +27,7 @@ pub(crate) mod file_actions;
 #[cfg(target_os = "macos")]
 mod macos_window;
 mod files;
+mod keys;
 pub(crate) mod project_search;
 #[cfg(all(test, target_os = "macos"))]
 mod memory_tests;
@@ -107,7 +108,6 @@ pub const BLINK_PERIOD: f64 = 1.06; // measured
 pub const OVERLAY_ROWS: usize = 12; // estimated
 pub const GUTTER_PAD: f32 = 12.0; // estimated
 pub const TEXT_PAD: f32 = 6.0; // estimated
-pub const PAGE_ROWS: usize = 18; // estimated
 
 pub fn edit_id() -> Id {
     Id::unique("axtext_editor")
@@ -1194,14 +1194,8 @@ impl App {
                 (false, true, false, false, egui::Key::ArrowRight) => Some(End),
                 (false, true, false, true, egui::Key::ArrowLeft) => Some(HomeSelect),
                 (false, true, false, true, egui::Key::ArrowRight) => Some(EndSelect),
-                (false, true, false, _, egui::Key::ArrowUp) => {
-                    self.select_document_edge(false, m.shift);
-                    return;
-                }
-                (false, true, false, _, egui::Key::ArrowDown) => {
-                    self.select_document_edge(true, m.shift);
-                    return;
-                }
+                (true, true, false, false, egui::Key::ArrowUp) => Some(SwapLineUp),
+                (true, true, false, false, egui::Key::ArrowDown) => Some(SwapLineDown),
                 _ => Option::None,
             }
         } else {
@@ -1209,14 +1203,6 @@ impl App {
                 (true, false, false, egui::Key::Y) => Some(Redo),
                 (true, false, false, egui::Key::H) => Some(Replace),
                 (true, false, false, egui::Key::G) => Some(GotoLine),
-                (true, false, _, egui::Key::Home) => {
-                    self.select_document_edge(false, m.shift);
-                    return;
-                }
-                (true, false, _, egui::Key::End) => {
-                    self.select_document_edge(true, m.shift);
-                    return;
-                }
                 (false, false, false, egui::Key::Home) => Some(Home),
                 (false, false, false, egui::Key::End) => Some(End),
                 (false, false, true, egui::Key::Home) => Some(HomeSelect),
@@ -1228,6 +1214,10 @@ impl App {
         };
         if let Some(cmd) = platform_command {
             self.intents.push(Intent::Cmd(cmd));
+            return;
+        }
+
+        if self.editor_has_input(ctx) && self.document_platform_key(key, m, ctx) {
             return;
         }
 
@@ -1326,8 +1316,6 @@ impl App {
             (true, false, false, egui::Key::End) => End,
             (true, false, true, egui::Key::Home) => HomeSelect,
             (true, false, true, egui::Key::End) => EndSelect,
-            (true, false, false, egui::Key::ArrowUp) => SwapLineUp,
-            (true, false, false, egui::Key::ArrowDown) => SwapLineDown,
             (true, false, false, egui::Key::ArrowLeft) => WordLeft,
             (true, false, false, egui::Key::ArrowRight) => WordRight,
             (true, false, true, egui::Key::ArrowLeft) => WordLeftSelect,
@@ -1347,8 +1335,8 @@ impl App {
             (true, false, true, egui::Key::OpenBracket) => Outdent,
             (true, false, false, egui::Key::CloseBracket) => Indent,
             (true, false, true, egui::Key::CloseBracket) => Indent,
-            (false, true, true, egui::Key::ArrowUp) => SwapLineUp,
-            (false, true, true, egui::Key::ArrowDown) => SwapLineDown,
+            (false, true, true, egui::Key::ArrowUp) if !mac => SwapLineUp,
+            (false, true, true, egui::Key::ArrowDown) if !mac => SwapLineDown,
             (false, true, false, egui::Key::ArrowLeft) => WordLeft,
             (false, true, false, egui::Key::ArrowRight) => WordRight,
             (false, true, true, egui::Key::ArrowLeft) => WordLeftSelect,
@@ -1765,6 +1753,165 @@ mod component_tests {
         assert_eq!(app.find_text, "xy!z");
         assert_eq!(app.buf().unwrap().head(), document);
         assert_eq!(app.focused_field(&ctx), Some(find_id()));
+    }
+
+    #[test]
+    fn macos_control_keys_edit_the_focused_document() {
+        let ctx = Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        let settings = Settings { git_enabled: false, ..Settings::default() };
+        let mut app = App::new(settings, &[], None, None);
+        let document = "first\n  e\u{301}xy";
+        app.tabs[0].replace_buffer(Buffer::from_text(document, &app.settings), None);
+        app.tabs[0].buf.set_single_caret(Pt::new(1, 2));
+        frame(&mut app, &ctx, vec![]);
+        app.focus_editor(&ctx);
+
+        for (letter, expected) in [
+            (Key::E, Pt::new(1, 6)),
+            (Key::B, Pt::new(1, 5)),
+            (Key::F, Pt::new(1, 6)),
+            (Key::A, Pt::new(1, 0)),
+            (Key::P, Pt::new(0, 0)),
+            (Key::N, Pt::new(1, 0)),
+            (Key::F, Pt::new(1, 1)),
+            (Key::F, Pt::new(1, 2)),
+            (Key::F, Pt::new(1, 4)),
+        ] {
+            frame(&mut app, &ctx, vec![key(letter, Modifiers::CTRL)]);
+            assert_eq!(app.buf().unwrap().head(), expected, "{letter:?}");
+            assert!(app.editor_has_input(&ctx), "{letter:?}");
+        }
+
+        frame(&mut app, &ctx, vec![
+            Event::Ime(egui::ImeEvent::Preedit { text: "han".into(), active_range_chars: None }),
+            key(Key::A, Modifiers::CTRL),
+            key(Key::H, Modifiers::CTRL),
+        ]);
+        assert_eq!(app.preedit, "han");
+        assert_eq!(app.buf().unwrap().head(), Pt::new(1, 4));
+        assert_eq!(app.buf().unwrap().line_text(1), "  e\u{301}xy");
+        app.cancel_composition();
+
+        frame(&mut app, &ctx, vec![key(Key::H, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().line_text(1), "  xy");
+        frame(&mut app, &ctx, vec![key(Key::D, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().line_text(1), "  y");
+
+        let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        frame(&mut app, &ctx, vec![key(Key::A, command)]);
+        assert_eq!(app.buf().unwrap().selection_text(), "first\n  y");
+
+        app.run(Cmd::Find, &ctx);
+        frame(&mut app, &ctx, vec![Event::Text("query".into())]);
+        let regions = app.buf().unwrap().regions().to_vec();
+        frame(&mut app, &ctx, vec![key(Key::A, Modifiers::CTRL), Event::Text("!".into())]);
+        assert!(app.find_text.contains('!'));
+        assert_eq!(app.buf().unwrap().regions(), regions);
+        assert_eq!(app.focused_field(&ctx), Some(find_id()));
+    }
+
+    #[test]
+    fn macos_line_editing_keys_use_the_buffer_and_undo_history() {
+        let ctx = Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.tabs[0].replace_buffer(Buffer::from_text("e\u{301}🙂tail\nnext", &app.settings), None);
+        app.tabs[0].buf.set_single_caret(Pt::new(0, 2));
+        frame(&mut app, &ctx, vec![]);
+        app.focus_editor(&ctx);
+
+        frame(&mut app, &ctx, vec![key(Key::T, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "🙂e\u{301}tail");
+        assert_eq!(app.buf().unwrap().head(), Pt::new(0, 3));
+        frame(&mut app, &ctx, vec![key(Key::K, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "🙂e\u{301}");
+        frame(&mut app, &ctx, vec![key(Key::Y, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "🙂e\u{301}tail");
+
+        app.tabs[0].buf.set_single_caret(Pt::new(0, 3));
+        frame(&mut app, &ctx, vec![key(Key::O, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().head(), Pt::new(0, 3));
+        assert_eq!(app.buf().unwrap().line_text(1), "tail");
+        let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        frame(&mut app, &ctx, vec![key(Key::Backspace, command)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "");
+        frame(&mut app, &ctx, vec![key(Key::Z, command)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "🙂e\u{301}");
+        frame(&mut app, &ctx, vec![key(Key::Z, command)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "🙂e\u{301}tail");
+
+        app.tabs[0].locked = true;
+        frame(&mut app, &ctx, vec![key(Key::K, Modifiers::CTRL)]);
+        assert_eq!(app.buf().unwrap().line_text(0), "🙂e\u{301}tail");
+    }
+
+    #[test]
+    fn desktop_paragraph_navigation_and_selection_use_the_platform_keymap() {
+        use egui::os::OperatingSystem::{Mac, Nix, Windows};
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        for (os, modifiers, down, up, word_end) in [
+            (Mac, Modifiers::ALT, Pt::new(1, 10), Pt::new(1, 0), None),
+            (Windows, ctrl, Pt::new(2, 0), Pt::new(1, 0), Some(Pt::new(1, 6))),
+            (Nix, ctrl, Pt::new(1, 10), Pt::new(0, 0), Some(Pt::new(1, 5))),
+        ] {
+            let ctx = Context::default();
+            ctx.set_os(os);
+            let mut app = App::new(Settings::default(), &[], None, None);
+            let original = "first\nalpha beta\nthird";
+            app.tabs[0].replace_buffer(Buffer::from_text(original, &app.settings), None);
+            let start = Pt::new(1, 2);
+            app.tabs[0].buf.set_single_caret(start);
+            frame(&mut app, &ctx, vec![]);
+            app.focus_editor(&ctx);
+            let select = modifiers | Modifiers::SHIFT;
+            frame(&mut app, &ctx, vec![key(Key::ArrowDown, select)]);
+            assert_eq!(app.buf().unwrap().regions(), &[Region::sel(start, down)], "{os:?}");
+            app.tabs[0].buf.set_single_caret(start);
+            frame(&mut app, &ctx, vec![key(Key::ArrowUp, modifiers)]);
+            assert_eq!(app.buf().unwrap().head(), up, "{os:?}");
+            assert_eq!(app.buf().unwrap().line_text(1), "alpha beta");
+            if let Some(point) = word_end {
+                app.tabs[0].buf.set_single_caret(start);
+                frame(&mut app, &ctx, vec![key(Key::ArrowRight, ctrl)]);
+                assert_eq!(app.buf().unwrap().head(), point, "{os:?}");
+                frame(&mut app, &ctx, vec![key(Key::ArrowDown, Modifiers::ALT | Modifiers::SHIFT)]);
+                assert_eq!(app.buf().unwrap().line_text(2), "alpha beta", "{os:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn platform_page_keys_follow_the_viewport_and_use_the_expected_direction() {
+        use egui::os::OperatingSystem::{Mac, Nix, Windows};
+        for os in [Mac, Nix, Windows] {
+            let ctx = Context::default();
+            ctx.set_os(os);
+            let mut app = App::new(Settings::default(), &[], None, None);
+            let text = "test\n".repeat(200);
+            app.tabs[0].replace_buffer(Buffer::from_text(&text, &app.settings), None);
+            let start = Pt::new(70, 2);
+            app.tabs[0].buf.set_single_caret(start);
+            frame(&mut app, &ctx, vec![]);
+            app.focus_editor(&ctx);
+            app.scroll_to_caret();
+            let scroll = app.buf().unwrap().scroll_y;
+            frame(&mut app, &ctx, vec![key(Key::PageDown, Modifiers::NONE)]);
+            assert!(app.buf().unwrap().scroll_y > scroll, "{os:?}");
+            if os == Mac {
+                assert_eq!(app.buf().unwrap().head(), start);
+                frame(&mut app, &ctx, vec![key(Key::Home, Modifiers::NONE)]);
+                assert_eq!(app.buf().unwrap().scroll_y, 0.0);
+                assert_eq!(app.buf().unwrap().head(), start);
+            } else {
+                assert!(app.buf().unwrap().head().line > start.line);
+                let anchor = app.buf().unwrap().head();
+                frame(&mut app, &ctx, vec![key(Key::PageUp, Modifiers::SHIFT)]);
+                let region = app.buf().unwrap().regions()[0];
+                assert_eq!(region.anchor, anchor);
+                assert!(region.head.line < anchor.line, "{os:?}");
+            }
+        }
     }
 
     #[test]
@@ -2448,7 +2595,7 @@ mod component_tests {
 
         app.apply_language(Language::SimplifiedChinese);
         assert_eq!(app.locale, Locale::SimplifiedChinese);
-        assert!(app.command_items().iter().any(|item| item.label == "新建文件  ·  文件"));
+        assert!(app.command_items(ctx.os()).iter().any(|item| item.label == "新建文件  ·  文件"));
         assert_eq!(app.buf().unwrap().lines(), &text);
         assert_eq!(app.locale.with("find-current", [("index", 1.into()), ("total", 2.into())]),
             "第 1 项，共 2 项");

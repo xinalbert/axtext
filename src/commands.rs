@@ -9,7 +9,7 @@ use crate::cmd::{Cmd, Intent, Item, Overlay, OverlayMode, PanelKind};
 use crate::grammars::Selection;
 use crate::search::Navigation;
 use crate::syntax::Lang;
-use crate::ui::{App, Prompt, Tab, PAGE_ROWS};
+use crate::ui::{App, Prompt, Tab};
 use std::path::{Path, PathBuf};
 
 /// The commands the palette offers, in the order they are listed.
@@ -125,6 +125,20 @@ pub fn comment_marker(lang: Lang) -> &'static str {
     }
 }
 
+// All desktop editor windows run on the same UI thread.
+thread_local! {
+    static KILLED_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn caret_y(tab: &Tab, point: Pt, row_h: f32) -> f32 {
+    tab.doc.y_of(point.line)
+        + tab.doc.galley(point.line).map_or(0.0, |galley| {
+            crate::paint::caret_rect(galley, tab.doc.galley_column(point.line, point.col), row_h)
+                .top()
+                .max(0.0)
+        })
+}
+
 impl App {
     // ------------------------------------------------------------- the intents
 
@@ -144,30 +158,26 @@ impl App {
         let read_only = t.is_read_only();
         let mut follow_edit = false;
         for it in intents {
-            if read_only
-                && matches!(
-                    it,
-                    Intent::Insert(_)
-                        | Intent::CommitIme(_)
-                        | Intent::DeleteIme { .. }
-                        | Intent::Backspace
-                        | Intent::Delete
-                        | Intent::Enter
-                )
-            {
-                self.status = self.locale.text("status-document-read-only").into_owned();
-                self.status_until = self.time + 3.0;
-                continue;
-            }
-            follow_edit |= matches!(
+            let edits_document = matches!(
                 it,
                 Intent::Insert(_)
                     | Intent::CommitIme(_)
                     | Intent::DeleteIme { .. }
                     | Intent::Backspace
                     | Intent::Delete
+                    | Intent::DeleteToLineStart
+                    | Intent::KillToLineEnd
+                    | Intent::Yank
+                    | Intent::OpenLine
+                    | Intent::Transpose
                     | Intent::Enter
             );
+            if read_only && edits_document {
+                self.status = self.locale.text("status-document-read-only").into_owned();
+                self.status_until = self.time + 3.0;
+                continue;
+            }
+            follow_edit |= edits_document;
             match it {
                 Intent::Cmd(_) => unreachable!("command routed through process_input"),
                 Intent::Insert(s) => t.buf.type_text(s, now),
@@ -175,6 +185,19 @@ impl App {
                 Intent::DeleteIme { before, after } => t.buf.delete_ime(*before, *after, now),
                 Intent::Backspace => t.buf.backspace(now),
                 Intent::Delete => t.buf.delete_forward(now),
+                Intent::DeleteToLineStart => t.buf.delete_to_line_start(now),
+                Intent::KillToLineEnd => {
+                    if let Some(text) = t.buf.kill_to_line_end(now) {
+                        KILLED_TEXT.set(text);
+                    }
+                }
+                Intent::Yank => KILLED_TEXT.with_borrow(|text| {
+                    if !text.is_empty() {
+                        t.buf.insert_transaction(text, now);
+                    }
+                }),
+                Intent::OpenLine => t.buf.open_line(now),
+                Intent::Transpose => t.buf.transpose_graphemes(now),
                 Intent::Enter => t.buf.insert_newline(now, false),
                 Intent::MoveCaret(p, keep) => {
                     let p = t.buf.clamp(*p);
@@ -221,12 +244,7 @@ impl App {
         let head = t.buf.head();
         t.show_line(head.line);
         let row_h = self.row_h.max(1.0);
-        let y = t.doc.y_of(head.line)
-            + t.doc.galley(head.line).map_or(0.0, |galley| {
-                crate::paint::caret_rect(galley, t.doc.galley_column(head.line, head.col), row_h)
-                    .top()
-                    .max(0.0)
-            });
+        let y = caret_y(t, head, row_h);
         let max = (t.doc.total_height().max(y + row_h) - view_h).max(0.0);
         if y < t.buf.scroll_y + row_h * 0.5 {
             t.buf.scroll_y = (y - row_h).max(0.0);
@@ -259,21 +277,73 @@ impl App {
         }
     }
 
-    fn page(&mut self, dir: i32, select: bool) {
-        let rows = PAGE_ROWS.max(1) as i32;
-        if select {
-            self.move_caret_by(dir * rows, 0, true);
-        } else {
-            let h = self.view_h();
-            {
-                let Some(t) = self.tabs.get_mut(self.cur) else {
-                    return;
+    fn page(&mut self, forward: bool, extend: bool) {
+        let page = self.view_h();
+        let row_h = self.row_h.max(1.0);
+        let dir = if forward { 1.0 } else { -1.0 };
+        let Some(t) = self.tabs.get_mut(self.cur) else {
+            return;
+        };
+        let last_line = t.buf.lines().len() - 1;
+        let max = (t.doc.total_height() - page).max(0.0);
+        t.buf.scroll_y = (t.buf.scroll_y + dir * page).clamp(0.0, max);
+        let regions = t.buf.regions().iter().map(|region| {
+            let head = region.head;
+            let point = if t.doc.line_count() == t.buf.lines().len() {
+                let y = caret_y(t, head, row_h) + dir * page;
+                let line = t.doc.line_at_y(y);
+                let col = if line == head.line && t.doc.rows_of(line) > 1 {
+                    t.doc.galley(line).map_or(head.col, |galley| {
+                        let x = crate::paint::caret_rect(galley, t.doc.galley_column(line, head.col), row_h).left();
+                        let display_col = crate::paint::column_at(galley, x, y - t.doc.y_of(line) + row_h * 0.5);
+                        t.doc.buffer_column(line, display_col)
+                    })
+                } else {
+                    head.col
                 };
-                let max = (t.doc.total_height() - h).max(0.0);
-                t.buf.scroll_y = (t.buf.scroll_y - dir as f32 * h).clamp(0.0, max);
+                Pt::new(line, col)
+            } else {
+                let rows = (page / row_h).max(1.0) as isize;
+                let step = if forward { rows } else { -rows };
+                Pt::new(head.line.saturating_add_signed(step).min(last_line), head.col)
+            };
+            let point = t.buf.snap_grapheme(point);
+            if extend {
+                Region::sel(region.anchor, point)
+            } else {
+                Region::caret(point)
             }
-            self.move_caret_by(dir * rows, 0, false);
-        }
+        }).collect();
+        t.buf.set_regions(regions);
+        self.layout_dirty = true;
+        self.scroll_to_caret();
+    }
+
+    pub(crate) fn scroll_page_or_edge(&mut self, forward: bool, edge: bool) {
+        let page = self.view_h();
+        let Some(t) = self.tabs.get_mut(self.cur) else {
+            return;
+        };
+        let max = (t.doc.total_height() - page).max(0.0);
+        t.buf.scroll_y = match (forward, edge) {
+            (true, true) => max,
+            (false, true) => 0.0,
+            (true, false) => (t.buf.scroll_y + page).min(max),
+            (false, false) => (t.buf.scroll_y - page).max(0.0),
+        };
+    }
+
+    pub(crate) fn scroll_center_caret(&mut self) {
+        let page = self.view_h();
+        let row_h = self.row_h.max(1.0);
+        let Some(t) = self.tabs.get_mut(self.cur) else {
+            return;
+        };
+        let head = t.buf.head();
+        t.show_line(head.line);
+        let y = caret_y(t, head, row_h);
+        let max = (t.doc.total_height() - page).max(0.0);
+        t.buf.scroll_y = (y + (row_h - page) * 0.5).clamp(0.0, max);
     }
 
     // ---------------------------------------------------------------- run one
@@ -764,18 +834,18 @@ impl App {
                     self.set_message("status-copied-path");
                 }
             }
-            PageUp => self.page(1, false),
-            PageDown => self.page(-1, false),
-            PageUpSelect => self.page(1, true),
-            PageDownSelect => self.page(-1, true),
+            PageUp => self.page(false, false),
+            PageDown => self.page(true, false),
+            PageUpSelect => self.page(false, true),
+            PageDownSelect => self.page(true, true),
             Home => self.caret_edge(false, false),
             End => self.caret_edge(true, false),
             HomeSelect => self.caret_edge(false, true),
             EndSelect => self.caret_edge(true, true),
-            WordLeft => self.caret_word(-1, false),
-            WordRight => self.caret_word(1, false),
-            WordLeftSelect => self.caret_word(-1, true),
-            WordRightSelect => self.caret_word(1, true),
+            WordLeft => self.caret_word(false, false, ctx.os()),
+            WordRight => self.caret_word(true, false, ctx.os()),
+            WordLeftSelect => self.caret_word(false, true, ctx.os()),
+            WordRightSelect => self.caret_word(true, true, ctx.os()),
             Quit => self.request_quit(ctx),
         }
         if let (Some(key), Some(path)) = (preference, &self.preferences_path) {
@@ -894,7 +964,7 @@ impl App {
         self.scroll_to_caret();
     }
 
-    fn caret_word(&mut self, dir: i32, extend: bool) {
+    fn caret_word(&mut self, forward: bool, extend: bool, os: egui::os::OperatingSystem) {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
@@ -902,15 +972,15 @@ impl App {
         for r in t.buf.regions() {
             let from = if !extend && !r.is_empty() {
                 let rg = r.range();
-                if dir < 0 {
-                    rg.start
-                } else {
+                if forward {
                     rg.end
+                } else {
+                    rg.start
                 }
             } else {
                 r.head
             };
-            let p = if dir < 0 {
+            let p = if !forward {
                 t.buf
                     .word_before(from)
                     .map(|word| word.start)
@@ -921,6 +991,8 @@ impl App {
                             Pt::new(from.line, 0)
                         }
                     })
+            } else if os == egui::os::OperatingSystem::Windows {
+                t.buf.next_word_start(from)
             } else {
                 let line_end = t.buf.line_len(from.line);
                 t.buf
@@ -950,7 +1022,7 @@ impl App {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
-        let anchor = t.buf.head();
+        let anchor = t.buf.regions().last().map_or_else(|| t.buf.head(), |region| region.anchor);
         let last = t.buf.lines().len().saturating_sub(1);
         let end = Pt::new(last, t.buf.line_len(last));
         let target = if to_end { end } else { Pt::new(0, 0) };
@@ -959,6 +1031,37 @@ impl App {
         } else {
             Region::caret(target)
         }]);
+        self.layout_dirty = true;
+        self.scroll_to_caret();
+    }
+
+    pub(crate) fn move_paragraph(&mut self, forward: bool, extend: bool, os: egui::os::OperatingSystem) {
+        use egui::os::OperatingSystem::{Mac, Nix};
+        let Some(t) = self.tabs.get_mut(self.cur) else {
+            return;
+        };
+        let last = t.buf.lines().len() - 1;
+        let regions = t.buf.regions().iter().map(|region| {
+            let head = region.head;
+            let end = t.buf.line_len(head.line);
+            let line = match (os, forward) {
+                (Mac | Nix, true) if head.col < end => head.line,
+                (Mac, false) if head.col > 0 => head.line,
+                (Nix, false) => head.line.saturating_sub(1),
+                (_, true) => (head.line + 1).min(last),
+                (_, false) if head.col > 0 => head.line,
+                (_, false) => head.line.saturating_sub(1),
+            };
+            let col = if forward && (matches!(os, Mac | Nix) || line == head.line) {
+                t.buf.line_len(line)
+            } else {
+                0
+            };
+            let target = Pt::new(line, col);
+            if extend { Region::sel(region.anchor, target) } else { Region::caret(target) }
+        }).collect();
+        t.buf.set_regions(regions);
+        self.layout_dirty = true;
         self.scroll_to_caret();
     }
 
@@ -1210,7 +1313,7 @@ impl App {
     pub fn open_overlay(&mut self, mode: OverlayMode, ctx: &egui::Context) {
         let all = match mode {
             OverlayMode::Files => self.file_items(),
-            OverlayMode::Commands => self.command_items(),
+            OverlayMode::Commands => self.command_items(ctx.os()),
             OverlayMode::Symbols => self.symbol_items(),
             OverlayMode::Syntax => {
                 let mut choices: Vec<_> = self
@@ -1291,12 +1394,26 @@ impl App {
         }
     }
 
-    pub fn command_items(&self) -> Vec<Item> {
+    pub fn command_items(&self, os: egui::os::OperatingSystem) -> Vec<Item> {
         command_list()
             .iter()
             .filter(|cmd| !cmd.requires_document() || !self.tabs.is_empty())
             .map(|c| {
                 let (id, key) = c.describe();
+                let key = match (os, c) {
+                    (egui::os::OperatingSystem::Mac, Cmd::DeleteWordBack) => "⌥⌫",
+                    (egui::os::OperatingSystem::Mac, Cmd::DeleteToWordEnd) => "⌥⌦",
+                    (egui::os::OperatingSystem::Mac, _) => key,
+                    (_, Cmd::SwapLineUp) => "Alt+Shift+↑",
+                    (_, Cmd::SwapLineDown) => "Alt+Shift+↓",
+                    (_, Cmd::WordLeft) => "Ctrl+←",
+                    (_, Cmd::WordRight) => "Ctrl+→",
+                    (_, Cmd::WordLeftSelect) => "Ctrl+Shift+←",
+                    (_, Cmd::WordRightSelect) => "Ctrl+Shift+→",
+                    (_, Cmd::DeleteWordBack) => "Ctrl+Backspace",
+                    (_, Cmd::DeleteToWordEnd) => "Ctrl+Delete",
+                    _ => key,
+                };
                 let label = self.locale.text(id);
                 let group = self.locale.text(c.group());
                 Item {

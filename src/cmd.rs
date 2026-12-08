@@ -347,6 +347,11 @@ pub enum Intent {
     },
     Backspace,
     Delete,
+    DeleteToLineStart,
+    KillToLineEnd,
+    Yank,
+    OpenLine,
+    Transpose,
     Enter,
     /// (position, keep_selection)
     MoveCaret(Pt, bool),

@@ -163,6 +163,20 @@
    "notes": "Cancellable background search over all sidebar roots. The current window's loaded buffers take precedence over disk reads. File and path filters use globs, and matching files are grouped by path. Results are read-only."
   },
   {
+   "name": "macOS Control editing shortcuts",
+   "group": "behavior",
+   "value": {"Ctrl+A": "start of current line", "Ctrl+E": "end of current line", "Ctrl+B": "character left", "Ctrl+F": "character right", "Ctrl+P": "line up", "Ctrl+N": "line down", "Ctrl+H": "delete backward", "Ctrl+D": "delete forward", "Ctrl+K": "cut selection through the application clipboard, or cut to line end", "Ctrl+Y": "paste the last Control+K cut", "Ctrl+O": "insert newline after the caret", "Ctrl+T": "transpose adjacent graphemes", "Ctrl+L": "center the viewport on the caret"},
+   "source": "src/ui/keys.rs, src/commands.rs and src/buffer.rs",
+   "notes": "Control+K cuts the newline when the caret is at the end of the line. Command+Delete deletes to the start of the line. Home and End scroll the viewport to the document boundaries."
+  },
+  {
+   "name": "platform document navigation",
+   "group": "behavior",
+   "value": {"paragraph_macos": "Option+Up/Down", "paragraph_windows_linux": "Ctrl+Up/Down", "page_macos": "scroll by the viewport height", "page_windows_linux": "move the caret by the viewport height", "swap_line_macos": "Ctrl+Cmd+Up/Down", "swap_line_windows_linux": "Alt+Shift+Up/Down"},
+   "source": "src/ui/keys.rs, src/ui.rs and src/commands.rs",
+   "notes": "A logical line is a paragraph. Windows Ctrl+Down goes to the next start. Linux Ctrl+Down goes to the current or next end. Windows Ctrl+Right goes to the next word start. Shift+Page Up/Down extends the selection on all three platforms."
+  },
+  {
    "name": "close files",
    "group": "behavior",
    "value": "Close File and Close All Files resolve unsaved documents through save, discard or cancel. Closing or detaching the last tab leaves an empty window without an automatic Untitled tab. Empty windows can create/open files or edit settings and persist through Workspace restoration.",
