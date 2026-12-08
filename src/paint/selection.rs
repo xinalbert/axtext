@@ -77,6 +77,8 @@ impl Doc {
                     column,
                     columns,
                     len: display.chars().count(),
+                    reaches_line_end: display.as_bytes().as_ptr_range().end
+                        == text.as_bytes().as_ptr_range().end,
                     pending_highlight: false,
                 };
                 &measured

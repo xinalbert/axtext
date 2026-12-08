@@ -352,6 +352,13 @@
    "source": "Mariana var blue5_inactive = hsla(210,13%,40%,0.4)"
   },
   {
+   "name": "selection outline",
+   "group": "colors",
+   "value": {"width_points": 1.0, "max_corner_radius_points": 3.0, "dark": "#657585", "light": "#92abc4", "inactive_border_weight": 0.5},
+   "source": "Estimated from the supplied Sublime Text screenshot and implemented in src/view/selection.rs and src/theme.rs",
+   "notes": "Adjoining visual rows of a text range share an outline. A selected line ending adds one glyph advance even on an empty line. Detached regions have separate outlines. Search matches use their own fill."
+  },
+  {
    "name": "settings editor",
    "group": "behavior",
    "value": {"initial_view": "form", "views": ["form", "json"], "save": "explicit"},

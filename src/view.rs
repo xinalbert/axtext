@@ -19,6 +19,7 @@ mod activity;
 mod project_search;
 mod icons;
 mod invisibles;
+mod selection;
 pub(crate) mod settings;
 
 use crate::buffer::{Pt, Region};
@@ -1454,11 +1455,7 @@ fn paint_text(
         draw_ruler(content.center().x);
     }
 
-    let selection = if g.focused {
-        pal.selection
-    } else {
-        pal.selection_inactive
-    };
+    selection::show(&painter, tab, g, lines, left, top_for, pal);
     let guides = !document.fast_layout && settings.indent_guides_enabled();
     let guide_stroke = Stroke::new(
         settings.indent_guide_width,
@@ -1492,25 +1489,11 @@ fn paint_text(
             }
         }
 
-        let shades = g
-            .regions
-            .iter()
-            .filter(|region| !region.is_empty())
-            .map(|region| (region.range(), selection))
-            .chain(hits.iter().map(|(hit, current)| {
-                (
-                    hit.clone(),
-                    if *current {
-                        pal.find_staged
-                    } else {
-                        pal.find_match
-                    },
-                )
-            }));
-        for (range, color) in shades {
+        for (range, current) in hits {
             if line < range.start.line || line > range.end.line {
                 continue;
             }
+            let color = if *current { pal.find_staged } else { pal.find_match };
             let first = if line == range.start.line {
                 range.start.col
             } else {
@@ -1521,9 +1504,7 @@ fn paint_text(
             } else {
                 columns.end
             };
-            if range.is_empty()
-                && (color == pal.find_match || color == pal.find_staged)
-                && (columns.start..=columns.end).contains(&first)
+            if range.is_empty() && (columns.start..=columns.end).contains(&first)
             {
                 let marker =
                     paint::caret_rect(galley, bound(first), g.row_h).expand2(Vec2::new(1.0, 0.0));

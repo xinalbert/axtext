@@ -21,6 +21,7 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | Caret | `hsl(32, 93%, 66%)` = `#f9ae58` | same, `orange` |
 | Selection (active) | `hsla(210, 13%, 40%, 70%)` = `#596673` over bg | same, `blue5` |
 | Selection (inactive) | `hsla(210, 13%, 40%, 40%)` | same, `blue5_inactive` |
+| Selection outline | 1 logical point, corners rounded up to 3 logical points | Estimated from the supplied Sublime Text screenshot. The focused stroke is `#657585` in dark mode and `#92abc4` in light mode. An unfocused pane blends the stroke halfway toward its selection fill. |
 | Highlighted (current) line | `hsl(215, 18%, 26%)` = `#36404e` | same, `current_line` |
 | Find match highlight | `hsl(40, 94%, 68%)` = `#fac761` | same, `yellow2` (rule "Uncovered Find Highlight") |
 | Staged find match | `hsl(38, 66%, 49%)` | same, `yellow2_stage` |
@@ -36,6 +37,10 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | Multi-caret colour | `#9a4040` | binary `.rdata` `0x1006631ec` → `f5` (rule "Multi Highlight Caret") |
 
 axtext resolves highlighting scopes from external `.tmLanguage.json` files.
+
+Each text range outlines its adjoining visual rows as one shape. A selected
+line ending adds one glyph advance, including on an empty line. Detached
+regions have separate outlines. Search highlights still use their own fill.
 The active theme maps those scopes to the palette above. Automatic syntax
 detection is the default, and each tab can select a grammar or Plain Text.
 

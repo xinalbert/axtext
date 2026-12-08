@@ -43,6 +43,7 @@ struct Cell {
     column: usize,
     columns: Option<Vec<usize>>,
     len: usize,
+    reaches_line_end: bool,
     pending_highlight: bool,
 }
 
@@ -367,6 +368,8 @@ impl Doc {
                     column,
                     columns,
                     len,
+                    reaches_line_end: display.as_bytes().as_ptr_range().end
+                        == text.as_bytes().as_ptr_range().end,
                     pending_highlight,
                 },
             );
@@ -392,6 +395,10 @@ impl Doc {
         self.cells
             .get(&line)
             .map_or(0..0, |cell| cell.column..cell.column + cell.len)
+    }
+
+    pub fn reaches_line_end(&self, line: usize) -> bool {
+        self.cells.get(&line).is_some_and(|cell| cell.reaches_line_end)
     }
 
     pub fn galley_column(&self, line: usize, column: usize) -> usize {
