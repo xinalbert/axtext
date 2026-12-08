@@ -49,8 +49,9 @@ See the [macOS packaging and version guide](packaging/macos/README.md).
 Open **axtext → Settings…** on macOS or **File → Settings…** on Windows and
 Linux. Browse categories or search by label or JSON key. **Reset** removes a
 user override and displays the inherited value. **Open JSON** shows the
-read-only defaults beside the same editable user draft. Save and restart
-axtext to apply the changes.
+read-only defaults beside the same editable user draft. **Save** opens a
+dialog with the result. Restart axtext to apply saved changes. The tab close
+button prompts to save or discard any unsaved changes.
 
 **Import** loads a JSON or JSONC file into the draft, and **Export** includes
 unsaved changes. The **Minimap** checkbox in the JSON view controls preview

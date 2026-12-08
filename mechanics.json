@@ -375,7 +375,7 @@
   {
    "name": "settings editor",
    "group": "behavior",
-   "value": {"initial_view": "form", "views": ["form", "json"], "save": "explicit"},
+   "value": {"initial_view": "form", "views": ["form", "json"], "save": "explicit, with a modal result", "close": "confirm unsaved changes"},
    "source": "data/Preferences.ui.json, src/prefs/form.rs and src/ui/settings_page.rs",
    "notes": "Categories, labels and dropdown choices come from the UI rules. By default control types follow the bundled preferences. The form and JSON view share a user draft. Reset removes its override and displays the inherited value."
   },

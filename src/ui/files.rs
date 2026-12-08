@@ -392,6 +392,10 @@ impl App {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
+        if self.settings_tab_ids().is_some_and(|ids| ids.contains(&tab.id)) {
+            self.close_settings_tab(ctx);
+            return;
+        }
         if tab.saving {
             self.set_message("status-wait-save");
             return;

@@ -18,6 +18,7 @@ const DEFAULT_NAME: &str = "Preferences.default.jsonc";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Close {
     Page,
+    NewTab,
     Window,
     Quit,
 }
@@ -25,6 +26,7 @@ pub(super) enum Close {
 enum Pending {
     Close(Close),
     Import(String),
+    SaveResult(Result<(), String>),
 }
 
 #[derive(Clone, Copy)]
@@ -37,6 +39,7 @@ enum Action {
     Discard,
     Cancel,
     SaveAndClose,
+    AcknowledgeSave,
 }
 
 pub(super) struct SettingsPage {
@@ -190,6 +193,17 @@ impl App {
         true
     }
 
+    pub(crate) fn close_settings_tab(&mut self, ctx: &Context) {
+        self.settings_action(Action::Back, ctx);
+    }
+
+    pub(crate) fn new_tab_from_settings(&mut self, ctx: &Context) {
+        if self.prepare_settings_close(Close::NewTab) {
+            self.run(Cmd::New, ctx);
+        }
+        ctx.request_repaint();
+    }
+
     pub(crate) fn run_settings_command(&mut self, cmd: &Cmd, ctx: &Context) -> bool {
         if !self.settings_open() {
             return false;
@@ -199,7 +213,7 @@ impl App {
         }
         match cmd {
             Cmd::Save | Cmd::SaveAll => self.settings_action(Action::Save, ctx),
-            Cmd::Close => self.settings_action(Action::Back, ctx),
+            Cmd::Close => self.close_settings_tab(ctx),
             Cmd::CloseWindow | Cmd::Quit => return false,
             _ if self.settings_form_open() => {}
             _ => return !cmd.available_in_settings(),
@@ -294,9 +308,29 @@ impl App {
         let Some(pending) = &page.pending else { return };
         let locale = self.locale;
         let pal = self.pal;
+        if let Pending::SaveResult(result) = pending {
+            let title = if result.is_ok() { "settings-save-success" } else { "settings-save-failed" };
+            let modal = crate::view::dialog::show(
+                ctx, pal, Id::unique("axtext.settings.save_result"), locale.text(title),
+                |ui| {
+                    match result {
+                        Ok(()) => { ui.label(locale.text("settings-saved")); }
+                        Err(message) => { ui.label(RichText::new(message).color(pal.invalid)); }
+                    }
+                    crate::view::dialog::actions(ui, |ui| {
+                        crate::view::dialog::primary(ui, pal, locale.text("settings-acknowledge"), true)
+                    })
+                },
+            );
+            if modal.inner || modal.should_close() {
+                self.settings_action(Action::AcknowledgeSave, ctx);
+            }
+            return;
+        }
         let (title, first, action) = match pending {
             Pending::Close(_) => ("settings-save-changes", "cmd-save", Action::SaveAndClose),
             Pending::Import(_) => ("settings-replace-draft", "settings-import", Action::Import),
+            Pending::SaveResult(_) => unreachable!(),
         };
         let modal = crate::view::dialog::show(
             ctx,
@@ -349,7 +383,13 @@ impl App {
                 self.focus_editor(ctx);
                 Ok(None)
             }
-            Action::Save => save(&mut self.tabs[index]).map(|()| Some("settings-saved")),
+            Action::Save => {
+                let result = save(&mut self.tabs[index]).map_err(|error| error_message(locale, error));
+                let page = self.settings_page.as_mut().expect("settings page");
+                page.feedback = None;
+                page.pending = Some(Pending::SaveResult(result));
+                Ok(None)
+            }
             Action::Import => self.import_settings(index, ctx).map(|()| None),
             Action::Export => self.export_settings(index),
             Action::SaveAndClose => save(&mut self.tabs[index]).map(|()| {
@@ -369,9 +409,18 @@ impl App {
                 self.focus_editor(ctx);
                 Ok(None)
             }
+            Action::AcknowledgeSave => {
+                self.settings_page.as_mut().expect("settings page").pending = None;
+                self.focus_editor(ctx);
+                Ok(None)
+            }
         };
         if let Some(page) = &mut self.settings_page {
             match result {
+                Ok(Some("settings-saved")) => {
+                    page.feedback = None;
+                    page.pending = Some(Pending::SaveResult(Ok(())));
+                }
                 Ok(Some(id)) => page.feedback = Some((locale.text(id).into_owned(), false)),
                 Ok(None) => {}
                 Err(error) => page.feedback = Some((error_message(locale, error), true)),
@@ -387,8 +436,10 @@ impl App {
             .and_then(|page| page.pending.take());
         self.leave_settings();
         self.focus_editor(ctx);
-        if matches!(pending, Some(Pending::Close(Close::Window))) {
-            self.request_close_window(ctx);
+        match pending {
+            Some(Pending::Close(Close::Window)) => self.request_close_window(ctx),
+            Some(Pending::Close(Close::NewTab)) => self.run(Cmd::New, ctx),
+            _ => {}
         }
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
@@ -701,5 +752,108 @@ mod tests {
         assert!(save(&mut tab).is_err());
         assert!(tab.buf.dirty);
         assert_eq!(fs::read_to_string(path).unwrap(), r#"{"font_size": 16}"#);
+    }
+
+    #[test]
+    fn settings_tab_close_button_checks_the_draft_in_both_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        fs::write(&path, "{}").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.preferences_path = Some(path.clone());
+        let original_tab = app.tabs[app.cur].id;
+        app.run(Cmd::OpenSettings, &ctx);
+        let [defaults, user] = app.settings_tab_ids().unwrap();
+        let pass = |app: &mut App, events| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.process_input(&ctx);
+                    crate::view::paint(app, ui);
+                },
+            ).drop_without_applying_deltas();
+        };
+        let close_tab = |app: &mut App, tab| {
+            pass(app, vec![]);
+            let close = Id::unique("axtext.tabs").with(("tab", tab)).with("close");
+            let pos = ctx.read_response(close).expect("settings tab close button").interact_rect.center();
+            for pressed in [true, false] {
+                pass(app, vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+        };
+
+        app.tabs[app.cur].buf.insert(" ", 0.0);
+        close_tab(&mut app, user);
+        assert!(matches!(app.settings_page.as_ref().unwrap().pending, Some(Pending::Close(Close::Page))));
+        app.settings_action(Action::Cancel, &ctx);
+        assert!(app.settings_dirty());
+        app.settings_action(Action::ToggleView, &ctx);
+        close_tab(&mut app, defaults);
+        assert!(matches!(app.settings_page.as_ref().unwrap().pending, Some(Pending::Close(Close::Page))));
+        app.settings_action(Action::Discard, &ctx);
+        assert!(!app.settings_open());
+        assert_eq!(app.tabs[app.cur].id, original_tab);
+        assert_eq!(fs::read_to_string(path).unwrap(), "{}");
+    }
+
+    #[test]
+    fn settings_save_reports_success_and_errors_in_a_modal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        fs::write(&path, "{}").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.locale = Locale::English;
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::OpenSettings, &ctx);
+        let index = app.user_settings_index().unwrap();
+        app.tabs[index].buf.insert("broken", 0.0);
+        app.run(Cmd::Save, &ctx);
+
+        let check_modal = |app: &mut App, title| {
+            let input = || RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                ..Default::default()
+            };
+            ctx.run_ui(input(), |ui| crate::view::paint(app, ui)).drop_without_applying_deltas();
+            let output = ctx.run_ui(input(), |ui| crate::view::paint(app, ui));
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == title)));
+            output.drop_without_applying_deltas();
+            let mut input = input();
+            input.events.push(Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            ctx.run_ui(input, |ui| {
+                app.process_input(&ctx);
+                crate::view::paint(app, ui);
+            }).drop_without_applying_deltas();
+            assert!(!app.settings_prompt_open());
+            assert!(app.settings_open());
+        };
+
+        check_modal(&mut app, "Could not save settings");
+        assert!(app.settings_dirty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+        app.tabs[index].buf.undo(1.0);
+        app.tabs[index].buf.insert(" ", 2.0);
+        app.run(Cmd::Save, &ctx);
+        check_modal(&mut app, "Settings saved");
+        assert!(!app.settings_dirty());
+        assert_eq!(fs::read_to_string(path).unwrap(), " {}");
     }
 }

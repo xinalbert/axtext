@@ -72,6 +72,9 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
             if let Some(focused) = memory.focused() { memory.surrender_focus(focused); }
         });
     }
+    if app.settings_prompt_open() {
+        ui.disable();
+    }
     app.reg = Reg::default();
 
     if cfg!(target_os = "macos") {
@@ -255,13 +258,17 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     }
                     let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected();
                     let bar = if settings_open {
-                        bar.without_document_controls()
+                        bar
                     } else {
                         bar.detach_outside(detach_bounds)
                     };
                     let event = bar.show(ui, &tabs, active);
                     let documents = if diff_tab { &tabs[..tabs.len() - 1] } else { &tabs[..] };
-                    let reorder = tab_drag::show(ui, documents, detach_bounds, tab_clip);
+                    let reorder = if settings_open {
+                        None
+                    } else {
+                        tab_drag::show(ui, documents, detach_bounds, tab_clip)
+                    };
                     ((event, reorder), ui.min_rect().right().min(tabs_limit.right()))
                 },
                 |ui| {
@@ -323,6 +330,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         Some(TabBarEvent::Detach(id)) if id != crate::ui::source_control::DIFF_TAB => app.move_to_new_window(id, ctx),
         Some(TabBarEvent::Detach(_)) => {},
+        Some(TabBarEvent::New) if settings_tabs.is_some() => app.new_tab_from_settings(ctx),
         Some(TabBarEvent::New) => app.run(Cmd::New, ctx),
         None => {}
     }
