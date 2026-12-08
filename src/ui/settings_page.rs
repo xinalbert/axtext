@@ -1,4 +1,4 @@
-//! Settings opens its two documents in the regular editor panes.
+//! Owns the shared draft, the form and JSON views, and settings file actions.
 
 use super::split::{Direction, Split};
 use super::{App, Tab};
@@ -6,9 +6,10 @@ use crate::buffer::{Buffer, Pt};
 use crate::cmd::{Cmd, PanelKind};
 use crate::file_io::{self, Encoding, FileStamp};
 use crate::i18n::Locale;
-use crate::prefs::{self, Settings, DEFAULT_PREFERENCES};
+use crate::prefs::{self, form, Settings, DEFAULT_PREFERENCES};
 use crate::syntax::Lang;
 use egui::{Context, Id, RichText, Ui};
+use serde_json::{Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +30,7 @@ enum Pending {
 #[derive(Clone, Copy)]
 enum Action {
     Back,
+    ToggleView,
     Save,
     Import,
     Export,
@@ -45,6 +47,9 @@ pub(super) struct SettingsPage {
     feedback: Option<(String, bool)>,
     pending: Option<Pending>,
     show_minimap: bool,
+    json: bool,
+    form: crate::view::settings::State,
+    inherited: Map<String, Value>,
 }
 
 impl App {
@@ -55,6 +60,8 @@ impl App {
         let Some(path) = self.preferences_path.clone() else {
             return;
         };
+        let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let inherited = Settings::inherited_values(&start, &path);
         let user = match open_preferences(path, &self.settings) {
             Ok(buffer) => Tab::new(buffer),
             Err(error) => {
@@ -96,6 +103,9 @@ impl App {
             feedback: None,
             pending: None,
             show_minimap: !self.settings.hide_minimap,
+            json: false,
+            form: Default::default(),
+            inherited,
         });
         self.overlay = None;
         self.cancel_composition();
@@ -132,6 +142,24 @@ impl App {
 
     pub(crate) fn settings_open(&self) -> bool {
         self.settings_page.is_some()
+    }
+
+    pub(crate) fn settings_form_open(&self) -> bool {
+        self.settings_page.as_ref().is_some_and(|page| !page.json)
+    }
+
+    pub(crate) fn draw_settings_form(&mut self, ui: &mut Ui) {
+        let Some(index) = self.user_settings_index() else { return };
+        let page = self.settings_page.as_mut().expect("settings page");
+        let tab = &mut self.tabs[index];
+        let Some((key, edit)) = page.form.show(
+            ui, self.locale, self.pal, &tab.buf, &page.inherited, !tab.is_read_only(),
+        ) else { return };
+        if let Some(inherited) = page.inherited.get(key) {
+            page.feedback = form::update(&mut tab.buf, key, edit, inherited, self.time * 1000.0)
+                .err().map(|error| (error_message(self.locale, error), true));
+            ui.ctx().request_repaint();
+        }
     }
 
     pub(crate) fn settings_prompt_open(&self) -> bool {
@@ -172,6 +200,8 @@ impl App {
         match cmd {
             Cmd::Save | Cmd::SaveAll => self.settings_action(Action::Save, ctx),
             Cmd::Close => self.settings_action(Action::Back, ctx),
+            Cmd::CloseWindow | Cmd::Quit => return false,
+            _ if self.settings_form_open() => {}
             _ => return !cmd.available_in_settings(),
         }
         true
@@ -185,8 +215,10 @@ impl App {
         if let Some(page) = &self.settings_page {
             let label = if tab.id == page.tabs[0] {
                 "settings-default"
-            } else {
+            } else if page.json {
                 "settings-user"
+            } else {
+                "settings-form"
             };
             self.locale.text(label).into_owned()
         } else {
@@ -212,6 +244,10 @@ impl App {
                     return Some(Action::Back);
                 }
                 ui.separator();
+                let view = if page.json { "settings-view-form" } else { "settings-view-json" };
+                if ui.button(locale.text(view)).clicked() {
+                    return Some(Action::ToggleView);
+                }
                 if ui.button(locale.text("settings-import")).clicked() {
                     return Some(Action::Import);
                 }
@@ -225,8 +261,10 @@ impl App {
                         egui::Button::new(locale.text("cmd-save")),
                     )
                     .clicked();
-                ui.separator();
-                ui.checkbox(&mut show_minimap, locale.text("settings-minimap"));
+                if page.json {
+                    ui.separator();
+                    ui.checkbox(&mut show_minimap, locale.text("settings-minimap"));
+                }
                 save.then_some(Action::Save)
             })
             .inner
@@ -302,6 +340,13 @@ impl App {
                 if self.prepare_settings_close(Close::Page) {
                     self.focus_editor(ctx);
                 }
+                Ok(None)
+            }
+            Action::ToggleView => {
+                let page = self.settings_page.as_mut().expect("settings page");
+                page.json = !page.json;
+                self.apply_pane_geometry(Default::default());
+                self.focus_editor(ctx);
                 Ok(None)
             }
             Action::Save => save(&mut self.tabs[index]).map(|()| Some("settings-saved")),
@@ -466,6 +511,68 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn form_search_and_checkbox_edit_the_same_draft_as_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        let original = "{\n  \"show_line_numbers\": true, // keep\n  \"unknown\": 12,\n}";
+        fs::write(&path, original).unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.locale = Locale::English;
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::OpenSettings, &ctx);
+        assert!(app.settings_form_open());
+        let pass = |app: &mut App, events| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.process_input(&ctx);
+                    crate::view::paint(app, ui);
+                },
+            )
+        };
+        let find = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect().center()),
+                _ => None,
+            })
+        };
+        let click = |app: &mut App, pos| {
+            for pressed in [true, false] {
+                pass(app, vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                    },
+                ]).drop_without_applying_deltas();
+            }
+        };
+        let output = pass(&mut app, vec![]);
+        let search = find(&output, "Search settings").unwrap();
+        output.drop_without_applying_deltas();
+        click(&mut app, search);
+        pass(&mut app, vec![Event::Text("show_line_numbers".into())]).drop_without_applying_deltas();
+        let output = pass(&mut app, vec![]);
+        assert!(find(&output, "Line numbers").is_some());
+        assert!(find(&output, "Font size").is_none());
+        let checkbox = find(&output, "Enabled").unwrap();
+        output.drop_without_applying_deltas();
+        click(&mut app, checkbox);
+        assert!(app.settings_dirty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        app.settings_action(Action::ToggleView, &ctx);
+        let index = app.user_settings_index().unwrap();
+        let expected = original.replace("true", "false");
+        assert_eq!(form::source(&app.tabs[index].buf), expected);
+        app.run(Cmd::Save, &ctx);
+        assert_eq!(fs::read_to_string(path).unwrap(), expected);
+    }
+
+    #[test]
     fn settings_tabs_focus_panes_and_minimap_preview_leaves_preferences_intact() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Preferences.json");
@@ -475,6 +582,7 @@ mod tests {
         app.preferences_path = Some(path.clone());
         app.run(Cmd::OpenSettings, &ctx);
         let defaults = app.settings_tab_ids().unwrap()[0];
+        app.settings_action(Action::ToggleView, &ctx);
         let minimap_label = app.locale.text("settings-minimap");
 
         let mut frame = |events| {

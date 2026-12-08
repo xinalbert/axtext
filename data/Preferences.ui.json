@@ -1,0 +1,95 @@
+[
+  {
+    "title": ["Interface and text","界面与文字"],
+    "settings": [
+      {"key":"interface_language","title":["Interface language","界面语言"],"enum":["system","en-US","zh-CN"]},
+      {"key":"theme","title":["Theme","主题"],"enum":["Default","dark","light"]},
+      {"key":"font_size","title":["Font size","字号"],"description":["Size of document text in logical points.","正文文字大小，单位为逻辑点。"]},
+      {"key":"line_spacing","title":["Line spacing","行间距"]},
+      {"key":"line_padding_top","title":["Top line padding","行顶部留白"]},
+      {"key":"line_padding_bottom","title":["Bottom line padding","行底部留白"]}
+    ]
+  },
+  {
+    "title": ["Editor display","编辑器显示"],
+    "settings": [
+      {"key":"show_line_numbers","title":["Line numbers","行号"]},
+      {"key":"highlight_line","title":["Highlight current line","高亮当前行"]},
+      {"key":"highlight_line_color","title":["Current line color","当前行颜色"]},
+      {"key":"word_wrap","title":["Word wrap","自动折行"],"enum":["auto","off"],"description":["Wrap long lines within the editor width.","长行在编辑器宽度内自动换行。"]},
+      {"key":"wrap_width","title":["Wrap column","折行列数"],"description":["Use 0 to wrap at the available editor width.","设为 0 时按编辑器可用宽度折行。"]},
+      {"key":"hide_minimap","title":["Hide right navigation","隐藏右侧导航"]},
+      {"key":"code_outline","title":["Show code outline","显示代码大纲"]},
+      {"key":"outline_follow_editor","title":["Follow editor in outline","大纲跟随编辑位置"]},
+      {"key":"outline_show_brackets","title":["Include bracket blocks","大纲包含括号块"]},
+      {"key":"outline_width","title":["Outline width","大纲宽度"]},
+      {"key":"scroll_speed","title":["Scroll speed","滚动速度"]}
+    ]
+  },
+  {
+    "title": ["Rulers and indentation","标尺与缩进"],
+    "settings": [
+      {"key":"show_rulers","title":["Column rulers","列标尺"]},
+      {"key":"rulers","title":["Ruler columns","标尺列数"],"description":["Columns to mark with a vertical line.","在指定列绘制竖线。"]},
+      {"key":"ruler_width","title":["Ruler stroke width","标尺线宽"]},
+      {"key":"ruler_color","title":["Ruler color","标尺颜色"]},
+      {"key":"draw_centered","title":["Center guide","居中参考线"]},
+      {"key":"tab_size","title":["Tab size","制表符宽度"]},
+      {"key":"translate_tabs_to_spaces","title":["Indent with spaces","用空格缩进"]},
+      {"key":"detect_indentation","title":["Detect indentation","检测已有缩进"]},
+      {"key":"show_indent_guides","title":["Indent guides","缩进参考线"],"enum":[null,true,false]},
+      {"key":"indent_guide_options","title":["Indent guide options","缩进参考线选项"]},
+      {"key":"indent_guide_width","title":["Indent guide width","缩进线宽"]},
+      {"key":"indent_guide_color","title":["Indent guide color","缩进线颜色"]}
+    ]
+  },
+  {
+    "title": ["Invisible characters","不可见字符"],
+    "settings": [
+      {"key":"draw_white_space","title":["Show whitespace","显示空白字符"],"enum":["none","selection","boundary","trailing","all"]},
+      {"key":"show_spaces","title":["Show spaces","显示空格"]},
+      {"key":"show_tabs","title":["Show tabs","显示制表符"]},
+      {"key":"show_unicode_whitespace","title":["Show Unicode whitespace","显示 Unicode 空白"]},
+      {"key":"show_line_endings","title":["Show line endings","显示换行符"]},
+      {"key":"line_ending_style","title":["Line ending markers","换行标记"],"enum":["symbol","name"]},
+      {"key":"show_control_characters","title":["Show control characters","显示控制字符"]},
+      {"key":"control_character_style","title":["Control character labels","控制字符标签"],"enum":["name","codepoint"]},
+      {"key":"whitespace_color","title":["Whitespace color","空白字符颜色"]},
+      {"key":"trailing_whitespace_color","title":["Trailing whitespace color","尾部空白颜色"]},
+      {"key":"control_character_color","title":["Control character color","控制字符颜色"]}
+    ]
+  },
+  {
+    "title": ["Editing and saving","编辑与保存"],
+    "settings": [
+      {"key":"auto_close_brackets","title":["Auto-close brackets","自动闭合括号"]},
+      {"key":"auto_close_quotes","title":["Auto-close quotes","自动闭合引号"]},
+      {"key":"auto_surround","title":["Surround selection","包裹选区"]},
+      {"key":"auto_delete_pairs","title":["Delete empty pairs","成对删除"]},
+      {"key":"auto_indent","title":["Auto-indent","自动缩进"]},
+      {"key":"hot_exit","title":["Restore unsaved changes","恢复未保存的修改"],"description":["Keep recovery drafts for unsaved documents.","为未保存的文档保留恢复草稿。"]},
+      {"key":"copy_with_empty_selection","title":["Copy current line when unselected","无选区时复制当前行"]},
+      {"key":"find_selected_text","title":["Find selected text","查找时带入选中文本"]},
+      {"key":"trim_trailing_white_space_on_save","title":["Trim trailing whitespace on save","保存时去除尾部空白"]},
+      {"key":"ensure_newline_at_eof_on_save","title":["Add final newline on save","保存时补齐末尾换行"]},
+      {"key":"default_line_ending","title":["Default line ending","默认换行符"],"enum":["LF","CRLF","CR"]},
+      {"key":"fallback_encoding","title":["Fallback encoding","后备编码"],"enum":["UTF-8","UTF-8 BOM","UTF-16 LE","UTF-16 BE","GBK","ISO-8859-1"],"description":["Used when the file encoding cannot be detected automatically.","无法自动识别文件编码时使用。"]}
+    ]
+  },
+  {
+    "title": ["Window","窗口"],
+    "settings": [
+      {"key":"window_width","title":["Window width","窗口宽度"]},
+      {"key":"window_height","title":["Window height","窗口高度"]},
+      {"key":"side_bar_visible","title":["Show sidebar","显示侧边栏"]},
+      {"key":"panel_visible","title":["Show bottom panel","显示底部面板"]}
+    ]
+  },
+  {
+    "title": ["Git","Git"],
+    "settings": [
+      {"key":"git_enabled","title":["Enable Git","启用 Git"]},
+      {"key":"git_executable","title":["Git executable","Git 可执行文件"],"description":["A command on PATH or an absolute executable path.","填写 PATH 中的命令或可执行文件的绝对路径。"]}
+    ]
+  }
+]

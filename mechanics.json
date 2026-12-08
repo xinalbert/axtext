@@ -352,6 +352,13 @@
    "source": "Mariana var blue5_inactive = hsla(210,13%,40%,0.4)"
   },
   {
+   "name": "settings editor",
+   "group": "behavior",
+   "value": {"initial_view": "form", "views": ["form", "json"], "save": "explicit"},
+   "source": "data/Preferences.ui.json, src/prefs/form.rs and src/ui/settings_page.rs",
+   "notes": "Categories, labels and dropdown choices come from the UI rules. By default control types follow the bundled preferences. The form and JSON view share a user draft. Reset removes its override and displays the inherited value."
+  },
+  {
    "name": "highlight line color",
    "group": "colors",
    "value": "#36404e",

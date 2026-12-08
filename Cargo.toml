@@ -17,6 +17,7 @@ ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 imbl = { version = "7", features = ["serde"] }
 irosashi = { version = "0.3.2", default-features = false }
+jsonc-parser = { version = "0.34.0", features = ["cst"] }
 notify = "8.2"
 regex = "1"
 rfd = "0.18"

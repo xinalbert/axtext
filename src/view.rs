@@ -19,6 +19,7 @@ mod activity;
 mod project_search;
 mod icons;
 mod invisibles;
+pub(crate) mod settings;
 
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, OverlayMode, PanelKind};
@@ -176,7 +177,9 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     };
     let pal = app.pal;
     let diff_tab = app.source_control.diff_open && !app.settings_open();
-    let active = if diff_tab && app.source_control.diff_active {
+    let active = if app.settings_form_open() {
+        app.settings_tab_ids().map(|ids| ids[1])
+    } else if diff_tab && app.source_control.diff_active {
         Some(crate::ui::source_control::DIFF_TAB)
     } else { app.tabs.get(app.cur).map(|tab| tab.id) };
     let locale = app.locale;
@@ -184,6 +187,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let names: Vec<_> = app
         .tabs
         .iter()
+        .filter(|tab| !app.settings_form_open() || Some(tab.id) == active)
         .filter(|tab| settings_tabs.is_none_or(|ids| ids.contains(&tab.id)))
         .map(|tab| (tab, app.tab_label(tab)))
         .collect();
@@ -995,6 +999,11 @@ fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let frame = Frame::new().fill(app.pal.background).inner_margin(Margin::same(0));
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let rect = ui.available_rect_before_wrap();
+        if app.settings_form_open() {
+            app.apply_pane_geometry(Pane::default());
+            app.draw_settings_form(ui);
+            return;
+        }
         if app.source_control.diff_active {
             app.apply_pane_geometry(Pane::default());
             git::editor(app, ui, ctx);

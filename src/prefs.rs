@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 mod invisibles;
+pub(crate) mod form;
 pub use invisibles::{ControlStyle, LineEndingStyle, WhitespaceMode};
 
 pub(crate) const DEFAULT_PREFERENCES: &str = include_str!("../data/Preferences.default.jsonc");
@@ -173,21 +174,17 @@ impl Settings {
     }
 
     fn load_layers(legacy: &Path, user: Option<&Path>) -> (Self, Vec<PathBuf>) {
-        let mut values = setting_values(&DEFAULTS);
-        let mut loaded = Vec::new();
-        if Some(legacy) != user {
-            load_overrides(legacy, &mut values, &mut loaded);
-        }
+        let (mut values, mut loaded) = inherited_layers(legacy, user);
         if let Some(user) = user {
-            let language = user.with_file_name("InterfaceLanguage.json");
-            if let Some(value) = read_legacy_language(&language) {
-                values.insert("interface_language".to_owned(), value);
-            }
             load_overrides(user, &mut values, &mut loaded);
         }
         let settings =
             serde_json::from_value(Value::Object(values)).expect("decode validated preferences");
         (settings, loaded)
+    }
+
+    pub(crate) fn inherited_values(start: &Path, user: &Path) -> Map<String, Value> {
+        inherited_layers(&start.join("data").join(PREFERENCES_NAME), Some(user)).0
     }
 
     pub fn save_override(&self, path: &Path, key: &str) -> io::Result<()> {
@@ -216,6 +213,21 @@ impl Settings {
                 .any(|value| value != "none")
         })
     }
+}
+
+fn inherited_layers(legacy: &Path, user: Option<&Path>) -> (Map<String, Value>, Vec<PathBuf>) {
+    let mut values = setting_values(&DEFAULTS);
+    let mut loaded = Vec::new();
+    if Some(legacy) != user {
+        load_overrides(legacy, &mut values, &mut loaded);
+    }
+    if let Some(user) = user {
+        let language = user.with_file_name("InterfaceLanguage.json");
+        if let Some(value) = read_legacy_language(&language) {
+            values.insert("interface_language".to_owned(), value);
+        }
+    }
+    (values, loaded)
 }
 
 fn positive_width<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
@@ -251,7 +263,7 @@ fn read_overrides(path: &Path) -> io::Result<Option<Map<String, Value>>> {
     parse_overrides(&text).map(Some)
 }
 
-fn parse_overrides(text: &str) -> io::Result<Map<String, Value>> {
+pub(crate) fn parse_overrides(text: &str) -> io::Result<Map<String, Value>> {
     match serde_json_lenient(text.trim_start_matches('\u{feff}')).map_err(io::Error::other)? {
         Value::Object(overrides) => Ok(overrides),
         _ => Err(io::Error::other("expected an object")),

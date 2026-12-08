@@ -733,6 +733,9 @@ impl App {
     /// area, which is not an egui widget).
     pub fn focused_field(&self, ctx: &egui::Context) -> Option<Id> {
         let focused = ctx.memory(|memory| memory.focused());
+        if self.settings_form_open() {
+            return focused.filter(|id| *id != edit_id());
+        }
         if focused.is_some_and(|id| field_ids().contains(&id) || source_control::field_ids().contains(&id)
             || self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
             return focused;
@@ -742,7 +745,8 @@ impl App {
     }
 
     fn editor_has_input(&self, ctx: &egui::Context) -> bool {
-        !self.tabs.is_empty()
+        !self.settings_form_open()
+            && !self.tabs.is_empty()
             && !self.source_control.diff_active
             && self.focused_field(ctx).is_none()
             && ctx.memory(|memory| match memory.focused() {
@@ -816,6 +820,24 @@ impl App {
             || egui::Popup::is_any_open(ctx)
         {
             self.dragging = false;
+            return;
+        }
+        if self.settings_form_open() {
+            for event in events {
+                let egui::Event::Key { key, modifiers, pressed: true, repeat: false, .. } = event else {
+                    continue;
+                };
+                let command = match key {
+                    egui::Key::S if modifiers.command => Cmd::Save,
+                    egui::Key::W if modifiers.command && modifiers.shift => Cmd::CloseWindow,
+                    egui::Key::W if modifiers.command => Cmd::Close,
+                    egui::Key::Q if modifiers.command => Cmd::Quit,
+                    egui::Key::Escape if !modifiers.any() && self.focused_field(ctx).is_none() => Cmd::Close,
+                    _ => continue,
+                };
+                self.run(command, ctx);
+                break;
+            }
             return;
         }
 

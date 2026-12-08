@@ -46,16 +46,19 @@ See the [macOS packaging and version guide](packaging/macos/README.md).
 
 ## Preferences
 
-The [commented defaults](data/Preferences.default.jsonc) list the available
-settings. Open **axtext → Settings…** on macOS or **File → Settings…** on
-Windows and Linux. The left pane shows the read-only defaults. Edit your
-overrides on the right, save, then restart axtext to apply them.
+Open **axtext → Settings…** on macOS or **File → Settings…** on Windows and
+Linux. Browse categories or search by label or JSON key. **Reset** removes a
+user override and displays the inherited value. **Open JSON** shows the
+read-only defaults beside the same editable user draft. Save and restart
+axtext to apply the changes.
 
-**Import** loads a JSON or JSONC file into the right pane for review. **Export**
-writes the current contents of that pane, including any unsaved edits.
-The **Minimap** checkbox controls the preview strips for the open settings
-view. Use **View → Toggle Right Navigation** in the document editor to save your
-default visibility.
+**Import** loads a JSON or JSONC file into the draft, and **Export** includes
+unsaved changes. The **Minimap** checkbox in the JSON view controls preview
+strips for its two panes. The [commented defaults](data/Preferences.default.jsonc)
+list all keys. The [form rules](data/Preferences.ui.json) define category order,
+English and Chinese labels, optional descriptions and dropdown choices.
+Other controls follow the default JSON value type. Unlisted keys can be edited
+in the JSON view.
 
 | Platform | User preferences file |
 | --- | --- |
