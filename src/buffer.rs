@@ -1710,22 +1710,44 @@ fn move_after_replace(p: Pt, old: &Range<Pt>, end: Pt) -> Pt {
     }
 }
 
-pub(crate) fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains('\r') {
-        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(text)
-    }
+pub(crate) fn line_parts(text: &str) -> impl Iterator<Item = (&str, Option<LineEnding>)> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest.take()?;
+        let Some(end) = text.find(['\r', '\n']) else {
+            return Some((text, None));
+        };
+        let ending = match &text.as_bytes()[end..] {
+            [b'\r', b'\n', ..] => LineEnding::CrLf,
+            [b'\r', ..] => LineEnding::Cr,
+            _ => LineEnding::Lf,
+        };
+        rest = Some(&text[end + ending.text().len()..]);
+        Some((&text[..end], Some(ending)))
+    })
 }
 
-fn split_lines(text: &str) -> (Lines, Vec<LineEnding>) {
+pub(crate) fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\r') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut normalized = String::with_capacity(text.len());
+    for (line, ending) in line_parts(text) {
+        normalized.push_str(line);
+        if ending.is_some() {
+            normalized.push('\n');
+        }
+    }
+    std::borrow::Cow::Owned(normalized)
+}
+
+fn split_lines<'a>(text: &'a str) -> (Lines, Vec<LineEnding>) {
     let mut lines = Lines::new();
     let mut endings = Vec::new();
     // Reuse common short rows such as braces, blank lines and repeated data
     // markers. Bound the table so unique source lines cannot grow it indefinitely.
     let mut shared = std::collections::HashMap::<&str, Arc<str>>::new();
-    let mut line_text = |range: Range<usize>| -> Arc<str> {
-        let text = &text[range];
+    let mut line_text = |text: &'a str| -> Arc<str> {
         if text.len() <= 64 {
             if let Some(line) = shared.get(text) {
                 return line.clone();
@@ -1738,20 +1760,12 @@ fn split_lines(text: &str) -> (Lines, Vec<LineEnding>) {
         }
         Arc::from(text)
     };
-    let mut start = 0;
-    let mut bytes = text.bytes().enumerate().peekable();
-    while let Some((i, byte)) = bytes.next() {
-        let (ending, width) = match byte {
-            b'\r' if bytes.next_if(|(_, next)| *next == b'\n').is_some() => (LineEnding::CrLf, 2),
-            b'\r' => (LineEnding::Cr, 1),
-            b'\n' => (LineEnding::Lf, 1),
-            _ => continue,
-        };
-        lines.push_back(line_text(start..i));
-        endings.push(ending);
-        start = i + width;
+    for (line, ending) in line_parts(text) {
+        lines.push_back(line_text(line));
+        if let Some(ending) = ending {
+            endings.push(ending);
+        }
     }
-    lines.push_back(line_text(start..text.len()));
     (lines, endings)
 }
 

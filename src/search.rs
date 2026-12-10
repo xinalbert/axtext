@@ -18,6 +18,10 @@ pub struct Query {
 }
 
 impl Query {
+    pub(crate) fn by_line(&self) -> bool {
+        !self.regex && !self.text.is_empty() && !self.text.contains('\n')
+    }
+
     pub fn compile(&self) -> Result<Regex, regex::Error> {
         let mut pattern = if self.regex {
             self.text.clone()
@@ -48,7 +52,7 @@ pub struct Match {
 pub struct Matches {
     pub items: Vec<Match>,
     pub limited: bool,
-    text: String,
+    text: Option<String>,
     regex: Regex,
 }
 
@@ -99,15 +103,21 @@ impl Matches {
         pattern: &str,
         regex: bool,
         preserve_case: bool,
+        source_line: &str,
     ) -> String {
         if regex {
             let mut output = String::new();
-            if let Some(captures) = self.regex.captures_at(&self.text, hit.bytes.start) {
+            if let Some(captures) = self
+                .text
+                .as_ref()
+                .and_then(|text| self.regex.captures_at(text, hit.bytes.start))
+            {
                 captures.expand(pattern, &mut output);
             }
             output
         } else if preserve_case {
-            match_case(&self.text[hit.bytes.clone()], pattern)
+            let text = self.text.as_deref().unwrap_or(source_line);
+            match_case(&text[hit.bytes.clone()], pattern)
         } else {
             pattern.to_owned()
         }
@@ -139,6 +149,22 @@ fn match_case(source: &str, replacement: &str) -> String {
     }
 }
 
+/// Report the byte range and document position from one logical line.
+pub(crate) fn line_matches<'a>(
+    regex: &'a Regex,
+    line: &'a str,
+    row: usize,
+) -> impl Iterator<Item = (Range<usize>, Region)> + 'a {
+    let (mut previous, mut column) = (0, 0);
+    regex.find_iter(line).map(move |hit| {
+        column += line[previous..hit.start()].chars().count();
+        let start = Pt::new(row, column);
+        column += line[hit.range()].chars().count();
+        previous = hit.end();
+        (hit.range(), Region::sel(start, Pt::new(row, column)))
+    })
+}
+
 fn matches<I>(lines: I, query: &Query, cancel: &AtomicBool) -> Result<Option<Matches>, regex::Error>
 where
     I: IntoIterator,
@@ -147,6 +173,31 @@ where
 {
     let regex = query.compile()?;
     let lines = lines.into_iter();
+    if query.by_line() {
+        let mut items = Vec::new();
+        let mut limited = false;
+        'lines: for (row, line) in lines.enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            for (bytes, region) in line_matches(&regex, line.as_ref(), row) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                if items.len() == MATCH_LIMIT {
+                    limited = true;
+                    break 'lines;
+                }
+                items.push(Match { region, bytes });
+            }
+        }
+        return Ok(Some(Matches {
+            items,
+            limited,
+            text: None,
+            regex,
+        }));
+    }
     let mut bytes = 0usize;
     for line in lines.clone() {
         if cancel.load(Ordering::Relaxed) {
@@ -196,9 +247,7 @@ where
             bytes: hit.range(),
         });
     }
-    if items.is_empty() {
-        text = String::new();
-    }
+    let text = (!items.is_empty()).then_some(text);
     Ok(Some(Matches {
         items,
         limited,
@@ -377,7 +426,7 @@ mod tests {
         let results = matches(["first line", "second line"], &query, &AtomicBool::new(false))
             .unwrap().unwrap();
         assert!(results.items.is_empty());
-        assert_eq!(results.text.capacity(), 0);
+        assert!(results.text.is_none());
     }
 
     #[test]
@@ -413,7 +462,7 @@ mod tests {
         let first = &results.items[0];
         assert_eq!(first.region.range(), Pt::new(0, 0)..Pt::new(1, 5));
         assert_eq!(
-            results.replacement(first, "$key=$2", true, false),
+            results.replacement(first, "$key=$2", true, false, ""),
             "键=value"
         );
 
@@ -464,5 +513,29 @@ mod tests {
         let count = |lines| matches(lines, &query, &token).unwrap().unwrap().items.len();
         assert_eq!(count(["x ax bx cx", "x"]), 5);
         assert_eq!(count(["first", "x"]), 1);
+    }
+
+    #[test]
+    fn literal_match_preserves_case_without_a_document_copy() {
+        let query = Query {
+            text: "target".into(),
+            regex: false,
+            case: false,
+            word: true,
+        };
+        let source = "中文 TARGET targeted";
+        let results = matches([source], &query, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert!(results.text.is_none());
+        assert_eq!(results.items.len(), 1);
+        assert_eq!(
+            results.items[0].region.range(),
+            Pt::new(0, 3)..Pt::new(0, 9)
+        );
+        assert_eq!(
+            results.replacement(&results.items[0], "result", false, true, source),
+            "RESULT"
+        );
     }
 }

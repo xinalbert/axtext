@@ -2,7 +2,7 @@
 
 use crate::buffer::{DocumentVersion, Lines, Pt, Region};
 use crate::file_io::{self, Encoding, FileStamp};
-use crate::search::Query;
+use crate::search::{line_matches, Query};
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::WalkBuilder;
 use std::collections::{HashMap, HashSet};
@@ -107,7 +107,14 @@ impl Search {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         std::thread::spawn(move || {
-            let results = scan(&roots, open, &regex, filter.as_ref(), fallback, &stop);
+            let results = scan(
+                &roots,
+                open,
+                (&regex, query.by_line()),
+                filter.as_ref(),
+                fallback,
+                &stop,
+            );
             let _ = send.send(results);
             ctx.request_repaint();
         });
@@ -139,7 +146,7 @@ impl Search {
 fn scan(
     roots: &[PathBuf],
     open: OpenFiles,
-    regex: &regex::Regex,
+    (regex, by_line): (&regex::Regex, bool),
     filter: Option<&(GlobMatcher, bool)>,
     fallback: Encoding,
     cancel: &AtomicBool,
@@ -182,24 +189,33 @@ fn scan(
             }
 
             let (region_source, hits) = if let Some((version, lines)) = open.remove(&path) {
-                let mut text = String::new();
+                let mut bytes = 0;
                 for (index, line) in lines.iter().enumerate() {
                     if cancel.load(Ordering::Relaxed) {
                         return None;
                     }
-                    if (text.len() + line.len() + usize::from(index != 0)) as u64 > MAX_FILE_BYTES {
+                    bytes += line.len() + usize::from(index != 0);
+                    if bytes as u64 > MAX_FILE_BYTES {
                         results.skipped += 1;
                         continue 'entries;
                     }
-                    if index != 0 {
-                        text.push('\n');
-                    }
-                    text.push_str(line);
                 }
-                (
-                    Source::Open(version),
-                    collect_hits(&text, regex, &mut results, cancel)?,
-                )
+                let hits = if by_line {
+                    collect_line_hits(lines.iter().map(AsRef::as_ref), regex, &mut results, cancel)?
+                } else {
+                    let mut text = String::with_capacity(bytes);
+                    for (index, line) in lines.iter().enumerate() {
+                        if cancel.load(Ordering::Relaxed) {
+                            return None;
+                        }
+                        if index != 0 {
+                            text.push('\n');
+                        }
+                        text.push_str(line);
+                    }
+                    collect_hits(&text, regex, &mut results, cancel)?
+                };
+                (Source::Open(version), hits)
             } else {
                 let Ok((bytes, stamp, _)) = file_io::read_file_up_to(&path, cancel, MAX_FILE_BYTES)
                 else {
@@ -217,11 +233,14 @@ fn scan(
                     results.skipped += 1;
                     continue;
                 }
-                let text = crate::buffer::normalize_newlines(&text);
-                (
-                    Source::Disk { stamp, encoding },
-                    collect_hits(&text, regex, &mut results, cancel)?,
-                )
+                let hits = if by_line {
+                    let lines = crate::buffer::line_parts(&text).map(|(line, _)| line);
+                    collect_line_hits(lines, regex, &mut results, cancel)?
+                } else {
+                    let text = crate::buffer::normalize_newlines(&text);
+                    collect_hits(&text, regex, &mut results, cancel)?
+                };
+                (Source::Disk { stamp, encoding }, hits)
             };
             if !hits.is_empty() {
                 let label = if roots.len() == 1 {
@@ -254,6 +273,53 @@ fn scan(
     (!cancel.load(Ordering::Relaxed)).then_some(results)
 }
 
+fn collect_line_hits<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    regex: &regex::Regex,
+    results: &mut Results,
+    cancel: &AtomicBool,
+) -> Option<Vec<Hit>> {
+    let mut hits = Vec::new();
+    'lines: for (row, line) in lines.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        for (bytes, region) in line_matches(regex, line, row) {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if results.count == MAX_RESULTS {
+                results.limited = true;
+                break 'lines;
+            }
+            hits.push(Hit {
+                region,
+                snippet: snippet(line, bytes.start),
+            });
+            results.count += 1;
+        }
+    }
+    Some(hits)
+}
+
+fn snippet(line: &str, start: usize) -> String {
+    let preview_start = line[..start]
+        .char_indices()
+        .rev()
+        .nth(60)
+        .map_or(0, |(offset, _)| offset);
+    let mut preview = line[preview_start..].chars().take_while(|&ch| ch != '\n');
+    let mut snippet = String::new();
+    if preview_start > 0 {
+        snippet.push('…');
+    }
+    snippet.extend(preview.by_ref().take(160));
+    if preview.next().is_some() {
+        snippet.push('…');
+    }
+    snippet
+}
+
 fn collect_hits(
     text: &str,
     regex: &regex::Regex,
@@ -284,20 +350,7 @@ fn collect_hits(
             break;
         }
         let (start, line_start) = position(found.start());
-        let preview_start = text[line_start..found.start()]
-            .char_indices()
-            .rev()
-            .nth(60)
-            .map_or(line_start, |(offset, _)| line_start + offset);
-        let mut snippet = String::new();
-        if preview_start > line_start {
-            snippet.push('…');
-        }
-        let mut preview = text[preview_start..].chars().take_while(|&ch| ch != '\n');
-        snippet.extend(preview.by_ref().take(160));
-        if preview.next().is_some() {
-            snippet.push('…');
-        }
+        let snippet = snippet(&text[line_start..], found.start() - line_start);
         hits.push(Hit {
             region: Region::sel(start, position(found.end()).0),
             snippet,
@@ -350,7 +403,7 @@ mod tests {
         let results = scan(
             &roots,
             open,
-            &regex,
+            (&regex, true),
             Some(&(glob.compile_matcher(), true)),
             Encoding::Utf8,
             &AtomicBool::new(false),
