@@ -2,14 +2,13 @@
 
 use super::{viewport, App, Child, Geometry, Tab, Workspace};
 use crate::buffer::Buffer;
-use crate::prefs::Settings;
 use crate::session::{
-    self, Draft, Recovery, SavedTab, SavedWindow, SavedWorkspace, WorkspaceStore,
+    self, Draft, Recovery, SavedWindow, SavedWorkspace, WorkspaceStore,
 };
-use crate::ui::{files, NEXT_TAB_ID};
+use crate::ui::files;
 use std::collections::BTreeSet;
 use std::io;
-use std::sync::{atomic::Ordering, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 
 impl Workspace {
     pub fn new(
@@ -49,7 +48,7 @@ impl Workspace {
             .chain(drafts.iter().filter_map(|(_, draft)| draft.tab))
             .max()
         {
-            NEXT_TAB_ID.fetch_max(max_id.saturating_add(1), Ordering::Relaxed);
+            Tab::reserve_ids_through(max_id);
         }
         let root_id = windows.first().map_or(0, |window| window.id);
         let focused = saved
@@ -84,7 +83,7 @@ impl Workspace {
                 // Give orphaned drafts their own tabs even when paths coincide.
                 let mut tab = Tab::from_recovery(recovery, draft, &root.settings);
                 if !used.insert(tab.id) {
-                    tab.id = NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed);
+                    tab.id = Tab::allocate_id();
                 }
                 root.tabs.push(tab);
             }
@@ -162,7 +161,7 @@ impl Workspace {
                     .closed_tabs
                     .iter()
                     .chain(exclude)
-                    .filter_map(|tab| tab.draft_id.clone()),
+                    .filter_map(|tab| tab.draft_id().map(str::to_owned)),
             );
             if Some(id) != closing {
                 windows.push(editor.snapshot(id, discarded));
@@ -323,46 +322,6 @@ impl App {
             active_tab,
             split: split.map(super::super::split::Split::snapshot),
             tabs,
-        }
-    }
-}
-
-impl Tab {
-    fn from_recovery(recovery: Recovery, draft: Draft, settings: &Settings) -> Self {
-        let id = draft.tab;
-        let mut tab = Self::new(Buffer::from_draft(draft, settings));
-        if let Some(id) = id {
-            tab.id = id;
-        }
-        tab.draft_id = Some(recovery.id());
-        tab.recovered_revision = Some(tab.buf.revision());
-        tab.recovery = Some(Arc::new(Mutex::new(Some(recovery))));
-        tab
-    }
-
-    fn snapshot(&self, discarded: bool) -> SavedTab {
-        if let Some(saved) = &self.pending_view {
-            let mut saved = saved.clone();
-            saved.draft = None;
-            return saved;
-        }
-        let (draft, selections, scroll) = if discarded {
-            (None, Vec::new(), [0.0; 2])
-        } else {
-            (
-                self.recovered_revision.and(self.draft_id.clone()),
-                self.buf.regions().to_vec(),
-                [self.buf.scroll_x, self.buf.scroll_y],
-            )
-        };
-        SavedTab {
-            id: self.id,
-            path: self.buf.path.clone(),
-            draft,
-            selections,
-            scroll,
-            page_offset: self.page.map(|page| page.offset),
-            encoding: Some(self.buf.format.encoding),
         }
     }
 }

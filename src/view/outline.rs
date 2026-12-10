@@ -1,7 +1,11 @@
 //! Searchable code outline and bounded content previews, rendered with egui.
 
-use super::*;
+use crate::buffer::Pt;
 use crate::code::blocks::Block;
+use crate::prefs::Settings;
+use crate::theme::{self, Palette};
+use crate::ui::Tab;
+use egui::{Align2, FontId, Id, Margin, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Vec2};
 
 pub(super) enum Action {
     Jump(Pt),

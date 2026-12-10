@@ -520,8 +520,8 @@ fn window_close_excludes_its_draft_even_if_cleanup_is_interrupted() {
     assert!(app.checkpoint().unwrap());
     app.commit(None, &BTreeSet::new()).unwrap();
     let draft_id = app.children[0].editor.lock().unwrap().tabs[0]
-        .draft_id
-        .clone()
+        .draft_id()
+        .map(str::to_owned)
         .unwrap();
     // Simulate interruption after the exclusion was committed, before unlinking the draft.
     app.commit(Some(id), &BTreeSet::new()).unwrap();

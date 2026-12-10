@@ -1,4 +1,6 @@
 use super::*;
+use crate::buffer::Region;
+use egui::Modifiers;
 use crate::prefs::WhitespaceMode;
 use egui::{Event, PointerButton, RawInput};
 

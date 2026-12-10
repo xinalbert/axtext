@@ -1,0 +1,744 @@
+//! Editor panes, text painting, scrolling, and caret geometry.
+
+mod invisibles;
+mod selection;
+
+use super::{command_buttons, git, mono, outline};
+use crate::buffer::{Pt, Region};
+use crate::cmd::{Cmd, PanelKind};
+use crate::paint;
+use crate::prefs::Settings;
+use crate::theme::{self, Palette};
+use crate::ui::{App, Tab, GUTTER_PAD, MINIMAP_W, TEXT_PAD};
+use egui::{pos2, Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+
+/// A find hit as the two columns it covers on one line.
+type Hit = (std::ops::Range<Pt>, bool);
+
+/// Everything the text painter needs, snapshotted before painting so the draw
+/// helpers can keep borrowing the tab they were handed.
+struct Geo {
+    locale: crate::i18n::Locale,
+    text: Rect,
+    gutter: f32,
+    row_h: f32,
+    glyph_w: f32,
+    small: FontId,
+    scroll: Vec2,
+    head: Pt,
+    regions: Vec<Region>,
+    brackets: Option<[Pt; 2]>,
+    focused: bool,
+    caret: Color32,
+    /// Text the input method is composing right now (shown at the caret).
+    preedit: String,
+}
+
+pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    use crate::ui::split::{Direction, Pane};
+
+    app.sync_split();
+    let frame = Frame::new().fill(app.pal.background).inner_margin(Margin::same(0));
+    egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+        let rect = ui.available_rect_before_wrap();
+        if app.settings_form_open() {
+            app.apply_pane_geometry(Pane::default());
+            app.draw_settings_form(ui);
+            return;
+        }
+        if app.source_control.diff_active {
+            app.apply_pane_geometry(Pane::default());
+            git::editor(app, ui, ctx);
+            return;
+        }
+        if app.tabs.is_empty() {
+            app.apply_pane_geometry(Pane::default());
+            ui.vertical_centered(|ui| {
+                ui.add_space((rect.height() * 0.5 - 48.0).max(0.0));
+                ui.label(RichText::new(app.locale.text("empty-editor")).color(app.pal.text_dim));
+                ui.add_space(12.0);
+                if ui.button(app.locale.text("cmd-new")).clicked() {
+                    app.run(Cmd::New, ctx);
+                }
+                if ui.button(app.locale.text("cmd-open")).clicked() {
+                    app.run(Cmd::Open, ctx);
+                }
+            });
+            return;
+        }
+        let Some(split) = &mut app.split else {
+            let geometry = editor_pane(app, ui, ctx, rect, app.cur, true);
+            app.apply_pane_geometry(geometry);
+            return;
+        };
+        let direction = split.direction;
+        let active = split.active;
+        let tabs = split.tabs;
+        let horizontal = direction == Direction::Right;
+        let length = if horizontal { rect.width() } else { rect.height() };
+        let start = if horizontal { rect.left() } else { rect.top() };
+        let grip_rect = |center| {
+            if horizontal {
+                Rect::from_min_max(pos2(center - 3.0, rect.top()), pos2(center + 3.0, rect.bottom()))
+            } else {
+                Rect::from_min_max(pos2(rect.left(), center - 3.0), pos2(rect.right(), center + 3.0))
+            }
+        };
+        let grip = ui.interact(
+            grip_rect(start + length * split.fraction),
+            Id::unique("axtext.split.divider"),
+            Sense::drag(),
+        ).on_hover_and_drag_cursor(if horizontal { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
+        if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
+            let axis = if horizontal { pointer.x } else { pointer.y };
+            split.fraction = ((axis - start) / length.max(1.0)).clamp(0.1, 0.9);
+        }
+        let divider = grip_rect(start + length * split.fraction);
+        let bounds = if horizontal {
+            [rect.with_max_x(divider.left()), rect.with_min_x(divider.right())]
+        } else {
+            [rect.with_max_y(divider.top()), rect.with_min_y(divider.bottom())]
+        };
+        let color = if grip.hovered() || grip.dragged() { app.pal.caret } else { app.pal.border };
+        ui.painter().rect_filled(divider, 0.0, app.pal.tab_bar_bg);
+        if horizontal {
+            ui.painter().vline(divider.center().x, divider.y_range(), Stroke::new(1.0, color));
+        } else {
+            ui.painter().hline(divider.x_range(), divider.center().y, Stroke::new(1.0, color));
+        }
+        let mut panes = [Pane::default(); 2];
+        for pane in 0..2 {
+            let Some(index) = app.tabs.iter().position(|tab| tab.id == tabs[pane]) else { continue };
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("editor-pane", pane)).max_rect(bounds[pane]));
+            child.set_clip_rect(ui.clip_rect().intersect(bounds[pane]));
+            panes[pane] = editor_pane(app, &mut child, ctx, bounds[pane], index, pane == active);
+        }
+        if let Some(split) = &mut app.split {
+            split.panes = panes;
+        }
+        app.apply_pane_geometry(panes[active]);
+    });
+}
+
+fn editor_pane(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    rect: Rect,
+    index: usize,
+    active: bool,
+) -> crate::ui::split::Pane {
+    use crate::ui::split::Pane;
+
+    let locale = app.locale;
+    let pal = app.pal;
+    let plain = app.tabs[index].buf.fast_layout;
+    let wrap = app.settings.wrap_enabled() && !plain;
+    let show_mini = !plain && app.show_minimap() && rect.width() > 360.0;
+    let show_outline = show_mini && app.settings.code_outline && !app.settings_open();
+    let minimap_width = if show_outline {
+        app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45)
+    } else if show_mini { MINIMAP_W } else { 0.0 };
+    let scrollbar_width = 10.0;
+    let horizontal_height = if wrap { 0.0 } else { scrollbar_width };
+    let text = Rect::from_min_max(
+        rect.min,
+        Pos2::new(
+            (rect.right() - minimap_width - scrollbar_width).max(rect.left()),
+            (rect.bottom() - horizontal_height).max(rect.top()),
+        ),
+    );
+    let minimap = if show_mini {
+        Rect::from_min_max(
+            Pos2::new(rect.right() - minimap_width, rect.top()),
+            rect.max,
+        )
+    } else {
+        Rect::NOTHING
+    };
+
+    let editor_hit = if app.side_open && rect.left() == ui.max_rect().left() {
+        // The sidebar splitter extends into the editor gutter.
+        text.with_min_x(
+            (text.left() + ui.style().interaction.resize_grab_radius_side).min(text.right()),
+        )
+    } else {
+        text
+    };
+    let editor_id = crate::ui::edit_id();
+    if active && !app.settings_prompt_open() {
+        let resp = ui.interact(editor_hit, editor_id, Sense::click_and_drag());
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, locale.text("editor-accessibility"))
+        });
+        if app.tabs[index].is_read_only() {
+            ctx.accesskit_node_builder(editor_id, |node| node.set_read_only());
+        }
+        egui::Popup::context_menu(&resp).style(pal.menu_style()).show(|ui| {
+            command_buttons(
+                app,
+                ui,
+                ctx,
+                &[
+                    Cmd::Cut,
+                    Cmd::Copy,
+                    Cmd::RequestPaste,
+                    Cmd::SelectAll,
+                    Cmd::Find,
+                    Cmd::Replace,
+                ],
+            );
+        });
+        if resp.clicked() {
+            app.focus(ctx, editor_id);
+        }
+        ctx.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                editor_id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+    }
+    let focused = active && ctx.memory(|m| m.focused() == Some(editor_id));
+
+    let settings = app.settings.clone();
+    let row_h = app.row_h;
+    let glyph_w = app.glyph_w;
+    let caret = app.caret_color();
+    let font_id = app.font_id.clone();
+    let find_on = app.panel_open
+        && !app.find_text.is_empty()
+        && matches!(app.panel, PanelKind::Find | PanelKind::Replace);
+    let tab = &mut app.tabs[index];
+    tab.update_folds();
+    tab.doc.configure_invisibles(&settings);
+    let grammar_scope = app.grammars.scope(
+        &tab.syntax,
+        tab.buf.path.as_deref(),
+        tab.buf.line_text(0),
+    );
+    let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
+    let gutter = gutter_width(glyph_w, tab.buf.lines().len());
+    let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
+    let ending_width = if crate::prefs::Invisible::endings().into_iter().any(|ending| {
+        settings.invisible_character_visibility.get(ending).unwrap_or(settings.show_line_endings)
+    }) {
+        glyph_w * if settings.line_ending_style == crate::prefs::LineEndingStyle::Name { 5.0 } else { 2.0 }
+    } else { 0.0 };
+    let available_width = (content_width - ending_width).max(16.0);
+    let wrap_width = if settings.wrap_width > 0 {
+        available_width.min(settings.wrap_width as f32 * glyph_w)
+    } else {
+        available_width
+    };
+    let mut scroll = Vec2::new(if wrap { 0.0 } else { tab.buf.scroll_x }, tab.buf.scroll_y);
+    tab.doc.sync(
+        &tab.buf,
+        grammar,
+        ctx,
+        &pal,
+        &font_id,
+        glyph_w,
+        row_h,
+        wrap,
+        wrap_width,
+        plain,
+        scroll,
+        text.height(),
+    );
+    let max_y = (tab.doc.total_height() - text.height()).max(0.0);
+    if scroll.y > max_y {
+        scroll.y = max_y;
+        tab.buf.scroll_y = max_y;
+        tab.doc.sync(
+            &tab.buf,
+            grammar,
+            ctx,
+            &pal,
+            &font_id,
+            glyph_w,
+            row_h,
+            wrap,
+            wrap_width,
+            plain,
+            scroll,
+            text.height(),
+        );
+    }
+    let visible = tab.doc.visible_lines(scroll.y, text.height());
+    if active {
+        app.accessibility.update(
+            ui,
+            tab,
+            &visible,
+            Pos2::new(text.left() + gutter + TEXT_PAD - scroll.x, text.top() - scroll.y),
+            glyph_w,
+        );
+    }
+    let hits: Vec<Hit> = if find_on && app.search.is_for_document(tab.document_version()) {
+        let current = app.search.current_index(tab.buf.regions());
+        app.search
+            .matches
+            .as_ref()
+            .map_or_else(Vec::new, |matches| {
+                let first = visible.first().copied().unwrap_or(0);
+                let last = visible.last().copied().unwrap_or(first);
+                let start = matches
+                    .items
+                    .partition_point(|hit| hit.region.range().end.line < first);
+                matches.items[start..]
+                    .iter()
+                    .take_while(|hit| hit.region.range().start.line <= last)
+                    .enumerate()
+                    .map(|(index, hit)| (hit.region.range(), current == Some(start + index)))
+                    .collect()
+            })
+    } else {
+        Vec::new()
+    };
+    let geo = Geo {
+        locale,
+        text,
+        gutter,
+        row_h,
+        glyph_w,
+        small: mono(theme::UI_FONT_SM),
+        scroll,
+        head: tab.buf.head(),
+        regions: tab.buf.regions().to_vec(),
+        brackets: tab.brackets(),
+        focused,
+        caret,
+        preedit: if active { app.preedit.clone() } else { String::new() },
+    };
+    let doc_height = tab.doc.total_height();
+    let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, &hits);
+    let mut outline_action = if show_outline {
+        outline::show(ui, tab, minimap, text.height(), &settings, pal, locale)
+    } else { None };
+    if show_mini && !show_outline {
+        paint_minimap(ui, &pal, tab, minimap, text.height());
+        let response = ui.interact(minimap, Id::unique("axtext.minimap").with(tab.id), Sense::hover());
+        let mut switch = false;
+        egui::Popup::context_menu(&response).style(pal.menu_style()).show(|ui| {
+            if ui.button(locale.text("outline-title")).clicked() {
+                switch = true;
+                ui.close();
+            }
+        });
+        if switch { outline_action = Some(outline::Action::Minimap); }
+    }
+    let vertical = Rect::from_min_max(
+        Pos2::new(text.right(), text.top()),
+        Pos2::new(text.right() + scrollbar_width, text.bottom()),
+    );
+    if let Some(value) = scrollbar(ui, vertical, true, scroll.y, text.height(), max_y, &pal) {
+        tab.buf.scroll_y = value;
+        ctx.request_repaint();
+    }
+    if !wrap {
+        let horizontal = Rect::from_min_max(
+            Pos2::new(text.left() + gutter, text.bottom()),
+            Pos2::new(text.right(), text.bottom() + scrollbar_width),
+        );
+        let max_x = (tab.doc.widest_col() as f32 * glyph_w + ending_width - content_width).max(scroll.x);
+        if let Some(value) =
+            scrollbar(ui, horizontal, false, scroll.x, content_width, max_x, &pal)
+        {
+            tab.buf.scroll_x = value;
+            ctx.request_repaint();
+        }
+    }
+    if let Some(line) = fold {
+        if active {
+            app.run(Cmd::FoldAt(line), ctx);
+        } else {
+            tab.toggle_fold(line);
+            ctx.request_repaint();
+        }
+    }
+    if let Some(action) = outline_action {
+        match action {
+            outline::Action::Jump(point) => {
+                if !active {
+                    app.cur = index;
+                    app.sync_split();
+                }
+                app.goto_line(point.line);
+                app.tabs[index].buf.set_single_caret(point);
+                app.after_edit(ctx);
+                app.focus_editor(ctx);
+            }
+            outline::Action::Minimap => app.run(Cmd::ToggleCodeOutline, ctx),
+            outline::Action::Follow => app.run(Cmd::ToggleOutlineFollow, ctx),
+            outline::Action::Brackets => app.run(Cmd::ToggleOutlineBrackets, ctx),
+        }
+    }
+    Pane { bounds: rect, text, minimap: if show_outline { Rect::NOTHING } else { minimap }, wrap_width, doc_height }
+
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scrollbar(
+    ui: &mut egui::Ui,
+    track: Rect,
+    vertical: bool,
+    offset: f32,
+    size: f32,
+    max: f32,
+    palette: &Palette,
+) -> Option<f32> {
+    if max <= 0.0 || !track.is_positive() {
+        return None;
+    }
+    let start = if vertical { track.top() } else { track.left() };
+    let length = if vertical {
+        track.height()
+    } else {
+        track.width()
+    };
+    let thumb = (length * size / (size + max)).max(14.0).min(length);
+    let travel = length - thumb;
+    let response = ui.interact(
+        track,
+        ui.scope_id().with(("editor_scroll", vertical)),
+        Sense::click_and_drag(),
+    );
+    let next = if response.dragged() || response.clicked() {
+        response.interact_pointer_pos().map(|point| {
+            let position = if vertical { point.y } else { point.x };
+            (position - start - thumb / 2.0).clamp(0.0, travel) / travel.max(1.0) * max
+        })
+    } else {
+        None
+    };
+    let leading = start + travel * (next.unwrap_or(offset) / max).clamp(0.0, 1.0);
+    let thumb = if vertical {
+        Rect::from_min_size(
+            Pos2::new(track.left() + 2.0, leading),
+            Vec2::new(track.width() - 4.0, thumb),
+        )
+    } else {
+        Rect::from_min_size(
+            Pos2::new(leading, track.top() + 2.0),
+            Vec2::new(thumb, track.height() - 4.0),
+        )
+    };
+    ui.painter().rect_filled(track, 0.0, palette.gutter_bg);
+    ui.painter().rect_filled(
+        thumb,
+        3.0,
+        if response.hovered() || response.dragged() {
+            palette.text_dim
+        } else {
+            palette.border
+        },
+    );
+    next
+}
+
+pub(crate) fn gutter_width(glyph_w: f32, lines: usize) -> f32 {
+    let digits = lines.max(1).to_string().len().max(2) as f32;
+    digits * glyph_w + 2.0 * GUTTER_PAD
+}
+
+fn configured_color(hex: Option<&str>, fallback: Color32) -> Color32 {
+    hex.and_then(|value| Color32::from_hex(value).ok())
+        .unwrap_or(fallback)
+}
+
+fn paint_text(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    settings: &Settings,
+    tab: &Tab,
+    g: &Geo,
+    lines: &[usize],
+    hits: &[Hit],
+) -> Option<usize> {
+    let document = &tab.buf;
+    let gutter = Rect::from_min_max(
+        g.text.min,
+        Pos2::new(g.text.left() + g.gutter, g.text.bottom()),
+    );
+    let gutter_painter = ui.painter_at(gutter);
+    if settings.show_line_numbers {
+        gutter_painter.rect_filled(gutter, 0.0, pal.gutter_bg);
+    }
+    let content = Rect::from_min_max(Pos2::new(gutter.right(), g.text.top()), g.text.max);
+    let painter = ui.painter_at(content);
+    let left = content.left() + TEXT_PAD - g.scroll.x;
+    let top_for = |line| content.top() + tab.doc.y_of(line) - g.scroll.y;
+    if settings.highlight_line && lines.contains(&g.head.line) {
+        let y = top_for(g.head.line);
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(content.left(), y),
+                Pos2::new(
+                    content.right(),
+                    y + tab.doc.rows_of(g.head.line) as f32 * g.row_h,
+                ),
+            ),
+            0.0,
+            configured_color(settings.highlight_line_color.as_deref(), pal.highlight_line),
+        );
+    }
+    let ruler_stroke = Stroke::new(
+        settings.ruler_width,
+        configured_color(settings.ruler_color.as_deref(), pal.ruler),
+    );
+    let draw_ruler = |x| {
+        if content.x_range().contains(x) {
+            painter.line_segment(
+                [Pos2::new(x, content.top()), Pos2::new(x, content.bottom())],
+                ruler_stroke,
+            );
+        }
+    };
+    if settings.show_rulers {
+        for column in &settings.rulers {
+            draw_ruler(left + *column as f32 * g.glyph_w);
+        }
+    }
+    if settings.draw_centered {
+        draw_ruler(content.center().x);
+    }
+
+    selection::show(&painter, tab, g, lines, left, top_for, pal);
+    let guides = !document.fast_layout && settings.indent_guides_enabled();
+    let guide_stroke = Stroke::new(
+        settings.indent_guide_width,
+        configured_color(settings.indent_guide_color.as_deref(), pal.indent_guide),
+    );
+    let mut fold_clicked = None;
+    for &line in lines {
+        let Some(galley) = tab.doc.galley(line) else {
+            continue;
+        };
+        let y = top_for(line);
+        let columns = tab.doc.visible_columns(line);
+        let x = left + columns.start as f32 * g.glyph_w;
+        let coords = Vec2::new(x, y);
+        let bound = |col| tab.doc.galley_column(line, col);
+
+        if guides {
+            let step = document.tab_size.max(1);
+            let indentation = crate::buffer::leading_width(document.line_text(line), step);
+            for col in (step..=indentation).step_by(step) {
+                let x = left + col as f32 * g.glyph_w;
+                if content.x_range().contains(x) {
+                    painter.line_segment(
+                        [
+                            Pos2::new(x, y),
+                            Pos2::new(x, y + tab.doc.rows_of(line) as f32 * g.row_h),
+                        ],
+                        guide_stroke,
+                    );
+                }
+            }
+        }
+
+        for (range, current) in hits {
+            if line < range.start.line || line > range.end.line {
+                continue;
+            }
+            let color = if *current { pal.find_staged } else { pal.find_match };
+            let first = if line == range.start.line {
+                range.start.col
+            } else {
+                columns.start
+            };
+            let last = if line == range.end.line {
+                range.end.col
+            } else {
+                columns.end
+            };
+            if range.is_empty() && (columns.start..=columns.end).contains(&first)
+            {
+                let marker =
+                    paint::caret_rect(galley, bound(first), g.row_h).expand2(Vec2::new(1.0, 0.0));
+                painter.rect_filled(marker.translate(coords), 0.0, color);
+            } else {
+                for rect in paint::range_rects(galley, bound(first), bound(last)) {
+                    painter.rect_filled(rect.translate(coords), 0.0, color);
+                }
+            }
+        }
+        painter.galley(Pos2::new(x, y), galley.clone(), pal.foreground);
+
+        if let Some(pair) = g.brackets {
+            for point in pair
+                .into_iter()
+                .filter(|point| point.line == line && columns.contains(&point.col))
+            {
+                let rect = paint::caret_rect(galley, bound(point.col), g.row_h).translate(coords);
+                painter.line_segment(
+                    [
+                        rect.left_bottom(),
+                        rect.left_bottom() + Vec2::new(g.glyph_w, 0.0),
+                    ],
+                    Stroke::new(1.5, pal.bracket),
+                );
+            }
+        }
+
+        invisibles::show(&painter, tab, line, coords, g, settings, pal);
+
+        let folded = tab.folds.iter().any(|range| range.start == line + 1);
+        if folded
+            || (crate::code::can_fold(document, line)
+                && crate::code::fold_range(document, line).is_some())
+        {
+            let control =
+                Rect::from_min_size(Pos2::new(gutter.left() + 2.0, y), Vec2::new(14.0, g.row_h));
+            let button = ui
+                .put(
+                    control,
+                    egui::Button::new(if folded { "+" } else { "-" }).frame(false),
+                )
+                .on_hover_text(g.locale.text(if folded { "editor-expand" } else { "editor-fold" }).into_owned());
+            if button.clicked() {
+                fold_clicked = Some(line);
+            }
+            if folded {
+                let end = paint::caret_rect(galley, bound(columns.end), g.row_h).translate(coords);
+                let label = end.right_center() + Vec2::new(8.0, 0.0);
+                painter.text(
+                    label,
+                    Align2::LEFT_CENTER,
+                    "…",
+                    g.small.clone(),
+                    pal.text_dim,
+                );
+            }
+        }
+
+        if settings.show_line_numbers {
+            gutter_painter.text(
+                Pos2::new(gutter.right() - GUTTER_PAD, y + g.row_h / 2.0),
+                Align2::RIGHT_CENTER,
+                (line + 1).to_string(),
+                g.small.clone(),
+                if line == g.head.line && g.focused {
+                    pal.gutter_fg
+                } else {
+                    pal.text_dim
+                },
+            );
+        }
+    }
+
+    if g.focused {
+        for region in &g.regions {
+            let point = region.head;
+            let columns = tab.doc.visible_columns(point.line);
+            if !lines.contains(&point.line) || !(columns.start..=columns.end).contains(&point.col) {
+                continue;
+            }
+            let Some(galley) = tab.doc.galley(point.line) else {
+                continue;
+            };
+            let local = paint::caret_rect(
+                galley,
+                tab.doc.galley_column(point.line, point.col),
+                g.row_h,
+            );
+            let origin = Pos2::new(
+                left + columns.start as f32 * g.glyph_w + local.left(),
+                top_for(point.line) + local.top(),
+            );
+            let mut x = origin.x;
+            if !g.preedit.is_empty() && point == g.head {
+                let preedit = painter.layout(
+                    g.preedit.clone(),
+                    FontId::monospace(g.row_h.max(8.0)),
+                    pal.foreground,
+                    f32::INFINITY,
+                );
+                let width = preedit.size().x.max(g.glyph_w);
+                painter.galley(origin, preedit, pal.foreground);
+                painter.line_segment(
+                    [
+                        origin + Vec2::new(0.0, g.row_h - 1.0),
+                        origin + Vec2::new(width, g.row_h - 1.0),
+                    ],
+                    Stroke::new(1.0, g.caret),
+                );
+                x += width;
+            }
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(x, origin.y),
+                    Vec2::new(theme::CARET_WIDTH, g.row_h),
+                ),
+                0.0,
+                g.caret,
+            );
+        }
+    }
+    fold_clicked
+}
+
+fn paint_minimap(ui: &mut egui::Ui, pal: &Palette, tab: &Tab, rect: Rect, view_h: f32) {
+    if !rect.is_positive() {
+        return;
+    }
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, pal.minimap_bg());
+    let total = tab.doc.total_height().max(rect.height());
+    let scale = rect.height() / total;
+    let fg = pal.minimap_fg();
+    let n = tab.buf.lines().len();
+    let step = n.div_ceil(rect.height().max(1.0) as usize).max(1);
+    let bar_w = (rect.width() - 4.0).max(4.0);
+    for line in (0..n).step_by(step) {
+        let rows = tab.doc.rows_of(line).max(1) as f32;
+        let y = rect.top() + tab.doc.y_of(line) * scale;
+        if y > rect.bottom() {
+            break;
+        }
+        let len = tab.buf.line_len(line).min(160) as f32;
+        let w = (len / 160.0 * bar_w).max(1.0);
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(rect.left() + 2.0, y),
+                Pos2::new(rect.left() + 2.0 + w, y + rows * scale),
+            ),
+            0.0,
+            fg,
+        );
+    }
+    let vh = (view_h * scale).max(4.0);
+    let vy = rect.top() + tab.buf.scroll_y * scale;
+    painter.rect_filled(
+        Rect::from_min_max(Pos2::new(rect.left(), vy), Pos2::new(rect.right(), vy + vh)),
+        0.0,
+        pal.minimap_viewport,
+    );
+}
+
+/// The caret rect in window space, used by the screenshot check and by tests.
+pub fn caret_rect(app: &App) -> Option<Rect> {
+    let tab = app.tabs.get(app.cur)?;
+    let p = tab.buf.head();
+    let galley = tab.doc.galley(p.line)?;
+    let g = &app.reg.text;
+    let offset = tab.doc.column_offset(p.line);
+    let left = g.left()
+        + gutter_width(app.glyph_w, tab.buf.lines().len())
+        + TEXT_PAD
+        + offset as f32 * app.glyph_w;
+    let top = g.top() + tab.doc.y_of(p.line) - tab.buf.scroll_y;
+    let local = paint::caret_rect(galley, tab.doc.galley_column(p.line, p.col), app.row_h);
+    let scroll = if app.settings.wrap_enabled() && !tab.buf.fast_layout {
+        0.0
+    } else {
+        tab.buf.scroll_x
+    };
+    Some(local.translate(Vec2::new(left - scroll, top)))
+}

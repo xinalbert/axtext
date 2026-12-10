@@ -1,5 +1,6 @@
 //! Stress the regular file and clipboard command entry points.
 use super::*;
+use crate::buffer::Region;
 use std::fs;
 use std::time::{Duration, Instant};
 

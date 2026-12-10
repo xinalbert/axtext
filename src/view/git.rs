@@ -3,8 +3,11 @@
 mod diff;
 
 use super::icons::Icon;
-use super::*;
+use super::dialog;
 use crate::git::{Action, Change};
+use crate::theme;
+use crate::ui::App;
+use egui::{pos2, Align2, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit};
 use crate::ui::source_control::{self, Request};
 
 pub(super) use diff::show as editor;

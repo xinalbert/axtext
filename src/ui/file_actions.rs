@@ -362,7 +362,7 @@ impl App {
             if tab.is_saving()
                 || self.tab_is_loading(tab.id)
                 || tab.pending_view.is_some()
-                || tab.recovery_job.is_some()
+                || tab.is_checkpointing()
             {
                 return Err(io::Error::other("file-action-busy"));
             }
@@ -387,20 +387,8 @@ impl App {
                 if let Some(path) = &tab.buf.path {
                     if mutation.affects(path) {
                         let path = mutation.renamed(path);
-                        tab.buf.retarget(&path);
-                        tab.document_generation = tab.document_generation.wrapping_add(1);
-                        tab.recovered_revision = None;
-                        tab.doc = crate::paint::new_doc();
-                        // Existing drafts must follow the renamed path even when the text revision is unchanged.
-                        if let Some(recovery) = &tab.recovery {
-                            if let Ok(slot) = recovery.lock() {
-                                if let Some(recovery) = &*slot {
-                                    match recovery.write(Some(tab.id), &tab.buf) {
-                                        Ok(()) => tab.recovered_revision = Some(tab.buf.revision()),
-                                        Err(error) => recovery_error = Some(error.to_string()),
-                                    }
-                                }
-                            }
+                        if let Err(error) = tab.retarget(&path) {
+                            recovery_error = Some(error.to_string());
                         }
                     }
                 }

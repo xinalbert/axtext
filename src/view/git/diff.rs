@@ -1,6 +1,9 @@
 //! Read-only comparison inside the editor area, with shared vertical scrolling.
 
-use super::*;
+use crate::theme::{self, Palette};
+use crate::ui::App;
+use crate::view::icons::Icon;
+use egui::{pos2, Align2, Color32, FontId, Margin, RichText, ScrollArea, Sense, Stroke};
 use crate::git::diff::{Document, Kind};
 use egui::{Align, Layout, UiBuilder};
 
@@ -247,6 +250,7 @@ fn unified(ui: &mut egui::Ui, doc: &Document, pal: Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Rect;
 
     #[test]
     fn both_comparison_panes_follow_vertical_scroll_from_either_side() {

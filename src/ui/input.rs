@@ -1,0 +1,360 @@
+//! Focus, keyboard shortcuts, and ordered editor input for a window.
+
+use super::{project_search, source_control, App, BLINK_PERIOD};
+use crate::cmd::{Cmd, Intent, PanelKind};
+use egui::{Color32, Id};
+
+pub fn edit_id() -> Id {
+    Id::unique("axtext_editor")
+}
+pub fn find_id() -> Id {
+    Id::unique("find_field")
+}
+pub fn replace_id() -> Id {
+    Id::unique("replace_field")
+}
+pub fn palette_id() -> Id {
+    Id::unique("axtext.command_palette")
+}
+pub fn overlay_id() -> Id {
+    axeguiponent::CommandPalette::new(palette_id()).input_id()
+}
+pub fn prompt_id() -> Id {
+    Id::unique("prompt_field")
+}
+pub fn console_id() -> Id {
+    Id::unique("console_field")
+}
+
+pub(crate) fn outline_id(tab: u64) -> Id {
+    Id::unique("axtext.outline.search").with(tab)
+}
+
+/// All of our text fields, so focus can be checked in one pass.
+fn field_ids() -> [Id; 7] {
+    let [query, filter] = project_search::field_ids();
+    [overlay_id(), prompt_id(), console_id(), find_id(), replace_id(), query, filter]
+}
+
+impl App {
+    pub fn focus(&mut self, ctx: &egui::Context, id: Id) {
+        self.file_actions.selected = None;
+        self.cancel_composition();
+        if id == edit_id() {
+            self.edit_focus = true;
+            // The text area is a plain focusable region, not a widget: drop the
+            // fields first, then ask for it by id.
+            ctx.memory_mut(|m| {
+                for f in field_ids() {
+                    m.surrender_focus(f);
+                }
+                m.request_focus(edit_id());
+            });
+        } else {
+            self.edit_focus = false;
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn focus_editor(&mut self, ctx: &egui::Context) {
+        self.source_control.diff_active = false;
+        self.focus(ctx, edit_id());
+    }
+
+    /// Which of our text fields owns the keyboard right now (`None` = the text
+    /// area, which is not an egui widget).
+    pub fn focused_field(&self, ctx: &egui::Context) -> Option<Id> {
+        let focused = ctx.memory(|memory| memory.focused());
+        if self.settings_form_open() {
+            return focused.filter(|id| *id != edit_id());
+        }
+        if focused.is_some_and(|id| field_ids().contains(&id) || source_control::field_ids().contains(&id)
+            || self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
+            return focused;
+        }
+        // The palette already owns input while egui is sizing its new area.
+        (self.overlay.is_some() && !self.edit_focus).then(overlay_id)
+    }
+
+    pub(super) fn editor_has_input(&self, ctx: &egui::Context) -> bool {
+        !self.settings_form_open()
+            && !self.tabs.is_empty()
+            && !self.source_control.diff_active
+            && self.focused_field(ctx).is_none()
+            && ctx.memory(|memory| match memory.focused() {
+                Some(id) => id == edit_id(),
+                None => !self.started && self.edit_focus,
+            })
+    }
+
+    pub(super) fn cancel_composition(&mut self) {
+        if self.ime_tab.is_some() {
+            self.interrupt_ime = true;
+            self.composition_cancelled = true;
+        }
+        self.preedit.clear();
+    }
+
+    fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
+        use egui::accesskit::{Action, ActionData};
+        if self.source_control.diff_active || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
+            return;
+        }
+        match (request.action, request.data) {
+            (Action::Focus, _) => self.focus_editor(ctx),
+            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
+                let tab = &mut self.tabs[self.cur];
+                if let Some(region) = self.accessibility.selection(tab, &selection) {
+                    tab.buf.set_regions(vec![region]);
+                    self.focus_editor(ctx);
+                    self.scroll_to_caret();
+                }
+            }
+            (Action::ReplaceSelectedText, Some(ActionData::Value(value)))
+                if self.editor_has_input(ctx) && self.accessibility.is_current(&self.tabs[self.cur]) =>
+            {
+                self.run(Cmd::Paste(value.into()), ctx);
+            }
+            (action @ (Action::ScrollUp | Action::ScrollDown), data) => {
+                use egui::accesskit::ScrollUnit;
+                let step = match data {
+                    Some(ActionData::ScrollUnit(ScrollUnit::Item)) => self.row_h,
+                    _ => self.view_h(),
+                };
+                let wheel = if action == Action::ScrollUp { step } else { -step };
+                self.apply_intents(&[Intent::Wheel(wheel)]);
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn caret_color(&self) -> Color32 {
+        if self.caret_on {
+            self.pal.caret
+        } else {
+            self.pal.caret.linear_multiply(0.35)
+        }
+    }
+
+    // ------------------------------------------------------------------ input
+
+    /// Apply each raw event before routing the next one, since commands can
+    /// change the focused field, active document, or modal state.
+    pub(super) fn process_input(&mut self, ctx: &egui::Context) {
+        self.intents.clear();
+        self.find_actions.clear();
+        let (events, time) = ctx.input(|i| (i.raw.events.clone(), i.time));
+        self.time = time;
+        if self.shot.is_some()
+            || self.settings_prompt_open()
+            || self.file_modal_visible()
+            || egui::Popup::is_any_open(ctx)
+        {
+            self.dragging = false;
+            return;
+        }
+        if self.settings_form_open() {
+            for event in events {
+                let egui::Event::Key { key, modifiers, pressed: true, repeat: false, .. } = event else {
+                    continue;
+                };
+                let command = match key {
+                    egui::Key::S if modifiers.command => Cmd::Save,
+                    egui::Key::W if modifiers.command && modifiers.shift => Cmd::CloseWindow,
+                    egui::Key::W if modifiers.command => Cmd::Close,
+                    egui::Key::Q if modifiers.command => Cmd::Quit,
+                    egui::Key::Escape if !modifiers.any() && self.focused_field(ctx).is_none() => Cmd::Close,
+                    _ => continue,
+                };
+                self.run(command, ctx);
+                break;
+            }
+            return;
+        }
+
+        // The caret fades over about a second, then returns (caret_style "smooth").
+        let phase = (time % BLINK_PERIOD) / BLINK_PERIOD;
+        let on = phase < 0.62;
+        if on != self.caret_on && self.frames.saturating_sub(self.blink_last) > 2 {
+            self.caret_on = on;
+            self.blink_last = self.frames;
+            ctx.request_repaint();
+        }
+
+        for ev in events {
+            if self.settings_prompt_open() || self.file_modal_visible() || self.exit_approved {
+                break;
+            }
+            let tab_before_event = self.tabs.get(self.cur).map(|tab| tab.id);
+            if self.source_control.diff_active && matches!(ev,
+                egui::Event::PointerButton { .. } | egui::Event::PointerMoved(_)
+                    | egui::Event::MouseWheel { .. } | egui::Event::AccessKitActionRequest(_)
+            ) {
+                continue;
+            }
+            match ev {
+                egui::Event::Key {
+                    key,
+                    physical_key: _,
+                    pressed: true,
+                    modifiers,
+                    repeat,
+                } => {
+                    if !repeat || self.focused_field(ctx).is_none() {
+                        self.on_key(key, &modifiers, ctx);
+                    }
+                }
+                egui::Event::Text(t) => {
+                    if self.editor_has_input(ctx) && self.preedit.is_empty() {
+                        let text: String = t
+                            .chars()
+                            .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+                            .collect();
+                        if !text.is_empty() {
+                            self.intents.push(Intent::Insert(text));
+                        }
+                    }
+                }
+                egui::Event::Ime(ime) => {
+                    // The text area is not an egui `TextEdit`, so egui's own
+                    // IME handling never runs. Take the input method's events
+                    // ourselves: `Preedit` is the composition in progress,
+                    // `Commit` is the finished text (one undo group).
+                    if self.editor_has_input(ctx) && !self.tabs[self.cur].is_read_only() {
+                        let tab = self.tabs[self.cur].id;
+                        match ime {
+                            egui::ImeEvent::Preedit { text, .. } => {
+                                if !text.is_empty() {
+                                    self.ime_tab = Some(tab);
+                                    self.interrupt_ime = false;
+                                    self.composition_cancelled = false;
+                                }
+                                self.preedit = text;
+                                ctx.request_repaint();
+                            }
+                            egui::ImeEvent::Commit(text) => {
+                                let owner = self.ime_tab.take();
+                                if !text.is_empty()
+                                    && !self.composition_cancelled
+                                    && owner.is_none_or(|owner| owner == tab)
+                                {
+                                    self.intents.push(Intent::CommitIme(text));
+                                }
+                                self.interrupt_ime = false;
+                                self.composition_cancelled = false;
+                                self.preedit.clear();
+                                ctx.request_repaint();
+                            }
+                            egui::ImeEvent::DeleteSurrounding {
+                                before_chars,
+                                after_chars,
+                            } => {
+                                if self.composition_cancelled || self.ime_tab.is_some_and(|owner| owner != tab) {
+                                    continue;
+                                }
+                                self.intents.push(Intent::DeleteIme {
+                                    before: before_chars,
+                                    after: after_chars,
+                                });
+                                self.preedit.clear();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                egui::Event::AccessKitActionRequest(request) => self.accessible_action(request, ctx),
+                egui::Event::Copy if self.editor_has_input(ctx) => {
+                    self.intents.push(Intent::Cmd(Cmd::Copy))
+                }
+                egui::Event::Cut if self.editor_has_input(ctx) => {
+                    self.intents.push(Intent::Cmd(Cmd::Cut))
+                }
+                egui::Event::Paste(t) => {
+                    if self.editor_has_input(ctx) {
+                        self.intents.push(Intent::Cmd(Cmd::Paste(t)));
+                    }
+                }
+                egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button,
+                    modifiers,
+                } => {
+                    if pressed {
+                        self.activate_pane_at(pos, ctx);
+                    }
+                    self.on_pointer_button(pos, pressed, button, time, modifiers, ctx);
+                }
+                egui::Event::PointerMoved(pos) => self.update_drag(pos, ctx),
+                egui::Event::MouseWheel { unit, delta, .. } => {
+                    if self.overlay.is_none()
+                        && ctx.input(|input| input.pointer.hover_pos())
+                            .is_some_and(|pos| self.scroll_inactive_pane(pos, delta, unit))
+                    {
+                        ctx.request_repaint();
+                        continue;
+                    }
+                    let over_document = ctx.input(|input| {
+                        input.pointer.hover_pos().is_some_and(|pos| {
+                            (self.reg.text.contains(pos) || self.reg.minimap.contains(pos))
+                                && (self.overlay.is_none() || !self.reg.palette.contains(pos))
+                        })
+                    });
+                    if !over_document || self.reg.text.height() < 1.0 {
+                        continue;
+                    }
+                    let scale = match unit {
+                        egui::MouseWheelUnit::Point => egui::Vec2::splat(1.0),
+                        egui::MouseWheelUnit::Line => {
+                            egui::vec2(self.glyph_w * 3.0, self.row_h * 3.0)
+                        }
+                        egui::MouseWheelUnit::Page => self.reg.text.size(),
+                    };
+                    let speed = if self.settings.scroll_speed > 0.0 {
+                        self.settings.scroll_speed
+                    } else {
+                        1.0
+                    };
+                    self.intents.push(Intent::Wheel(delta.y * scale.y * speed));
+                    if !self.settings.wrap_enabled()
+                        || self.buf().is_some_and(|buffer| buffer.fast_layout)
+                    {
+                        self.intents.push(Intent::WheelH(delta.x * scale.x * speed));
+                    }
+                }
+                egui::Event::WindowFocused(false) => {
+                    self.cancel_composition();
+                    self.dragging = false;
+                }
+                _ => {}
+            }
+            let mut actions = std::mem::take(&mut self.intents);
+            for action in actions.drain(..) {
+                if let Intent::Cmd(cmd) = action {
+                    self.run(cmd, ctx);
+                } else {
+                    self.apply_intents(std::slice::from_ref(&action));
+                }
+            }
+            self.intents = actions;
+            if self.tabs.get(self.cur).map(|tab| tab.id) != tab_before_event {
+                self.cancel_composition();
+                self.sync_split();
+            }
+        }
+        self.scroll_column_drag(ctx);
+        if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
+            self.run_find(ctx);
+        }
+        self.search.poll();
+        self.apply_find_navigation(ctx);
+    }
+
+    pub(crate) fn apply_find_actions(&mut self, ctx: &egui::Context) {
+        for command in std::mem::take(&mut self.find_actions) {
+            self.run(command, ctx);
+        }
+    }
+}

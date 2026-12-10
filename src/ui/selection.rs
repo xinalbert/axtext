@@ -13,6 +13,27 @@ pub(super) struct ColumnDrag {
 }
 
 impl App {
+    /// A pixel position inside the text area as a buffer position.
+    pub fn pt_at(&self, pos: Pos2) -> Option<Pt> {
+        let t = self.tabs.get(self.cur)?;
+        let b = &t.buf;
+        let y = pos.y - self.reg.text.min.y + b.scroll_y;
+        let line = t.doc.line_at_y(y);
+        let g = t.doc.galley(line)?;
+        let column = t.doc.column_offset(line);
+        let scroll_x = if self.settings.wrap_enabled() && !b.fast_layout {
+            0.0
+        } else {
+            b.scroll_x
+        };
+        let dx = pos.x - self.reg.text.min.x + scroll_x - column as f32 * self.glyph_w;
+        let dy = (y - t.doc.y_of(line)).max(0.0);
+        let gutter = crate::view::gutter_width(self.glyph_w, b.lines().len());
+        let mut point = paint::pt_in_line(g, dx - gutter - TEXT_PAD, dy, line);
+        point.col = t.doc.buffer_column(line, point.col);
+        Some(b.snap_grapheme(point))
+    }
+
     pub(super) fn on_pointer_button(
         &mut self,
         pos: Pos2,
