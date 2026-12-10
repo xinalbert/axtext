@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>axtext application icon</title>
+  <rect x="128" y="112" width="768" height="800" rx="166" fill="#fff"/>
+  <g fill="none" stroke="#2a50c6" stroke-linecap="round">
+    <path d="M334 365h298 M334 512h205 M334 659h254" stroke-width="46"/>
+    <path d="M654 457v110 M628 457h52 M628 567h52" stroke-width="32"/>
+  </g>
+</svg>

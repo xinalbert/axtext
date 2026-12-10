@@ -8,6 +8,8 @@
 	<string>axtext</string>
 	<key>CFBundleExecutable</key>
 	<string>axtext</string>
+	<key>CFBundleIconFile</key>
+	<string>axtext.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.xinalbert.axtext</string>
 	<key>CFBundleInfoDictionaryVersion</key>

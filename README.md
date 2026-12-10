@@ -1,5 +1,7 @@
 # axtext
 
+<img src="assets/app-icon/axtext.png" alt="axtext application icon" width="128" height="128">
+
 axtext is a multi-tab desktop text editor written in Rust with eframe and egui.
 It supports multi-caret editing, regex search and replace, code folding, and syntax highlighting.
 

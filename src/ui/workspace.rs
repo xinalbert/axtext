@@ -686,11 +686,17 @@ fn child_viewport(id: u64) -> ViewportId {
 }
 
 fn viewport(editor: &App) -> ViewportBuilder {
+    static ICON: std::sync::OnceLock<Arc<egui::IconData>> = std::sync::OnceLock::new();
+    let icon = ICON.get_or_init(|| {
+        let png = include_bytes!("../../assets/app-icon/axtext.png");
+        Arc::new(eframe::icon_data::from_png_bytes(png).expect("bundled app icon is a PNG"))
+    });
     let size = editor
         .geometry
         .size
         .unwrap_or([editor.settings.window_width, editor.settings.window_height]);
     let mut builder = ViewportBuilder::default()
+        .with_icon(Arc::clone(icon))
         .with_inner_size([size[0].max(320.0), size[1].max(240.0)])
         .with_min_inner_size([320.0, 240.0])
         .with_maximized(editor.geometry.maximized)
