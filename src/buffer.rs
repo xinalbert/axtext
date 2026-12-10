@@ -117,7 +117,10 @@ pub struct Buffer {
     estimated_bytes: usize,
 }
 
+const FAST_LAYOUT_BYTES: usize = 8 << 20;
 const FAST_LAYOUT_LINES: usize = 100_000;
+const BACKGROUND_SAVE_BYTES: usize = 8 << 20;
+const BACKGROUND_SAVE_LINES: usize = 100_000;
 const FAST_LAYOUT_LINE_BYTES: usize = 4096;
 
 impl Buffer {
@@ -175,7 +178,7 @@ impl Buffer {
             .iter()
             .any(|end| *end != first)
             .then(|| endings.into_iter().collect());
-        let fast_layout = text.len() >= crate::loading::BACKGROUND_BYTES as usize
+        let fast_layout = text.len() >= FAST_LAYOUT_BYTES
             || lines.len() > FAST_LAYOUT_LINES
             || lines.iter().any(|line| line.len() > FAST_LAYOUT_LINE_BYTES);
         let mut b = Self::with_lines(lines);
@@ -1409,11 +1412,14 @@ impl Buffer {
     }
 
     pub fn as_text(&self, settings: &Settings) -> String {
-        self.render_text(
-            &self.format,
-            settings.trim_trailing_white_space_on_save,
-            settings.ensure_newline_at_eof_on_save,
-        )
+        let options = TextOptions {
+            trim: settings.trim_trailing_white_space_on_save,
+            final_newline: settings.ensure_newline_at_eof_on_save,
+        };
+        let parts = text_parts(&self.lines, &self.format, options);
+        let mut text = String::with_capacity(parts.clone().map(str::len).sum());
+        text.extend(parts);
+        text
     }
 
     pub fn draft_snapshot(&self) -> Self {
@@ -1430,50 +1436,11 @@ impl Buffer {
         if self.background_save {
             return true;
         }
-        self.large_document()
+        self.estimated_bytes >= BACKGROUND_SAVE_BYTES || self.lines.len() > BACKGROUND_SAVE_LINES
     }
 
     fn large_document(&self) -> bool {
-        self.estimated_bytes >= crate::loading::BACKGROUND_BYTES as usize
-            || self.lines.len() > FAST_LAYOUT_LINES
-    }
-
-    fn render_text(&self, format: &Format, trim: bool, final_newline: bool) -> String {
-        let body: usize = self.lines.iter().map(|line| {
-            if trim {
-                line.trim_end_matches([' ', '\t']).len()
-            } else {
-                line.len()
-            }
-        }).sum();
-        let separators = format.mixed_endings.as_ref().map_or_else(
-            || format.ending.text().len() * self.lines.len().saturating_sub(1),
-            |endings| endings.iter().map(|ending| ending.text().len()).sum(),
-        );
-        let final_separator = if final_newline {
-            format.ending.text().len()
-        } else {
-            0
-        };
-        let mut s = String::with_capacity(body + separators + final_separator);
-        for (i, l) in self.lines.iter().enumerate() {
-            if i > 0 {
-                let ending = format
-                    .mixed_endings
-                    .as_ref()
-                    .map_or(format.ending, |endings| endings[i - 1]);
-                s.push_str(ending.text());
-            }
-            s.push_str(if trim {
-                l.trim_end_matches([' ', '\t'])
-            } else {
-                l
-            });
-        }
-        if final_newline && !s.ends_with(['\r', '\n']) {
-            s.push_str(format.ending.text());
-        }
-        s
+        self.estimated_bytes >= FAST_LAYOUT_BYTES || self.lines.len() > FAST_LAYOUT_LINES
     }
 
     pub fn prepare_save(
@@ -1483,12 +1450,14 @@ impl Buffer {
         expected: Option<&FileStamp>,
     ) -> std::io::Result<SaveResult> {
         let rules = crate::editorconfig::Rules::for_path(path);
-        let trim = rules
-            .trim
-            .unwrap_or(settings.trim_trailing_white_space_on_save);
-        let final_newline = rules
-            .final_newline
-            .unwrap_or(settings.ensure_newline_at_eof_on_save);
+        let options = TextOptions {
+            trim: rules
+                .trim
+                .unwrap_or(settings.trim_trailing_white_space_on_save),
+            final_newline: rules
+                .final_newline
+                .unwrap_or(settings.ensure_newline_at_eof_on_save),
+        };
         let mut format = self.format.clone();
         let project_encoding = rules.encoding.filter(|_| !format.encoding_override);
         let encoding_conflict = project_encoding
@@ -1501,19 +1470,42 @@ impl Buffer {
             format.ending = ending;
             format.mixed_endings = None;
         }
-        let text = self.render_text(&format, trim, final_newline);
-        let transformed = (trim || final_newline)
-            .then(|| split_lines(&text))
-            .filter(|(lines, _)| *lines != self.lines);
-        let lines = transformed.map(|(lines, endings)| {
-            if format.mixed_endings.is_some() {
-                format.mixed_endings = Some(endings.into_iter().collect());
+        let mut changed = None;
+        if options.trim {
+            for (index, line) in self.lines.iter().enumerate() {
+                let trimmed = options.trimmed(line);
+                if trimmed.len() != line.len() {
+                    changed
+                        .get_or_insert_with(|| self.lines.clone())
+                        .set(index, Arc::from(trimmed));
+                }
             }
-            (lines, text.len())
-        });
+        }
+        if options.append_newline(&self.lines) {
+            changed
+                .get_or_insert_with(|| self.lines.clone())
+                .push_back(Arc::from(""));
+            if let Some(endings) = &mut format.mixed_endings {
+                endings.push_back(format.ending);
+            }
+        }
+        if options.trim || options.final_newline {
+            coalesce_adjacent_cr_lf(&self.lines, &mut changed, &mut format);
+        }
         let stamp = file_io::atomic_write(path, expected, |writer| {
-            file_io::encode(&text, &format, writer)
+            let parts = text_parts(
+                changed.as_ref().unwrap_or(&self.lines),
+                &format,
+                TextOptions::default(),
+            );
+            file_io::encode_parts(parts, &format, writer)
         })?;
+        let lines = changed.map(|lines| {
+            let length = text_parts(&lines, &format, TextOptions::default())
+                .map(str::len)
+                .sum();
+            (lines, length)
+        });
         Ok(SaveResult {
             stamp,
             lines,
@@ -1564,6 +1556,80 @@ impl Buffer {
         let result = self.prepare_save(path, settings, expected)?;
         self.commit_save(path, result, now_ms);
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct TextOptions {
+    trim: bool,
+    final_newline: bool,
+}
+
+impl TextOptions {
+    fn trimmed(self, line: &str) -> &str {
+        if self.trim {
+            line.trim_end_matches([' ', '\t'])
+        } else {
+            line
+        }
+    }
+
+    fn append_newline(self, lines: &Lines) -> bool {
+        self.final_newline
+            && (lines.len() == 1
+                || lines
+                    .back()
+                    .is_some_and(|line| !self.trimmed(line).is_empty()))
+    }
+}
+
+fn text_parts<'a>(
+    lines: &'a Lines,
+    format: &'a Format,
+    options: TextOptions,
+) -> impl Iterator<Item = &'a str> + Clone {
+    let final_ending = options
+        .append_newline(lines)
+        .then_some(format.ending.text());
+    lines
+        .iter()
+        .enumerate()
+        .flat_map(move |(index, line)| {
+            let separator = if index == 0 {
+                ""
+            } else {
+                format
+                    .mixed_endings
+                    .as_ref()
+                    .map_or(format.ending, |endings| endings[index - 1])
+                    .text()
+            };
+            [separator, options.trimmed(line)]
+        })
+        .chain(final_ending)
+}
+
+// A CR followed by an LF through an empty row is one separator on disk.
+fn coalesce_adjacent_cr_lf(original: &Lines, changed: &mut Option<Lines>, format: &mut Format) {
+    let Some(endings) = &mut format.mixed_endings else {
+        return;
+    };
+    let lines = changed.as_ref().unwrap_or(original);
+    let indices: Vec<_> = endings
+        .iter()
+        .zip(endings.iter().skip(1))
+        .enumerate()
+        .filter_map(|(index, (&before, &after))| {
+            (before == LineEnding::Cr && after == LineEnding::Lf && lines[index + 1].is_empty())
+                .then_some(index)
+        })
+        .collect();
+    for index in indices.into_iter().rev() {
+        changed
+            .get_or_insert_with(|| original.clone())
+            .remove(index + 1);
+        endings.set(index, LineEnding::CrLf);
+        endings.remove(index + 1);
     }
 }
 
@@ -1970,6 +2036,32 @@ mod tests {
                 .unwrap();
             assert_eq!(std::fs::read(&target).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn streaming_save_keeps_mixed_endings_and_updates_only_changed_rows() {
+        let settings = Settings {
+            trim_trailing_white_space_on_save: true,
+            ensure_newline_at_eof_on_save: true,
+            ..Settings::default()
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stream.txt");
+        let long_row = "𠀀".repeat(8193);
+        let mut buffer = buf(&format!("{long_row}\r \nlast  "));
+        let original = buffer.lines()[0].clone();
+        let before = buffer.as_text(&Settings::default());
+        buffer.set_encoding(Encoding::Gb18030, 0.0);
+        buffer.write_to(&path, &settings, None, 1.0).unwrap();
+        assert!(Arc::ptr_eq(&original, &buffer.lines()[0]));
+        let reloaded = Buffer::open(&path, &settings, Some(Encoding::Gb18030)).unwrap();
+        assert_eq!(buffer.lines(), reloaded.lines());
+        assert_eq!(
+            buffer.as_text(&Settings::default()),
+            format!("{long_row}\r\nlast\r")
+        );
+        buffer.undo(2.0);
+        assert_eq!(buffer.as_text(&Settings::default()), before);
     }
 
     #[test]

@@ -220,47 +220,67 @@ fn decode_bytes(bytes: &[u8], encoding: Encoding) -> io::Result<Cow<'_, str>> {
 }
 
 pub fn encode(text: &str, format: &Format, writer: &mut impl Write) -> io::Result<()> {
+    encode_parts(std::iter::once(text), format, writer)
+}
+
+pub(crate) fn encode_parts<'a>(
+    parts: impl IntoIterator<Item = &'a str>,
+    format: &Format,
+    writer: &mut impl Write,
+) -> io::Result<()> {
+    let mut writer = io::BufWriter::with_capacity(64 * 1024, writer);
+    let encoding = format.encoding;
     if format.bom {
-        writer.write_all(format.encoding.bom())?;
+        writer.write_all(encoding.bom())?;
     }
-    match format.encoding {
-        Encoding::Utf8 | Encoding::Utf8Bom => writer.write_all(text.as_bytes()),
+    let unmappable = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("some text cannot be encoded as {}", encoding.label()),
+        )
+    };
+    match encoding {
+        Encoding::Utf8 | Encoding::Utf8Bom => {
+            for text in parts {
+                writer.write_all(text.as_bytes())?;
+            }
+        }
         Encoding::Utf16Le | Encoding::Utf16Be => {
-            let mut writer = io::BufWriter::new(writer);
-            for unit in text.encode_utf16() {
-                let bytes = if format.encoding == Encoding::Utf16Le {
+            for unit in parts.into_iter().flat_map(str::encode_utf16) {
+                let bytes = if encoding == Encoding::Utf16Le {
                     unit.to_le_bytes()
                 } else {
                     unit.to_be_bytes()
                 };
                 writer.write_all(&bytes)?;
             }
-            writer.flush()
         }
         Encoding::Latin1 => {
-            let mut writer = io::BufWriter::new(writer);
-            for character in text.chars() {
-                let byte = u8::try_from(character).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "some text cannot be encoded as ISO-8859-1",
-                    )
-                })?;
+            for character in parts.into_iter().flat_map(str::chars) {
+                let byte = u8::try_from(character).map_err(|_| unmappable())?;
                 writer.write_all(&[byte])?;
             }
-            writer.flush()
         }
         legacy => {
-            let (data, _, unmappable) = legacy.legacy_codec().expect("legacy codec").encode(text);
-            if unmappable {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("some text cannot be encoded as {}", legacy.label()),
-                ));
+            use encoding_rs::EncoderResult;
+            let mut encoder = legacy.legacy_codec().expect("legacy codec").new_encoder();
+            let mut buffer = [0; 8192];
+            let chunks = parts.into_iter().map(|text| (text, false));
+            for (mut text, last) in chunks.chain(std::iter::once(("", true))) {
+                loop {
+                    let (result, read, written) =
+                        encoder.encode_from_utf8_without_replacement(text, &mut buffer, last);
+                    writer.write_all(&buffer[..written])?;
+                    match result {
+                        EncoderResult::InputEmpty => break,
+                        EncoderResult::OutputFull => text = &text[read..],
+                        EncoderResult::Unmappable(_) => return Err(unmappable()),
+                    }
+                }
             }
-            writer.write_all(&data)
         }
     }
+    writer.flush()
 }
 
 pub fn create_parent(path: &Path) -> io::Result<()> {
