@@ -196,6 +196,10 @@ status-spaces = Spaces: { $count }
 status-tabs = Tabs: { $count }
 status-position = Ln { $line }, Col { $column }
 status-selections = { $count } selections
+status-selected-chars = { $count ->
+    [one] 1 char selected
+   *[other] { $count } chars selected
+    }
 status-page = MiB { $page } / { $total }
 status-mixed-endings = Mixed
 previous = Previous

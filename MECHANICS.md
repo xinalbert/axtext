@@ -91,6 +91,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Sidebar toggle | A 24-point icon at the far left of the full-width bottom status bar, before Git and status messages. Active tint reflects sidebar visibility; the tooltip says Show/Hide Sidebar. It reuses the menu command and persists the user preference, including in empty windows. The tab bar contains no sidebar toggle. Settings retains its separate pane layout. | `sidebar_toggle` and `status_bar` in `src/view.rs` |
 | Sidebar width (axtext) | Initial width is 240 egui points. Drag the right edge to resize between 120 and 480 points, capped at 60% of the window width. | Estimated axtext layout values in `src/theme.rs` and `src/view/sidebar.rs` |
 | Status bar placement (axtext) | Spans the window below the sidebar and editor. | `src/view.rs` |
+| Selection character count | Appears beside the line and column button for a nonempty selection. The total across all selections counts Unicode scalar values and one character per document line break. | `src/buffer.rs` and `src/view.rs` |
 | Status bar content margin | `[8, 0, 8, 0]` | `Default.sublime-theme:2411` |
 | Panel row padding | `[16, 2, 4, 2]` | `Default.sublime-theme:226` |
 | Overlay / quick-panel row padding | `[6, 4, 6, 4]` | `Default.sublime-theme:1286` |

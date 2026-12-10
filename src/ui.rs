@@ -157,6 +157,7 @@ pub struct Tab {
     document_generation: u64,
     fold_revision: u64,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
+    selection_count: Option<(u64, Vec<Region>, usize)>,
     recovery: Option<Arc<Mutex<Option<session::Recovery>>>>,
     draft_id: Option<String>,
     recovered_revision: Option<u64>,
@@ -183,6 +184,7 @@ impl Tab {
             document_generation: 0,
             fold_revision: 0,
             bracket_cache: None,
+            selection_count: None,
             recovery: None,
             draft_id: None,
             recovered_revision: None,
@@ -244,6 +246,7 @@ impl Tab {
         self.folds.clear();
         self.fold_revision = self.buf.revision();
         self.bracket_cache = None;
+        self.selection_count = None;
         self.outline = Default::default();
         self.external_change = false;
     }
@@ -290,6 +293,19 @@ impl Tab {
         let pair = crate::code::bracket_pair(&self.buf, key.2);
         self.bracket_cache = Some((key.0, key.1, key.2, pair));
         pair
+    }
+
+    pub(crate) fn selected_char_count(&mut self) -> usize {
+        let revision = self.buf.revision();
+        let regions = self.buf.regions();
+        if let Some((cached_revision, cached_regions, count)) = &self.selection_count {
+            if *cached_revision == revision && cached_regions == regions {
+                return *count;
+            }
+        }
+        let count = self.buf.selected_char_count();
+        self.selection_count = (count > 0).then(|| (revision, regions.to_vec(), count));
+        count
     }
 
     fn clear_recovery(&mut self) {

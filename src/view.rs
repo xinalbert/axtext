@@ -397,9 +397,12 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let tab_info;
     let page_info;
     let selection_info;
+    let selected_chars;
     if app.source_control.diff_active {
         right.push(StatusItem::text(&diff_read_only));
-    } else if let Some(buffer) = app.buf() {
+    } else if let Some(tab) = app.tabs.get_mut(app.cur) {
+        let count = tab.selected_char_count();
+        let buffer = &tab.buf;
         let head = buffer.head();
         if buffer.regions().len() > 1 {
             selection_info = locale.with(
@@ -424,10 +427,10 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         if buffer.dirty {
             right.push(StatusItem::text("●").color(pal.caret));
         }
-        if app.tabs[app.cur].is_read_only() {
+        if tab.is_read_only() {
             right.push(StatusItem::text(&read_only));
         }
-        if let Some(page) = app.tabs[app.cur].page {
+        if let Some(page) = tab.page {
             page_info = locale.with(
                 "status-page",
                 [
@@ -443,7 +446,7 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         right.extend([
             StatusItem::button(
-                app.tabs[app.cur].grammar_scope(&app.grammars)
+                tab.grammar_scope(&app.grammars)
                     .map_or(plain.as_ref(), |scope| app.grammars.name(Some(scope))),
                 Action::Syntax,
             ),
@@ -457,8 +460,12 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 Action::Ending,
             ),
             StatusItem::button(buffer.format.encoding.label(), Action::Encoding),
-            StatusItem::button(&tab_info.1, Action::Line),
         ]);
+        if count > 0 {
+            selected_chars = locale.with("status-selected-chars", [("count", count.into())]);
+            right.push(StatusItem::text(&selected_chars));
+        }
+        right.push(StatusItem::button(&tab_info.1, Action::Line));
     }
 
     let style = StatusBarStyle {

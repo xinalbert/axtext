@@ -259,6 +259,13 @@
    "source": "src/view.rs"
   },
   {
+   "name": "selection character count",
+   "group": "layout",
+   "value": "Total across nonempty selections, beside the line and column button",
+   "notes": "Counts Unicode scalar values and one character per document line break.",
+   "source": "src/buffer.rs and src/view.rs"
+  },
+  {
    "name": "status bar content margin",
    "group": "layout",
    "value": "8, 0, 8, 0",

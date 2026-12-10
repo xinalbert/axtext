@@ -483,6 +483,28 @@ impl Buffer {
             + byte_at_col(self.line_text(range.end.line), range.end.col)
     }
 
+    /// Count selected Unicode scalar values, including one character per line break.
+    pub(crate) fn selected_char_count(&self) -> usize {
+        self.regions
+            .iter()
+            .map(|region| {
+                let range = region.range();
+                let (start, end) = (range.start, range.end);
+                if start.line == end.line {
+                    return end.col - start.col;
+                }
+                let middle: usize = self
+                    .lines
+                    .focus()
+                    .narrow(start.line + 1..end.line)
+                    .into_iter()
+                    .map(|line| line.chars().count())
+                    .sum();
+                self.line_len(start.line) - start.col + middle + end.col + end.line - start.line
+            })
+            .sum()
+    }
+
     /// Copy all nonempty selections in document order, separated by newlines.
     pub fn selection_text(&self) -> String {
         let selections = self.regions.iter().filter(|region| !region.is_empty());
@@ -1674,6 +1696,23 @@ mod tests {
     fn buf(text: &str) -> Buffer {
         let s = Settings::default();
         Buffer::from_text(text, &s)
+    }
+
+    #[test]
+    fn selected_char_count_sums_regions_and_document_line_breaks() {
+        let mut buffer = buf("a全🙂\r\n\tＢ\n\nxyz");
+        buffer.set_regions(vec![
+            Region::sel(Pt::new(0, 3), Pt::new(0, 1)),
+            Region::sel(Pt::new(1, 1), Pt::new(3, 1)),
+            Region::caret(Pt::new(3, 2)),
+        ]);
+        assert_eq!(buffer.selected_char_count(), 6);
+        buffer.set_regions(vec![Region::sel(Pt::new(0, 3), Pt::new(1, 0))]);
+        assert_eq!(buffer.selected_char_count(), 1);
+        buffer.select_all();
+        assert_eq!(buffer.selected_char_count(), 11);
+        buffer.set_single_caret(Pt::new(3, 0));
+        assert_eq!(buffer.selected_char_count(), 0);
     }
 
     #[test]
