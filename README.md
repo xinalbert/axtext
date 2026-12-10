@@ -403,14 +403,15 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | File | Role |
 | --- | --- |
 | `src/main.rs` | CLI parsing, window setup and screenshot mode |
-| `src/ui.rs` | Per-window editor state, input and focus |
+| [`src/ui.rs`](src/ui.rs), [`ui/input.rs`](src/ui/input.rs), [`ui/keys.rs`](src/ui/keys.rs) | Window state and frame callbacks, ordered input and focus, keyboard shortcuts |
+| [`src/ui/tab.rs`](src/ui/tab.rs) | Document identity, tab order, layout caches and recovery drafts |
 | [`src/ui/workspace.rs`](src/ui/workspace.rs) | Native windows, tab transfers and workspace lifecycle |
 | `src/ui/split.rs` and `src/ui/settings_page.rs` | Split pane state and the settings documents |
-| `src/view.rs` | Editor and panel layout |
+| [`src/view.rs`](src/view.rs), [`src/view/`](src/view/) | Window layout, editor panes, tab and status bars, panels and dialogs |
 | `src/menu.rs` and `src/menu/macos.rs` | Menu commands and macOS AppKit integration |
 | `src/i18n.rs` and `locales/` | Interface language resolution and Fluent resources |
-| `src/buffer.rs` | Text model, multi-caret edits and undo |
-| `src/cmd.rs` and `src/commands.rs` | Command and input types, dispatch, navigation, and find/replace |
+| [`src/buffer.rs`](src/buffer.rs), [`buffer/persistence.rs`](src/buffer/persistence.rs) | Text model, multi-caret edits and undo, document loading and save state |
+| [`src/cmd.rs`](src/cmd.rs), [`src/commands.rs`](src/commands.rs), [`src/commands/`](src/commands/) | Command and input types, dispatch, navigation, find/replace and palette actions |
 | `src/ui/directories.rs` | Project folder enumeration for quick open and the sidebar |
 | [`src/ui/files.rs`](src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |
 | `src/file_io.rs`, `src/loading.rs` and `src/editorconfig.rs` | File format preservation, atomic writes, background opening and EditorConfig rules |

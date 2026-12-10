@@ -112,7 +112,7 @@
    "name": "invisible characters",
    "group": "editing",
    "value": {"draw_white_space": "none", "modes": ["none", "selection", "boundary", "trailing", "all"], "show_spaces": true, "show_tabs": true, "show_unicode_whitespace": true, "show_line_endings": false, "line_ending_style": "symbol", "show_control_characters": true, "control_character_style": "name", "whitespace_color": null, "trailing_whitespace_color": null, "control_character_color": null},
-   "source": "src/prefs/invisibles.rs, src/paint/invisibles.rs, src/view/invisibles.rs and data/Preferences.default.jsonc",
+   "source": "src/prefs/invisibles.rs, src/paint/invisibles.rs, src/view/editor/invisibles.rs and data/Preferences.default.jsonc",
    "notes": "Boundary hides single spaces between words. Legacy tracking means selection. Line endings independently show return-arrow symbols or actual LF/CRLF/CR names, including mixed separators; no extra marker for soft wraps or EOF. Controls expand to names or U+ codepoint labels with original/display column mapping, preserving buffer, clipboard and saved bytes. C0/C1, ZWSP, embedded BOM, SHY, WJ and bidi formatting are covered; ZWJ/ZWNJ, combining marks and variation selectors keep shaping. Colors accept hex with optional alpha; null follows the theme. Mode picker and toggles in native/window menus and palette save single-key overrides. File configuration changes load at restart."
   },
   {
@@ -120,13 +120,13 @@
    "group": "editing",
    "value": {"invisible_character_visibility": {}},
    "notes": "Settings checkboxes record explicit show or hide overrides per character or line ending. Explicit show applies throughout the document. Unspecified entries use the whitespace mode and category switches.",
-   "source": "data/Preferences.ui.json, src/prefs/invisibles.rs, src/paint/invisibles.rs and src/view/invisibles.rs"
+   "source": "data/Preferences.ui.json, src/prefs/invisibles.rs, src/paint/invisibles.rs and src/view/editor/invisibles.rs"
   },
   {
    "name": "column selection",
    "group": "editing",
    "value": {"add_caret": "Alt/Option+click", "rectangle": ["Alt/Option+drag", "Alt+Shift+drag"], "drag_threshold_points": 3, "collapse": "Escape"},
-   "source": "src/ui/selection.rs, src/paint/selection.rs, src/buffer.rs and src/view.rs",
+   "source": "src/ui/selection.rs, src/paint/selection.rs, src/buffer.rs and src/view/editor/selection.rs",
    "notes": "Uses actual glyph geometry and grapheme-safe endpoints, with one region per screen row. Tab expansion, wrapping, folded-line exclusion, font zoom and horizontal scroll follow layout. Short lines clamp to EOL without virtual spaces. Vertical edge drag scrolls the active pane; offscreen rows are measured on demand. Status displays multiple region counts. Explicit selection changes break typing undo groups. Clipboard behavior remains document-order nonempty selections joined by newlines on copy, and the complete clipboard text at every caret on paste."
   },
   {
@@ -145,14 +145,14 @@
    "name": "macOS window controls",
    "group": "layout",
    "value": "AppKit buttons centered in the tab bar of each editor window with a measured leading inset, removed in fullscreen",
-   "source": "src/ui/workspace.rs, src/ui/macos_window.rs and src/view.rs"
+   "source": "src/ui/workspace.rs, src/ui/macos_window.rs and src/view/tabs.rs"
   },
   {
    "name": "macOS window drag area minimum width",
    "group": "layout",
    "value": 64,
    "unit": "egui points",
-   "source": "TITLE_DRAG_WIDTH in src/theme.rs, src/view.rs and src/ui/macos_window.rs",
+   "source": "TITLE_DRAG_WIDTH in src/theme.rs, src/view/tabs.rs and src/ui/macos_window.rs",
    "notes": "Window dragging starts explicitly in blank tab-bar space. An additional fixed 32 egui point gap (TITLE_LEADING_DRAG_WIDTH) separates the measured traffic-light area from the first tab and stays outside the tab scrolling and clipping region. Both reservations are removed in fullscreen. Tab gestures remain with egui even when they cross blank space; drag within the bar to reorder or outside it to detach."
   },
   {
@@ -180,33 +180,33 @@
    "name": "platform document navigation",
    "group": "behavior",
    "value": {"paragraph_macos": "Option+Up/Down", "paragraph_windows_linux": "Ctrl+Up/Down", "page_macos": "scroll by the viewport height", "page_windows_linux": "move the caret by the viewport height", "swap_line_macos": "Ctrl+Cmd+Up/Down", "swap_line_windows_linux": "Alt+Shift+Up/Down"},
-   "source": "src/ui/keys.rs, src/ui.rs and src/commands.rs",
+   "source": "src/ui/keys.rs and src/commands/navigation.rs",
    "notes": "A logical line is a paragraph. Windows Ctrl+Down goes to the next start. Linux Ctrl+Down goes to the current or next end. Windows Ctrl+Right goes to the next word start. Shift+Page Up/Down extends the selection on all three platforms."
   },
   {
    "name": "editor Tab focus",
    "group": "behavior",
    "value": "Tab indents and Shift+Tab outdents while keeping focus in the editor. In the Replace panel they move between the input fields.",
-   "source": "src/ui.rs and src/view.rs"
+   "source": "src/ui/keys.rs and src/view/panels.rs"
   },
   {
    "name": "close files",
    "group": "behavior",
    "value": "Close File and Close All Files resolve unsaved documents through save, discard or cancel. Closing or detaching the last tab leaves an empty window without an automatic Untitled tab. Empty windows can create/open files or edit settings and persist through Workspace restoration.",
-   "source": "src/ui/files.rs, src/cmd.rs, src/ui.rs and src/ui/workspace/persistence.rs",
+   "source": "src/ui/files.rs, src/cmd.rs, src/ui/tab.rs and src/ui/workspace/persistence.rs",
    "notes": "Close All Files uses Option+Cmd+W on macOS and Ctrl+Alt+W on Windows/Linux."
   },
   {
    "name": "tab list scrolling",
    "group": "layout",
    "value": "Hover the tab list and scroll vertically with a mouse wheel or horizontally with a trackpad to reveal overflowing tabs. The active tab and tab order remain unchanged. Direction mapping is scoped to the tab list.",
-   "source": "tab_bar in src/view.rs"
+   "source": "tab_bar in src/view/tabs.rs"
   },
   {
    "name": "tab and sidebar appearance",
    "group": "layout",
    "value": "Tabs fill the 34-point bar height with no top inset. Use rounded top corners and the editor background for the active tab. In the sidebar tree, open files use a subtle background and the active file uses a stronger one. Keyboard focus uses an accent outline.",
-   "source": "src/view.rs, src/view/sidebar.rs and axeguiponent::TabBar::connected"
+   "source": "src/view/tabs.rs, src/view/sidebar.rs and axeguiponent::TabBar::connected"
   },
   {
    "name": "tab inner margin",
@@ -263,14 +263,14 @@
    "group": "layout",
    "value": "Full window width below the sidebar and editor",
    "notes": "The first item is a 24-point sidebar toggle icon, before Git and status messages. Its state and Show/Hide tooltip follow sidebar visibility; clicks reuse the menu command and persist side_bar_visible. Available in empty windows; no sidebar button remains in the tab bar. Settings keeps its separate pane layout.",
-   "source": "src/view.rs"
+   "source": "src/view/status.rs"
   },
   {
    "name": "selection character count",
    "group": "layout",
    "value": "Total across nonempty selections, beside the line and column button",
    "notes": "Counts Unicode scalar values and one character per document line break.",
-   "source": "src/buffer.rs and src/view.rs"
+   "source": "src/buffer.rs and src/view/status.rs"
   },
   {
    "name": "status bar content margin",
@@ -328,7 +328,7 @@
    "group": "layout",
    "value": 10,
    "unit": "logical points",
-   "source": "src/view.rs editor"
+   "source": "src/view/editor.rs scrollbar"
   },
   {
    "name": "window size",
@@ -389,7 +389,7 @@
    "name": "selection outline",
    "group": "colors",
    "value": {"width_points": 1.0, "max_corner_radius_points": 3.0, "dark": "#657585", "light": "#92abc4", "inactive_border_weight": 0.5},
-   "source": "Estimated from the supplied Sublime Text screenshot and implemented in src/view/selection.rs and src/theme.rs",
+   "source": "Estimated from the supplied Sublime Text screenshot and implemented in src/view/editor/selection.rs and src/theme.rs",
    "notes": "Adjoining visual rows of a text range share an outline. A selected line ending adds one glyph advance even on an empty line. Detached regions have separate outlines. Search matches use their own fill."
   },
   {
@@ -499,7 +499,7 @@
    "name": "status bar background",
    "group": "colors",
    "value": "Same as panel background in both themes",
-   "source": "status_bar in src/view.rs"
+   "source": "status_bar in src/view/status.rs"
   },
   {
    "name": "overlay background",
@@ -554,7 +554,7 @@
    "name": "fallback encoding",
    "group": "editing",
    "value": "UTF-8",
-   "source": "src/file_io.rs, src/buffer.rs and src/prefs.rs",
+   "source": "src/file_io.rs, src/buffer/persistence.rs and src/prefs.rs",
    "notes": "Automatic open checks for a Unicode BOM, then valid UTF-8 before using the fallback for regular documents. GBK, GB18030, Big5, Shift_JIS, EUC-KR, Windows-1252, ISO-8859-1 and BOM-less UTF-16 can be chosen explicitly. Saving an opened file preserves its encoding and BOM until explicit conversion. The destination's EditorConfig charset supplies the first-save default for new untitled files."
   },
   {
@@ -567,7 +567,7 @@
    "name": "typing assistance",
    "group": "editing",
    "value": {"auto_close_brackets": true, "auto_close_quotes": true, "auto_surround": true, "auto_delete_pairs": true, "auto_indent": true, "closing_indent_scan_lines": 512},
-   "source": "data/Preferences.default.jsonc, src/buffer/typing.rs, src/code.rs, src/syntax.rs and src/ui.rs",
+   "source": "data/Preferences.default.jsonc, src/buffer/typing.rs, src/code.rs, src/syntax.rs and src/commands.rs",
    "notes": "Lexical language modes drive brackets, quotes, Python triples, Rust raw strings and conservative character-literal contexts. Matching closers skip without text changes. Surround retains selection direction; Backspace removes empty pairs. Empty brackets expand on Enter; code block markers increase indentation while ignoring comments/literals. Closing brackets can align to their opener. Manual syntax selection updates the editing mode. Plain Text and simplified layout type literally while optionally continuing base indentation. Paste and IME commits remain literal. Structural edits keep separate undo steps. Completion is lexical, without LSP suggestions, import insertion or HTML closing tags."
   },
   {
@@ -649,7 +649,7 @@
    "name": "save",
    "group": "files",
    "value": "atomic replacement",
-   "source": "src/file_io.rs and src/commands.rs",
+   "source": "src/ui/files.rs, src/buffer/persistence.rs and src/file_io.rs",
    "notes": "The first save of an untitled file and Save As open the system save dialog. Large buffers save in the background. Disk changes and existing Save As destinations require confirmation."
   },
   {
@@ -678,7 +678,7 @@
    "name": "document memory",
    "group": "files",
    "value": "shared immutable rows and persistent undo metadata",
-   "source": "src/buffer.rs, src/file_io.rs and src/search.rs",
+   "source": "src/buffer.rs, src/buffer/persistence.rs, src/file_io.rs and src/search.rs",
    "notes": "Parsed documents share at most 512 distinct repeated rows of up to 64 UTF-8 bytes. UTF-8 decoding borrows the read buffer. Single-line literal searches scan the stored rows directly. Cross-line searches and regular expressions use contiguous text. File saves stream encoded rows into a temporary file."
   },
   {

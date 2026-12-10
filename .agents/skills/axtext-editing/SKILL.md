@@ -7,7 +7,8 @@ description: Implement or debug axtext editing behavior, including multi-caret e
 
 ## Trace the input path
 
-- Start in `src/ui.rs` for keyboard and pointer events and focus routing.
+- Start in `src/ui/input.rs` for event order and focus, `src/ui/keys.rs` for
+  shortcuts, and `src/ui/selection.rs` for pointer gestures.
   Follow `Cmd` or `Intent` in `src/cmd.rs` to the dispatch in
   `src/commands.rs`. Keep find, replace, palette and prompt fields able to
   consume their own text and navigation input.

@@ -33,6 +33,17 @@ Use `--offline` for a warmed Cargo cache. For a targeted buffer check, pass
 - Make formatting changes local to the edited code so behavior changes are easy
   to review.
 
+## Source boundaries
+
+- Keep window frame orchestration in `ui.rs`. Apply input events in order through
+  `ui/input.rs`, and route shortcuts and menus through `commands.rs`.
+- Keep text mutations, selection normalization, revision increments and undo in
+  `Buffer`. Use `ui/tab.rs` for tab identity, document replacement and recovery.
+- Keep asynchronous file operations and confirmations in `ui/files.rs`.
+  Check document versions before applying asynchronous results.
+- Compose panels in `view.rs` and keep individual widgets in `view/`. Use
+  `paint::Doc` for text layout and buffer-to-screen coordinate mapping.
+
 ## Project skills
 
 | Skill | Use for |
