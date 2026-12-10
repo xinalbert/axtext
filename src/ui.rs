@@ -2849,6 +2849,45 @@ mod component_tests {
     }
 
     #[test]
+    fn macos_direct_ime_commits_reach_the_focused_text_target() {
+        let ctx = Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        let direct_commit = |text: &str| {
+            vec![
+                Event::Ime(egui::ImeEvent::Preedit {
+                    text: text.into(),
+                    active_range_chars: Some(0..0),
+                }),
+                Event::Ime(egui::ImeEvent::Preedit {
+                    text: String::new(),
+                    active_range_chars: None,
+                }),
+                Event::Ime(egui::ImeEvent::Commit(text.into())),
+            ]
+        };
+
+        frame(&mut app, &ctx, vec![Event::Text("prefix".into())]);
+        for punctuation in ["，", "。"] {
+            frame(&mut app, &ctx, direct_commit(punctuation));
+        }
+        assert_eq!(app.buf().unwrap().line_text(0), "prefix，。");
+        app.run(Cmd::Undo, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(0), "prefix，");
+        app.run(Cmd::Redo, &ctx);
+        assert_eq!(app.buf().unwrap().line_text(0), "prefix，。");
+
+        app.run(Cmd::Find, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        for punctuation in ["，", "。"] {
+            frame(&mut app, &ctx, direct_commit(punctuation));
+        }
+        assert_eq!(app.find_text, "，。");
+        assert_eq!(app.buf().unwrap().line_text(0), "prefix，。");
+    }
+
+    #[test]
     fn composition_does_not_follow_the_user_to_another_tab() {
         let ctx = Context::default();
         let mut app = App::new(Settings::default(), &[], None, None);
