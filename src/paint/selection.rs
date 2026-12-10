@@ -1,7 +1,7 @@
 //! Rectangle hit testing against visible rows and on-demand offscreen layouts.
 
 use super::{
-    column_at, glyph_width, line_slice, style_job_text, wrap_setting, Cell, Doc, MAX_GLYPHS,
+    column_at, glyph_width, line_slice_bytes, style_job_text, wrap_setting, Cell, Doc, MAX_GLYPHS,
 };
 use crate::buffer::{Buffer, Pt, Region};
 use crate::theme::Palette;
@@ -56,11 +56,12 @@ impl Doc {
                 } else {
                     0
                 };
-                let display = if long {
-                    line_slice(text, column, MAX_GLYPHS)
+                let bytes = if long {
+                    line_slice_bytes(text, column, MAX_GLYPHS)
                 } else {
-                    text
+                    0..text.len()
                 };
+                let display = &text[bytes.clone()];
                 let mut job = style_job_text(
                     display,
                     &[],
@@ -77,8 +78,8 @@ impl Doc {
                     column,
                     columns,
                     len: display.chars().count(),
-                    reaches_line_end: display.as_bytes().as_ptr_range().end
-                        == text.as_bytes().as_ptr_range().end,
+                    reaches_line_end: bytes.end == text.len(),
+                    bytes,
                     pending_highlight: false,
                 };
                 &measured

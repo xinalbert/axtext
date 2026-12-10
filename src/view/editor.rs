@@ -10,7 +10,10 @@ use crate::paint;
 use crate::prefs::Settings;
 use crate::theme::{self, Palette};
 use crate::ui::{App, Tab, GUTTER_PAD, MINIMAP_W, TEXT_PAD};
-use egui::{pos2, Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{
+    pos2, Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, Vec2,
+};
 
 /// A find hit as the two columns it covers on one line.
 type Hit = (std::ops::Range<Pt>, bool);
@@ -29,6 +32,7 @@ struct Geo {
     regions: Vec<Region>,
     brackets: Option<[Pt; 2]>,
     focused: bool,
+    show_occurrences: bool,
     caret: Color32,
     /// Text the input method is composing right now (shown at the caret).
     preedit: String,
@@ -313,6 +317,7 @@ fn editor_pane(
         regions: tab.buf.regions().to_vec(),
         brackets: tab.brackets(),
         focused,
+        show_occurrences: active && !find_on,
         caret,
         preedit: if active { app.preedit.clone() } else { String::new() },
     };
@@ -510,6 +515,12 @@ fn paint_text(
     }
 
     selection::show(&painter, tab, g, lines, left, top_for, pal);
+    let occurrences = if g.show_occurrences {
+        selection::Occurrences::new(document)
+    } else {
+        None
+    };
+    let occurrence_stroke = Stroke::new(theme::SELECTION_BORDER_WIDTH, pal.selection_match_border);
     let guides = !document.fast_layout && settings.indent_guides_enabled();
     let guide_stroke = Stroke::new(
         settings.indent_guide_width,
@@ -566,6 +577,27 @@ fn paint_text(
             } else {
                 for rect in paint::range_rects(galley, bound(first), bound(last)) {
                     painter.rect_filled(rect.translate(coords), 0.0, color);
+                }
+            }
+        }
+        if let Some(occurrences) = &occurrences {
+            for range in occurrences.columns(
+                document.line_text(line),
+                line,
+                tab.doc.visible_bytes(line),
+                columns.start,
+            ) {
+                for rect in paint::range_rects(galley, bound(range.start), bound(range.end)) {
+                    let rect = rect.translate(coords);
+                    if painter.clip_rect().intersects(rect) {
+                        let inset = (rect.height() * 0.1).min(1.0);
+                        painter.rect_stroke(
+                            rect.shrink2(Vec2::new(0.0, inset)),
+                            2.0,
+                            occurrence_stroke,
+                            StrokeKind::Inside,
+                        );
+                    }
                 }
             }
         }

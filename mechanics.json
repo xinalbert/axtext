@@ -393,6 +393,13 @@
    "notes": "Adjoining visual rows of a text range share an outline. A selected line ending adds one glyph advance even on an empty line. Detached regions have separate outlines. Search matches use their own fill."
   },
   {
+   "name": "selection matches",
+   "group": "editing",
+   "value": {"width_points": 1.0, "corner_radius_points": 2.0, "dark": "#8298ad", "light": "#5d768f", "fill": "transparent"},
+   "source": "src/view/editor.rs, src/view/editor/selection.rs and src/theme.rs",
+   "notes": "A single selection containing non-whitespace text on one logical line outlines other exact, case-sensitive occurrences in the active editor pane. Visible matches follow wrapping and clipping. An open Find or Replace panel with a query takes priority."
+  },
+  {
    "name": "settings editor",
    "group": "behavior",
    "value": {"initial_view": "form", "views": ["form", "json"], "save": "explicit, with a modal result", "close": "confirm unsaved changes"},

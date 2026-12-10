@@ -22,6 +22,7 @@ declares `"extends": "Mariana"` and re-declares only the background).
 | Selection (active) | `hsla(210, 13%, 40%, 70%)` = `#596673` over bg | same, `blue5` |
 | Selection (inactive) | `hsla(210, 13%, 40%, 40%)` | same, `blue5_inactive` |
 | Selection outline | 1 logical point, corners rounded up to 3 logical points | Estimated from the supplied Sublime Text screenshot. The focused stroke is `#657585` in dark mode and `#92abc4` in light mode. An unfocused pane blends the stroke halfway toward its selection fill. |
+| Selection matches | 1 logical point, 2-point corner radius, transparent fill | axtext uses `#8298ad` in dark mode and `#5d768f` in light mode. |
 | Highlighted (current) line | `hsl(215, 18%, 26%)` = `#36404e` | same, `current_line` |
 | Find match highlight | `hsl(40, 94%, 68%)` = `#fac761` | same, `yellow2` (rule "Uncovered Find Highlight") |
 | Staged find match | `hsl(38, 66%, 49%)` | same, `yellow2_stage` |
@@ -124,6 +125,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Trim trailing whitespace on save | false | `Preferences.sublime-settings:64` |
 | Ensure newline at EOF on save | false | `Preferences.sublime-settings:71` |
 | Copy and cut selections | All nonempty selections are copied in document order, separated by LF. Cut deletes the same selections as one undo transaction. | `src/buffer.rs` and `src/commands.rs` |
+| Selection matches | A single selection containing non-whitespace text on one logical line outlines other exact, case-sensitive occurrences in the active editor pane. Visible text follows the renderer's wrapping and clipping. An open Find or Replace panel with a query takes priority. | `src/view/editor.rs` and `src/view/editor/selection.rs` |
 | Default invisible characters | Each checkbox in Settings records an explicit show or hide value for its character or line ending. An explicit show value displays the marker throughout the document. Entries without overrides follow the whitespace mode and the category switches. The override map defaults to empty. | `data/Preferences.ui.json`, `src/prefs/invisibles.rs`, `src/paint/invisibles.rs` and `src/view/editor/invisibles.rs` |
 | Copy with empty selection | true (copy whole line) | `Preferences.sublime-settings:208` |
 | Highlight line | true | `Preferences.sublime-settings:268` |

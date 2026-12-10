@@ -61,6 +61,52 @@ fn drag_tab(app: &mut App, ctx: &egui::Context, start: Pos2, end: Pos2) {
 }
 
 #[test]
+fn editor_outlines_literal_selection_matches_until_the_selection_clears() {
+    use crate::buffer::{Buffer, Pt, Region};
+    use egui::epaint::Shape;
+    use egui::Color32;
+
+    let ctx = egui::Context::default();
+    let settings = Settings::default();
+    let mut app = App::new(settings.clone(), &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::from_text("中.+ | 中.+\n中x+ 中.+", &settings));
+    let selection = Region::sel(Pt::default(), Pt::new(0, 3));
+    app.tabs[0].buf.set_regions(vec![selection]);
+    let palette = app.pal;
+    let frame = |app: &mut App| {
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 500.0))),
+                ..Default::default()
+            },
+            |ui| {
+                app.measure(&ctx);
+                super::paint(app, ui);
+            },
+        );
+        let mut outlined = 0;
+        let mut selected = 0;
+        for shape in &output.shapes {
+            if let Shape::Rect(rect) = &shape.shape {
+                if rect.stroke.color == palette.selection_match_border {
+                    assert_eq!(rect.fill, Color32::TRANSPARENT);
+                    outlined += 1;
+                }
+                if rect.fill == palette.selection || rect.fill == palette.selection_inactive {
+                    selected += 1;
+                }
+            }
+        }
+        output.drop_without_applying_deltas();
+        (outlined, selected)
+    };
+    assert_eq!(frame(&mut app), (2, 1));
+    assert_eq!(app.tabs[0].buf.regions(), [selection]);
+    app.tabs[0].buf.set_single_caret(Pt::default());
+    assert_eq!(frame(&mut app), (0, 0));
+}
+
+#[test]
 fn tab_drags_reorder_both_directions_and_preserve_the_original_buffer() {
     for zoom in [1.0, 2.0] {
         let ctx = egui::Context::default();

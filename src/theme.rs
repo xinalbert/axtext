@@ -47,6 +47,7 @@ pub struct Palette {
     pub selection: Color32,
     pub selection_inactive: Color32,
     pub selection_border: Color32,
+    pub selection_match_border: Color32,
     pub highlight_line: Color32,
     pub find_match: Color32,
     pub find_staged: Color32,
@@ -142,6 +143,7 @@ impl Palette {
                 selection: blend(hsl(210.0, 13.0, 40.0), 0.70, hsl(210.0, 15.0, 22.0)), // blue5 over bg
                 selection_inactive: blend(hsl(210.0, 13.0, 40.0), 0.40, hsl(210.0, 15.0, 22.0)),
                 selection_border: hex(0x657585),
+                selection_match_border: hex(0x8298ad),
                 highlight_line: hsl(215.0, 18.0, 26.0), // current_line
                 find_match: hsl(40.0, 94.0, 68.0),      // yellow2
                 find_staged: hsl(38.0, 66.0, 49.0),     // yellow2_stage
@@ -187,6 +189,7 @@ impl Palette {
                 selection: blend(hsl(209.0, 100.0, 89.0), 0.85, hsl(220.0, 20.0, 93.0)),
                 selection_inactive: blend(hsl(209.0, 100.0, 89.0), 0.55, hsl(220.0, 20.0, 93.0)),
                 selection_border: hex(0x92abc4),
+                selection_match_border: hex(0x5d768f),
                 highlight_line: hsl(220.0, 25.0, 97.0),
                 find_match: hsl(50.0, 99.0, 79.0),
                 find_staged: hsl(46.0, 85.0, 60.0),

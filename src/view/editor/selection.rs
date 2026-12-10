@@ -1,11 +1,79 @@
-//! Selection fill and outline across the visible rows of a document.
+//! Selection fill and occurrence outlines across the visible rows of a document.
 
 use super::Geo;
+use crate::buffer::{byte_at_col, Buffer};
 use crate::paint;
 use crate::theme::{self, Palette};
 use crate::ui::Tab;
 use egui::epaint::Mesh;
 use egui::{pos2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+use std::ops::Range;
+
+pub(super) struct Occurrences<'a> {
+    text: &'a str,
+    line: usize,
+    selected: Range<usize>,
+    length: usize,
+}
+
+impl<'a> Occurrences<'a> {
+    pub(super) fn new(buffer: &'a Buffer) -> Option<Self> {
+        let [region] = buffer.regions() else {
+            return None;
+        };
+        let range = region.range();
+        if range.is_empty() || range.start.line != range.end.line {
+            return None;
+        }
+        let line = range.start.line;
+        let source = buffer.line_text(line);
+        let length = range.end.col - range.start.col;
+        let start = byte_at_col(source, range.start.col);
+        let end = start + byte_at_col(&source[start..], length);
+        let text = &source[start..end];
+        (!text.trim().is_empty()).then_some(Self {
+            text,
+            line,
+            selected: start..end,
+            length,
+        })
+    }
+
+    pub(super) fn columns<'line>(
+        &'line self,
+        source: &'line str,
+        line: usize,
+        visible: Range<usize>,
+        first_column: usize,
+    ) -> impl Iterator<Item = Range<usize>> + 'line {
+        // Keep enough context to find matches crossing a clipped galley's edge.
+        let padding = self.text.len() - 1;
+        let start = source.floor_char_boundary(visible.start.saturating_sub(padding));
+        let end = source.ceil_char_boundary(visible.end.saturating_add(padding));
+        let split = if line == self.line {
+            self.selected.start.clamp(start, end)..self.selected.end.clamp(start, end)
+        } else {
+            end..end
+        };
+        let mut previous = start;
+        let mut column = first_column - source[start..visible.start].chars().count();
+        // Searching on either side of the selection keeps a partial overlap
+        // from swallowing a separate match adjacent to the selected text.
+        [start..split.start, split.end..end]
+            .into_iter()
+            .flat_map(move |range| {
+                source[range.clone()]
+                    .match_indices(self.text)
+                    .map(move |(byte, _)| range.start + byte)
+            })
+            .filter(move |&byte| byte < visible.end && visible.start < byte + self.text.len())
+            .map(move |byte| {
+                column += source[previous..byte].chars().count();
+                previous = byte;
+                column..column + self.length
+            })
+    }
+}
 
 pub(super) fn show(
     painter: &Painter,
@@ -174,6 +242,35 @@ mod tests {
 
     fn row(left: f32, right: f32, top: f32) -> Rect {
         Rect::from_min_max(pos2(left, top), pos2(right, top + 16.0))
+    }
+
+    #[test]
+    fn occurrences_use_character_columns_at_clipped_edges() {
+        use crate::buffer::{Pt, Region};
+
+        let mut buffer = Buffer::from_text("中.A", &crate::prefs::Settings::default());
+        buffer.set_regions(vec![Region::sel(Pt::new(0, 3), Pt::default())]);
+        let occurrences = Occurrences::new(&buffer).unwrap();
+        let line = "中.A 中.a 中.A";
+        let start = byte_at_col(line, 1);
+        let end = byte_at_col(line, 10);
+        assert_eq!(
+            occurrences.columns(line, 1, start..end, 1).collect::<Vec<_>>(),
+            [0..3, 8..11]
+        );
+    }
+
+    #[test]
+    fn occurrences_skip_the_selection_and_keep_adjacent_matches() {
+        use crate::buffer::{Pt, Region};
+
+        let mut buffer = Buffer::from_text("aaaaa", &crate::prefs::Settings::default());
+        buffer.set_regions(vec![Region::sel(Pt::new(0, 1), Pt::new(0, 3))]);
+        let occurrences = Occurrences::new(&buffer).unwrap();
+        assert_eq!(
+            occurrences.columns("aaaaa", 0, 0..5, 0).collect::<Vec<_>>(),
+            [3..5]
+        );
     }
 
     #[test]

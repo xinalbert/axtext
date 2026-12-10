@@ -15,6 +15,7 @@ use crate::grammars::Catalog;
 use crate::theme::Palette;
 use egui::text::{CCursor, LayoutJob, TextWrapping};
 use egui::{Color32, FontId, Galley, Pos2, Rect, TextFormat, Vec2};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -41,6 +42,7 @@ struct Key {
 struct Cell {
     galley: Arc<Galley>,
     column: usize,
+    bytes: Range<usize>,
     columns: Option<Vec<usize>>,
     len: usize,
     reaches_line_end: bool,
@@ -316,11 +318,12 @@ impl Doc {
             {
                 continue;
             }
-            let display = if long {
-                line_slice(text, column, MAX_GLYPHS)
+            let bytes = if long {
+                line_slice_bytes(text, column, MAX_GLYPHS)
             } else {
-                text
+                0..text.len()
             };
+            let display = &text[bytes.clone()];
             let len = display.chars().count();
             let spans = self.highlight
                 .as_mut()
@@ -364,10 +367,10 @@ impl Doc {
                 Cell {
                     galley,
                     column,
+                    reaches_line_end: bytes.end == text.len(),
+                    bytes,
                     columns,
                     len,
-                    reaches_line_end: display.as_bytes().as_ptr_range().end
-                        == text.as_bytes().as_ptr_range().end,
                     pending_highlight,
                 },
             );
@@ -395,6 +398,11 @@ impl Doc {
             .map_or(0..0, |cell| cell.column..cell.column + cell.len)
     }
 
+    /// The original UTF-8 bytes represented by this line's galley.
+    pub fn visible_bytes(&self, line: usize) -> Range<usize> {
+        self.cells.get(&line).map_or(0..0, |cell| cell.bytes.clone())
+    }
+
     pub fn reaches_line_end(&self, line: usize) -> bool {
         self.cells.get(&line).is_some_and(|cell| cell.reaches_line_end)
     }
@@ -415,17 +423,17 @@ impl Doc {
     }
 }
 
-fn line_slice(text: &str, start: usize, count: usize) -> &str {
+fn line_slice_bytes(text: &str, start: usize, count: usize) -> Range<usize> {
     let end = start.saturating_add(count).min(text.len());
     if text.as_bytes()[..end].is_ascii() {
-        return &text[start.min(end)..end];
+        return start.min(end)..end;
     }
     let mut indices = text.char_indices();
     let first = indices.nth(start).map_or(text.len(), |(byte, _)| byte);
     let last = indices
         .nth(count.saturating_sub(1))
         .map_or(text.len(), |(byte, _)| byte);
-    &text[first..last]
+    first..last
 }
 
 /// Monospace advance width at this font size.
@@ -574,6 +582,9 @@ pub fn range_rects(g: &Galley, a: usize, b: usize) -> Vec<Rect> {
                 rect.set_right(rect.left() + 1.0);
             }
             out.push(rect);
+        }
+        if end >= hi {
+            break;
         }
         start = end;
     }
