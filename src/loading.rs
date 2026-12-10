@@ -182,4 +182,39 @@ mod tests {
         cancel.store(true, Ordering::Relaxed);
         assert!(load(file.path(), &settings, None, None, &cancel).is_err());
     }
+
+    #[test]
+    fn large_preview_preserves_legacy_characters_split_between_pages() {
+        let cases: [(Encoding, &[u8], &str); 4] = [
+            (Encoding::Gb18030, &[0x95, 0x32, 0x82, 0x36], "𠀀"),
+            (Encoding::Big5, &[0xc1, 0x63], "繁"),
+            (Encoding::ShiftJis, &[0x93, 0xfa], "日"),
+            (Encoding::EucKr, &[0xc7, 0xd1], "한"),
+        ];
+        let settings = Settings::default();
+        let cancel = AtomicBool::new(false);
+        for (encoding, bytes, character) in cases {
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.as_file_mut()
+                .seek(SeekFrom::Start(file_io::PAGE_BYTES - 3))
+                .unwrap();
+            file.write_all(b"\n[").unwrap();
+            file.write_all(bytes).unwrap();
+            file.write_all(b"]\n").unwrap();
+            file.as_file().set_len(PREVIEW_BYTES).unwrap();
+            let first = load(file.path(), &settings, Some(encoding), None, &cancel).unwrap();
+            assert_eq!(first.buffer.format.encoding, encoding);
+            assert_eq!(first.buffer.line_text(1), "[");
+            let second = load(
+                file.path(),
+                &settings,
+                Some(encoding),
+                Some(file_io::PAGE_BYTES),
+                &cancel,
+            )
+            .unwrap();
+            assert_eq!(second.buffer.format.encoding, encoding);
+            assert_eq!(second.buffer.line_text(0), format!("{character}]"));
+        }
+    }
 }

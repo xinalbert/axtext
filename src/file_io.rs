@@ -14,16 +14,26 @@ pub enum Encoding {
     Utf16Le,
     Utf16Be,
     Gbk,
+    Gb18030,
+    Big5,
+    ShiftJis,
+    EucKr,
+    Windows1252,
     Latin1,
 }
 
 impl Encoding {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 11] = [
         Self::Utf8,
         Self::Utf8Bom,
         Self::Utf16Le,
         Self::Utf16Be,
         Self::Gbk,
+        Self::Gb18030,
+        Self::Big5,
+        Self::ShiftJis,
+        Self::EucKr,
+        Self::Windows1252,
         Self::Latin1,
     ];
 
@@ -34,6 +44,11 @@ impl Encoding {
             Self::Utf16Le => "UTF-16 LE",
             Self::Utf16Be => "UTF-16 BE",
             Self::Gbk => "GBK",
+            Self::Gb18030 => "GB18030",
+            Self::Big5 => "Big5",
+            Self::ShiftJis => "Shift_JIS",
+            Self::EucKr => "EUC-KR",
+            Self::Windows1252 => "Windows-1252",
             Self::Latin1 => "ISO-8859-1",
         }
     }
@@ -56,6 +71,28 @@ impl Encoding {
             Self::Utf16Be => b"\xfe\xff",
             _ => b"",
         }
+    }
+
+    fn legacy_codec(self) -> Option<&'static encoding_rs::Encoding> {
+        match self {
+            Self::Gbk => Some(encoding_rs::GBK),
+            Self::Gb18030 => Some(encoding_rs::GB18030),
+            Self::Big5 => Some(encoding_rs::BIG5),
+            Self::ShiftJis => Some(encoding_rs::SHIFT_JIS),
+            Self::EucKr => Some(encoding_rs::EUC_KR),
+            Self::Windows1252 => Some(encoding_rs::WINDOWS_1252),
+            Self::Utf8 | Self::Utf8Bom | Self::Utf16Le | Self::Utf16Be | Self::Latin1 => None,
+        }
+    }
+
+    fn invalid_text(self) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "invalid {} text. Choose an encoding to reopen the file",
+                self.label()
+            ),
+        )
     }
 }
 
@@ -128,15 +165,7 @@ pub fn decode(
     } else {
         bytes
     };
-    let invalid = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "invalid {} text. Choose an encoding to reopen the file",
-                encoding.label()
-            ),
-        )
-    };
+    let invalid = || encoding.invalid_text();
     let text = match encoding {
         Encoding::Utf8 | Encoding::Utf8Bom => {
             Cow::Borrowed(std::str::from_utf8(bytes).map_err(|_| invalid())?)
@@ -156,10 +185,12 @@ pub fn decode(
                     .map_err(|_| invalid())?,
             )
         }
-        Encoding::Gbk => encoding_rs::GBK
+        Encoding::Latin1 => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),
+        legacy => legacy
+            .legacy_codec()
+            .expect("legacy codec")
             .decode_without_bom_handling_and_without_replacement(bytes)
             .ok_or_else(invalid)?,
-        Encoding::Latin1 => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),
     };
     let encoding = if encoding == Encoding::Utf8Bom && !bom {
         Encoding::Utf8
@@ -187,16 +218,6 @@ pub fn encode(text: &str, format: &Format, writer: &mut impl Write) -> io::Resul
             }
             writer.flush()
         }
-        Encoding::Gbk => {
-            let (data, _, unmappable) = encoding_rs::GBK.encode(text);
-            if unmappable {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "some text cannot be encoded as GBK",
-                ));
-            }
-            writer.write_all(&data)
-        }
         Encoding::Latin1 => {
             let mut writer = io::BufWriter::new(writer);
             for character in text.chars() {
@@ -209,6 +230,16 @@ pub fn encode(text: &str, format: &Format, writer: &mut impl Write) -> io::Resul
                 writer.write_all(&[byte])?;
             }
             writer.flush()
+        }
+        legacy => {
+            let (data, _, unmappable) = legacy.legacy_codec().expect("legacy codec").encode(text);
+            if unmappable {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("some text cannot be encoded as {}", legacy.label()),
+                ));
+            }
+            writer.write_all(&data)
         }
     }
 }
@@ -364,6 +395,32 @@ pub fn read_page(
                 .find(|encoding| head[..head_len].starts_with(encoding.bom()))
         })
         .unwrap_or_default();
+    let (text, encoding, bom) = if matches!(
+        encoding,
+        Encoding::Gb18030 | Encoding::Big5 | Encoding::ShiftJis | Encoding::EucKr
+    ) {
+        let text = read_multibyte_page(&mut file, offset, len, encoding, cancel)?;
+        (text, encoding, false)
+    } else {
+        read_aligned_page(&mut file, offset, encoding, cancel)?
+    };
+    if FileStamp::at(path)?.as_ref() != Some(&stamp) {
+        return Err(io::Error::other("file changed while it was being read"));
+    }
+    let format = Format {
+        encoding,
+        bom,
+        ..Format::default()
+    };
+    Ok((text, format, stamp, offset, len))
+}
+
+fn read_aligned_page(
+    file: &mut File,
+    offset: u64,
+    encoding: Encoding,
+    cancel: &AtomicBool,
+) -> io::Result<(String, Encoding, bool)> {
     file.seek(SeekFrom::Start(offset))?;
     check_cancel(cancel)?;
     let mut bytes = Vec::with_capacity(PAGE_BYTES as usize + 4);
@@ -403,15 +460,68 @@ pub fn read_page(
                 Err(error)
             }
         })?;
-    if FileStamp::at(path)?.as_ref() != Some(&stamp) {
-        return Err(io::Error::other("file changed while it was being read"));
-    }
-    let format = Format {
-        encoding: if offset == 0 { actual } else { encoding },
+    Ok((
+        text.into_owned(),
+        if offset == 0 { actual } else { encoding },
         bom,
-        ..Format::default()
+    ))
+}
+
+fn read_multibyte_page(
+    file: &mut File,
+    offset: u64,
+    len: u64,
+    encoding: Encoding,
+    cancel: &AtomicBool,
+) -> io::Result<String> {
+    let mut buffer = vec![0; 64 * 1024];
+    let mut start = offset;
+    while start > 0 {
+        let block = start.saturating_sub(buffer.len() as u64);
+        let size = (start - block) as usize;
+        check_cancel(cancel)?;
+        file.seek(SeekFrom::Start(block))?;
+        file.read_exact(&mut buffer[..size])?;
+        // These ASCII bytes cannot appear inside a multibyte sequence in these encodings.
+        if let Some(index) = buffer[..size].iter().rposition(|&byte| byte < 0x30) {
+            start = block + index as u64 + 1;
+            break;
+        }
+        start = block;
+    }
+
+    let mut decoder = encoding
+        .legacy_codec()
+        .expect("legacy codec")
+        .new_decoder_without_bom_handling();
+    let mut text = String::new();
+    let mut decode = |bytes: &[u8], output: &mut String, last| {
+        let capacity = decoder
+            .max_utf8_buffer_length_without_replacement(bytes.len())
+            .expect("bounded page input");
+        output.reserve(capacity);
+        let (result, _) = decoder.decode_to_string_without_replacement(bytes, output, last);
+        match result {
+            encoding_rs::DecoderResult::InputEmpty => Ok(()),
+            _ => Err(encoding.invalid_text()),
+        }
     };
-    Ok((text.into_owned(), format, stamp, offset, len))
+    file.seek(SeekFrom::Start(start))?;
+    while start < offset {
+        check_cancel(cancel)?;
+        let size = (offset - start).min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..size])?;
+        decode(&buffer[..size], &mut text, false)?;
+        text.clear();
+        start += size as u64;
+    }
+    check_cancel(cancel)?;
+    let end = offset.saturating_add(PAGE_BYTES).min(len);
+    buffer.resize((end - offset) as usize, 0);
+    file.read_exact(&mut buffer)?;
+    // A character completed beyond this page's byte range appears on the next page.
+    decode(&buffer, &mut text, end == len)?;
+    Ok(text)
 }
 
 /// Checks the expected disk version immediately before replacing the destination.

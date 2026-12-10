@@ -555,7 +555,7 @@
    "group": "editing",
    "value": "UTF-8",
    "source": "src/file_io.rs, src/buffer.rs and src/prefs.rs",
-   "notes": "A Unicode BOM takes precedence on automatic open. GBK and BOM-less UTF-16 can be selected when opening. Saving an opened file preserves its encoding and BOM until explicit conversion. The destination's EditorConfig charset supplies the first-save default for new untitled files."
+   "notes": "Automatic open checks for a Unicode BOM, then valid UTF-8 before using the fallback for regular documents. GBK, GB18030, Big5, Shift_JIS, EUC-KR, Windows-1252, ISO-8859-1 and BOM-less UTF-16 can be chosen explicitly. Saving an opened file preserves its encoding and BOM until explicit conversion. The destination's EditorConfig charset supplies the first-save default for new untitled files."
   },
   {
    "name": "detect indentation",

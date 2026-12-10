@@ -1896,9 +1896,18 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("source.txt");
         let target = directory.path().join("target.txt");
-        let samples = ["含字\r\nsecond\rthird\nend", "only\r", "without newline"];
-        for encoding in Encoding::ALL.into_iter().filter(|&e| e != Encoding::Latin1) {
-            for sample in samples {
+        for encoding in Encoding::ALL {
+            let first_line = match encoding {
+                Encoding::Gb18030 => "𠀀",
+                Encoding::Big5 => "繁",
+                Encoding::ShiftJis => "日本",
+                Encoding::EucKr => "한글",
+                Encoding::Windows1252 => "“€”",
+                Encoding::Latin1 => "café",
+                _ => "含字",
+            };
+            let mixed = format!("{first_line}\r\nsecond\rthird\nend");
+            for sample in [mixed.as_str(), "only\r", "without newline"] {
                 let format = Format {
                     encoding,
                     bom: encoding.has_default_bom(),
@@ -1907,8 +1916,11 @@ mod tests {
                 let mut bytes = Vec::new();
                 file_io::encode(sample, &format, &mut bytes).unwrap();
                 std::fs::write(&source, &bytes).unwrap();
-                let explicit = (encoding == Encoding::Gbk).then_some(encoding);
+                let explicit = (!matches!(encoding, Encoding::Utf8) && !format.bom)
+                    .then_some(encoding);
                 let mut buffer = Buffer::open(&source, &settings, explicit).unwrap();
+                assert_eq!(buffer.format.encoding, encoding);
+                assert_eq!(buffer.line_text(0), sample.split(['\r', '\n']).next().unwrap());
                 let expected = FileStamp::at(&target).unwrap();
                 buffer
                     .write_to(&target, &settings, expected.as_ref(), 0.0)
@@ -1925,6 +1937,39 @@ mod tests {
             Buffer::from_file(&source, &settings).unwrap_err().kind(),
             std::io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn opens_legacy_bytes_and_converts_with_the_selected_encoding() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.txt");
+        let target = directory.path().join("target.txt");
+        let cases: [(Encoding, &[u8], &str); 6] = [
+            (Encoding::Gb18030, &[0x95, 0x32, 0x82, 0x36], "𠀀"),
+            (Encoding::Big5, &[0xc1, 0x63], "繁"),
+            (Encoding::ShiftJis, &[0x93, 0xfa, 0x96, 0x7b], "日本"),
+            (Encoding::EucKr, &[0xc7, 0xd1, 0xb1, 0xdb], "한글"),
+            (Encoding::Windows1252, &[0x93, 0x80, 0x94], "“€”"),
+            (Encoding::Latin1, &[0x80], "\u{80}"),
+        ];
+        for (encoding, bytes, text) in cases {
+            let settings = Settings {
+                fallback_encoding: encoding.label().into(),
+                ..Settings::default()
+            };
+            std::fs::write(&source, bytes).unwrap();
+            let buffer = Buffer::from_file(&source, &settings).unwrap();
+            assert_eq!(buffer.format.encoding, encoding);
+            assert_eq!(buffer.line_text(0), text);
+
+            let mut converted = buf(text);
+            converted.set_encoding(encoding, 1.0);
+            let stamp = FileStamp::at(&target).unwrap();
+            converted
+                .write_to(&target, &settings, stamp.as_ref(), 2.0)
+                .unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        }
     }
 
     #[test]

@@ -183,6 +183,7 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_io::Encoding;
     use crate::prefs::{parse_overrides, Settings};
     use serde_json::json;
 
@@ -201,6 +202,10 @@ mod tests {
                     "missing default for {}",
                     rule.key
                 );
+            }
+            if rule.key == "fallback_encoding" {
+                let choices = Encoding::ALL.map(|encoding| json!(encoding.label()));
+                assert_eq!(rule.choices, choices);
             }
             for choice in &rule.choices {
                 let user = json!({ &rule.key: choice });

@@ -74,7 +74,7 @@
       {"key":"trim_trailing_white_space_on_save","title":["Trim trailing whitespace on save","保存时去除尾部空白"]},
       {"key":"ensure_newline_at_eof_on_save","title":["Add final newline on save","保存时补齐末尾换行"]},
       {"key":"default_line_ending","title":["Default line ending","默认换行符"],"enum":["LF","CRLF","CR"]},
-      {"key":"fallback_encoding","title":["Fallback encoding","后备编码"],"enum":["UTF-8","UTF-8 BOM","UTF-16 LE","UTF-16 BE","GBK","ISO-8859-1"],"description":["Used when the file encoding cannot be detected automatically.","无法自动识别文件编码时使用。"]}
+      {"key":"fallback_encoding","title":["Fallback encoding","后备编码"],"enum":["UTF-8","UTF-8 BOM","UTF-16 LE","UTF-16 BE","GBK","GB18030","Big5","Shift_JIS","EUC-KR","Windows-1252","ISO-8859-1"],"description":["Used when the file encoding cannot be detected automatically.","无法自动识别文件编码时使用。"]}
     ]
   },
   {

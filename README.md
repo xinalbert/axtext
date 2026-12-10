@@ -149,7 +149,7 @@ Settings opens the same editor with a left and right pane.
   window to open them there. A file already open in that window switches to
   its tab. Dropping a folder opens it in the sidebar. On native Wayland,
   use **File → Open** or **File → Open Folder**.
-- The editor detects UTF-8 and Unicode BOMs. Choose GBK or a BOM-less UTF-16 encoding explicitly when necessary. Saving an opened document keeps its encoding and BOM unless you select a conversion. If a matching `.editorconfig` specifies a different encoding, the save status reports the difference. A new untitled document uses the destination's `charset` on its first save unless you choose an encoding. Saving preserves existing line endings, including mixed endings, unless you select a conversion or a matching `.editorconfig` specifies an ending.
+- The editor detects UTF-8 and Unicode BOMs. Choose UTF-16 LE, UTF-16 BE, GBK, GB18030, Big5, Shift_JIS, EUC-KR, Windows-1252 or ISO-8859-1 explicitly, or set the fallback encoding in Settings for regular documents. Saving an opened document keeps its encoding and BOM unless you select a conversion. If a matching `.editorconfig` specifies a different encoding, the save status reports the difference. A new untitled document uses the destination's `charset` on its first save unless you choose an encoding. Saving preserves existing line endings, including mixed endings, unless you select a conversion or a matching `.editorconfig` specifies an ending.
 - The first save of an untitled document and **Save As** open the system save
   dialog. On macOS, it appears as a sheet over the current editor window.
   Saves replace the destination atomically. An existing Save As target or a
