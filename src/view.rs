@@ -1193,7 +1193,9 @@ fn editor_pane(
     let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
     let gutter = gutter_width(glyph_w, tab.buf.lines().len());
     let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
-    let ending_width = if settings.show_line_endings {
+    let ending_width = if crate::prefs::Invisible::endings().into_iter().any(|ending| {
+        settings.invisible_character_visibility.get(ending).unwrap_or(settings.show_line_endings)
+    }) {
         glyph_w * if settings.line_ending_style == crate::prefs::LineEndingStyle::Name { 5.0 } else { 2.0 }
     } else { 0.0 };
     let available_width = (content_width - ending_width).max(16.0);

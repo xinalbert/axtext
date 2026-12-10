@@ -3,6 +3,7 @@
 use crate::buffer::Buffer;
 use crate::i18n::Locale;
 use crate::prefs::form::{self, Edit, Rule};
+use crate::prefs::{control_name, whitespace_kind, Invisible, WhitespaceKind};
 use crate::theme::{self, Palette};
 use egui::{Color32, Frame, Margin, RichText, Ui};
 use serde_json::{Map, Value};
@@ -123,11 +124,10 @@ impl State {
                                             heading = true;
                                         }
                                         displayed = true;
-                                        let current = overrides.get(rule.key.as_str());
                                         let response = ui.push_id(&rule.key, |ui| {
                                             row(
-                                                ui, locale, palette, rule, current, default,
-                                                editable,
+                                                ui, locale, palette, rule, overrides, inherited,
+                                                default, editable,
                                             )
                                         });
                                         if let Some(edit) = response.inner {
@@ -169,10 +169,12 @@ fn row(
     locale: Locale,
     palette: Palette,
     rule: &Rule,
-    current: Option<&Value>,
+    overrides: &Map<String, Value>,
+    inherited: &Map<String, Value>,
     default: &Value,
     editable: bool,
 ) -> Option<Edit> {
+    let current = overrides.get(rule.key.as_str());
     let value = current.unwrap_or(default);
     let background = if current.is_some() {
         theme::blend(palette.selection, 0.25, palette.background)
@@ -209,8 +211,16 @@ fn row(
             if reset {
                 return Some(Edit::Reset);
             }
-            ui.add_enabled_ui(editable, |ui| control(ui, locale, rule, value, default))
-                .inner
+            ui.add_enabled_ui(editable, |ui| {
+                if rule.key == "invisible_character_visibility" {
+                    invisible_checklist(ui, locale, value, |key| {
+                        overrides.get(key).or_else(|| inherited.get(key))
+                    })
+                } else {
+                    control(ui, locale, rule, value, default)
+                }
+            })
+            .inner
         })
         .inner;
     ui.separator();
@@ -301,6 +311,89 @@ fn control(
             None
         }
     }
+}
+
+fn invisible_checklist<'a>(
+    ui: &mut Ui,
+    locale: Locale,
+    value: &Value,
+    setting: impl Fn(&str) -> Option<&'a Value>,
+) -> Option<Edit> {
+    let mut visibility = value.as_object()?.clone();
+    let all_whitespace = setting("draw_white_space").and_then(Value::as_str) == Some("all");
+    let enabled = |key| setting(key).and_then(Value::as_bool).unwrap_or(false);
+    let mut changed = false;
+    for (title, items) in [
+        (
+            "settings-invisibles-whitespace",
+            Invisible::whitespace().collect::<Vec<_>>(),
+        ),
+        ("settings-invisibles-endings", Invisible::endings().to_vec()),
+        (
+            "settings-invisibles-controls",
+            Invisible::controls().collect(),
+        ),
+    ] {
+        egui::CollapsingHeader::new(locale.text(title))
+            .id_salt(title)
+            .default_open(title != "settings-invisibles-controls")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for item in items {
+                        let key = item.key();
+                        let label = match item {
+                            Invisible::Character(' ') => locale.text("settings-invisible-space"),
+                            Invisible::Character('\t') => locale.text("settings-invisible-tab"),
+                            Invisible::Character('\u{a0}') => {
+                                locale.text("settings-invisible-nbsp")
+                            }
+                            Invisible::Character('\u{202f}') => {
+                                locale.text("settings-invisible-narrow-nbsp")
+                            }
+                            Invisible::Character('\u{3000}') => {
+                                locale.text("settings-invisible-ideographic-space")
+                            }
+                            Invisible::Character('\u{200b}') => {
+                                locale.text("settings-invisible-zwsp")
+                            }
+                            Invisible::Character(ch) => match control_name(ch) {
+                                Some(name) if !name.is_empty() => name.into(),
+                                _ => key.as_str().into(),
+                            },
+                            Invisible::Ending(_) => key.as_str().into(),
+                        };
+                        let mut visible = visibility
+                            .get(&key)
+                            .and_then(Value::as_bool)
+                            .unwrap_or_else(|| match item {
+                                Invisible::Ending(_) => enabled("show_line_endings"),
+                                Invisible::Character(ch) => match whitespace_kind(ch) {
+                                    Some(kind) => {
+                                        all_whitespace
+                                            && enabled(match kind {
+                                                WhitespaceKind::Space => "show_spaces",
+                                                WhitespaceKind::Tab => "show_tabs",
+                                                WhitespaceKind::Unicode => {
+                                                    "show_unicode_whitespace"
+                                                }
+                                            })
+                                    }
+                                    None => enabled("show_control_characters"),
+                                },
+                            });
+                        if ui
+                            .checkbox(&mut visible, label)
+                            .on_hover_text(&key)
+                            .changed()
+                        {
+                            visibility.insert(key, Value::Bool(visible));
+                            changed = true;
+                        }
+                    }
+                });
+            });
+    }
+    changed.then_some(Edit::Set(Value::Object(visibility)))
 }
 
 fn scalar(ui: &mut Ui, locale: Locale, value: &Value, default: &Value) -> Option<Value> {

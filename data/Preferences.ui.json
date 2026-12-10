@@ -44,8 +44,9 @@
     ]
   },
   {
-    "title": ["Invisible characters","不可见字符"],
+    "title": ["Invisible characters","隐藏字符"],
     "settings": [
+      {"key":"invisible_character_visibility","title":["Invisible characters shown by default","默认显示的隐藏字符"],"description":["A checked marker appears throughout the document. Toggle each independently or reset the list to follow the display modes.","勾选后在整篇正文中显示。可独立开关，也可重置清单以恢复按显示模式处理。"]},
       {"key":"draw_white_space","title":["Show whitespace","显示空白字符"],"enum":["none","selection","boundary","trailing","all"]},
       {"key":"show_spaces","title":["Show spaces","显示空格"]},
       {"key":"show_tabs","title":["Show tabs","显示制表符"]},

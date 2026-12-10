@@ -1,14 +1,15 @@
 //! Display-only expansion of invisible controls. Buffer columns stay unchanged.
 
-use crate::prefs::{ControlStyle, Settings};
+use crate::prefs::{control_name, ControlStyle, Invisible, InvisibleVisibility, Settings};
 use egui::Color32;
 use std::borrow::Cow;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Controls {
     pub enabled: bool,
     pub style: ControlStyle,
     pub color: Option<Color32>,
+    visibility: InvisibleVisibility,
 }
 
 impl Default for Controls {
@@ -17,6 +18,7 @@ impl Default for Controls {
             enabled: true,
             style: ControlStyle::Name,
             color: None,
+            visibility: Default::default(),
         }
     }
 }
@@ -26,6 +28,7 @@ impl From<&Settings> for Controls {
         Self {
             enabled: settings.show_control_characters,
             style: settings.control_character_style,
+            visibility: settings.invisible_character_visibility.clone(),
             color: settings
                 .control_character_color
                 .as_deref()
@@ -35,64 +38,15 @@ impl From<&Settings> for Controls {
 }
 
 impl Controls {
-    pub fn label(self, ch: char) -> Option<Cow<'static, str>> {
-        if !self.enabled {
+    pub fn label(&self, ch: char) -> Option<Cow<'static, str>> {
+        let name = control_name(ch)?;
+        if !self
+            .visibility
+            .get(Invisible::Character(ch))
+            .unwrap_or(self.enabled)
+        {
             return None;
         }
-        let name = match ch {
-            '\0' => "NUL",
-            '\u{1}' => "SOH",
-            '\u{2}' => "STX",
-            '\u{3}' => "ETX",
-            '\u{4}' => "EOT",
-            '\u{5}' => "ENQ",
-            '\u{6}' => "ACK",
-            '\u{7}' => "BEL",
-            '\u{8}' => "BS",
-            '\u{b}' => "VT",
-            '\u{c}' => "FF",
-            '\u{e}' => "SO",
-            '\u{f}' => "SI",
-            '\u{10}' => "DLE",
-            '\u{11}' => "DC1",
-            '\u{12}' => "DC2",
-            '\u{13}' => "DC3",
-            '\u{14}' => "DC4",
-            '\u{15}' => "NAK",
-            '\u{16}' => "SYN",
-            '\u{17}' => "ETB",
-            '\u{18}' => "CAN",
-            '\u{19}' => "EM",
-            '\u{1a}' => "SUB",
-            '\u{1b}' => "ESC",
-            '\u{1c}' => "FS",
-            '\u{1d}' => "GS",
-            '\u{1e}' => "RS",
-            '\u{1f}' => "US",
-            '\u{7f}' => "DEL",
-            '\u{85}' => "NEL",
-            '\u{ad}' => "SHY",
-            '\u{61c}' => "ALM",
-            '\u{200b}' => "ZWSP",
-            '\u{200e}' => "LRM",
-            '\u{200f}' => "RLM",
-            '\u{2028}' => "LS",
-            '\u{2029}' => "PS",
-            '\u{202a}' => "LRE",
-            '\u{202b}' => "RLE",
-            '\u{202c}' => "PDF",
-            '\u{202d}' => "LRO",
-            '\u{202e}' => "RLO",
-            '\u{2060}' => "WJ",
-            '\u{2066}' => "LRI",
-            '\u{2067}' => "RLI",
-            '\u{2068}' => "FSI",
-            '\u{2069}' => "PDI",
-            '\u{feff}' => "BOM",
-            '\u{80}'..='\u{9f}' => "",
-            _ => return None,
-        };
-        // Joiners, variation selectors and combining marks remain untouched.
         Some(Cow::Owned(
             if self.style == ControlStyle::Codepoint || name.is_empty() {
                 format!("<U+{:04X}>", ch as u32)
@@ -103,7 +57,7 @@ impl Controls {
     }
 }
 
-pub(super) fn columns(text: &str, tab_size: usize, controls: Controls) -> Option<Vec<usize>> {
+pub(super) fn columns(text: &str, tab_size: usize, controls: &Controls) -> Option<Vec<usize>> {
     if !text
         .chars()
         .any(|ch| ch == '\t' || controls.label(ch).is_some())
@@ -193,6 +147,19 @@ mod tests {
                 settings.show_control_characters = false;
                 sync(&mut doc, &settings, &buffer);
                 assert!(!doc.galley(0).unwrap().job.text.contains("<U+0000>"));
+                settings.invisible_character_visibility =
+                    serde_json::from_str(r#"{"U+0000":true,"U+200B":false}"#).unwrap();
+                sync(&mut doc, &settings, &buffer);
+                let text = &doc.galley(0).unwrap().job.text;
+                assert!(text.contains("<U+0000>"));
+                assert!(!text.contains("<U+200B>"));
+                settings.show_control_characters = true;
+                sync(&mut doc, &settings, &buffer);
+                assert!(doc.galley(0).unwrap().job.text.contains("<U+202E>"));
+                assert!(!doc.galley(0).unwrap().job.text.contains("<U+200B>"));
+                for column in 0..=buffer.line_len(0) {
+                    assert_eq!(doc.buffer_column(0, doc.galley_column(0, column)), column);
+                }
                 assert_eq!(buffer.revision(), version);
             })
             .drop_without_applying_deltas();

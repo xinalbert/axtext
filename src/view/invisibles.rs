@@ -3,34 +3,18 @@
 use super::{configured_color, Geo};
 use crate::buffer::{byte_at_col, Pt, Region};
 use crate::paint;
-use crate::prefs::{LineEndingStyle, Settings, WhitespaceMode};
+use crate::prefs::{
+    whitespace_kind, Invisible, LineEndingStyle, Settings, WhitespaceKind, WhitespaceMode,
+};
 use crate::theme::Palette;
 use crate::ui::Tab;
 use egui::{Align2, Painter, Pos2, Rect, Stroke, Vec2};
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Space,
-    Tab,
-    Unicode,
-}
-
-fn kind(ch: char) -> Option<Kind> {
-    match ch {
-        ' ' => Some(Kind::Space),
-        '\t' => Some(Kind::Tab),
-        '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}' => {
-            Some(Kind::Unicode)
-        }
-        _ => None,
-    }
-}
-
 #[derive(Debug)]
 struct Marker {
     column: usize,
-    kind: Kind,
+    kind: WhitespaceKind,
     trailing: bool,
 }
 
@@ -42,13 +26,16 @@ fn markers(
     settings: &Settings,
 ) -> Vec<Marker> {
     let mode = settings.draw_white_space;
-    if mode == WhitespaceMode::None || columns.is_empty() {
+    let visibility = &settings.invisible_character_visibility;
+    if columns.is_empty() || (mode == WhitespaceMode::None && !visibility.shows_whitespace()) {
         return Vec::new();
     }
     let first_byte = byte_at_col(text, columns.start);
     let end_byte = first_byte + byte_at_col(&text[first_byte..], columns.len());
     // Scan only the clipped slice; test full runs with neighbours across its edges.
-    let trailing_byte = text.trim_end_matches(|ch| kind(ch).is_some()).len();
+    let trailing_byte = text
+        .trim_end_matches(|ch| whitespace_kind(ch).is_some())
+        .len();
     let mut previous = text[..first_byte].chars().next_back();
     let mut chars = text[first_byte..].char_indices().peekable();
     let mut result = Vec::new();
@@ -58,12 +45,14 @@ fn markers(
         if byte >= end_byte {
             break;
         }
-        if let Some(kind) = kind(ch) {
+        if let Some(kind) = whitespace_kind(ch) {
             let trailing = byte >= trailing_byte;
-            let boundary = kind != Kind::Space
+            let boundary = kind != WhitespaceKind::Space
                 || previous.is_none()
-                || previous.is_some_and(|ch| self::kind(ch).is_some())
-                || chars.peek().is_none_or(|(_, ch)| self::kind(*ch).is_some());
+                || previous.is_some_and(|ch| whitespace_kind(ch).is_some())
+                || chars
+                    .peek()
+                    .is_none_or(|(_, ch)| whitespace_kind(*ch).is_some());
             let show = match mode {
                 WhitespaceMode::None => false,
                 WhitespaceMode::All => true,
@@ -74,11 +63,14 @@ fn markers(
                     .any(|region| region.range().contains(&Pt::new(line, column))),
             };
             let enabled = match kind {
-                Kind::Space => settings.show_spaces,
-                Kind::Tab => settings.show_tabs,
-                Kind::Unicode => settings.show_unicode_whitespace,
+                WhitespaceKind::Space => settings.show_spaces,
+                WhitespaceKind::Tab => settings.show_tabs,
+                WhitespaceKind::Unicode => settings.show_unicode_whitespace,
             };
-            if show && enabled {
+            if visibility
+                .get(Invisible::Character(ch))
+                .unwrap_or(show && enabled)
+            {
                 result.push(Marker {
                     column,
                     kind,
@@ -149,10 +141,10 @@ pub(super) fn show(
             configured_color(settings.whitespace_color.as_deref(), palette.text_dim)
         };
         match marker.kind {
-            Kind::Space => {
+            WhitespaceKind::Space => {
                 painter.circle_filled(rect.center(), (geo.glyph_w * 0.10).clamp(0.7, 1.6), color);
             }
-            Kind::Tab => {
+            WhitespaceKind::Tab => {
                 let inset = (rect.width() * 0.15).min(4.0);
                 let from = Pos2::new(rect.left() + inset, rect.center().y);
                 let to = Pos2::new(rect.right() - inset, rect.center().y);
@@ -162,7 +154,7 @@ pub(super) fn show(
                 painter.line_segment([to - Vec2::new(wing, wing), to], stroke);
                 painter.line_segment([to - Vec2::new(wing, -wing), to], stroke);
             }
-            Kind::Unicode => {
+            WhitespaceKind::Unicode => {
                 let size = Vec2::new(
                     (rect.width() * 0.45).clamp(2.0, 7.0),
                     (rect.height() * 0.45).clamp(2.0, 8.0),
@@ -208,18 +200,22 @@ fn line_ending(
     visible_end: usize,
     settings: &Settings,
 ) -> Option<crate::file_io::LineEnding> {
-    (settings.show_line_endings
-        && line + 1 < tab.buf.lines().len()
-        && visible_end == tab.buf.line_len(line))
-    .then(|| {
-        tab.buf
-            .format
-            .mixed_endings
-            .as_ref()
-            .and_then(|endings| endings.get(line))
-            .copied()
-            .unwrap_or(tab.buf.format.ending)
-    })
+    (line + 1 < tab.buf.lines().len() && visible_end == tab.buf.line_len(line))
+        .then(|| {
+            tab.buf
+                .format
+                .mixed_endings
+                .as_ref()
+                .and_then(|endings| endings.get(line))
+                .copied()
+                .unwrap_or(tab.buf.format.ending)
+        })
+        .filter(|&ending| {
+            settings
+                .invisible_character_visibility
+                .get(Invisible::Ending(ending))
+                .unwrap_or(settings.show_line_endings)
+        })
 }
 
 #[cfg(test)]
@@ -281,5 +277,24 @@ mod tests {
         assert_eq!(line_ending(&tab, 0, 0, &settings), None);
         settings.show_line_endings = false;
         assert_eq!(line_ending(&tab, 0, 1, &settings), None);
+
+        settings.invisible_character_visibility =
+            serde_json::from_str(r#"{"U+0020":true,"U+3000":false,"CRLF":true,"CR":false}"#)
+                .unwrap();
+        let text = "a b\t\u{3000}c";
+        assert_eq!(markers(text, 0..6, 0, &[], &settings)[0].column, 1);
+        assert_eq!(markers(text, 0..6, 0, &[], &settings).len(), 1);
+        settings.draw_white_space = WhitespaceMode::Selection;
+        assert_eq!(markers(text, 0..6, 0, &[], &settings).len(), 1);
+        assert_eq!(line_ending(&tab, 0, 1, &settings), Some(LineEnding::CrLf));
+        assert_eq!(line_ending(&tab, 2, 1, &settings), None);
+        settings.show_line_endings = true;
+        assert_eq!(line_ending(&tab, 1, 1, &settings), None);
+        settings.draw_white_space = WhitespaceMode::All;
+        let positions: Vec<_> = markers(text, 0..6, 0, &[], &settings)
+            .into_iter()
+            .map(|marker| marker.column)
+            .collect();
+        assert_eq!(positions, [1, 3]);
     }
 }

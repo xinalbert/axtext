@@ -26,7 +26,7 @@ pub use selection::ColumnPoint;
 const EXTRA_ROWS: usize = 24;
 const MAX_GLYPHS: usize = 4096;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Key {
     font_size: f32,
     wrap: bool,
@@ -247,7 +247,7 @@ impl Doc {
             revision: buf.revision(),
             theme_dark: palette.appearance == crate::theme::Scheme::Dark,
             plain,
-            controls: self.controls,
+            controls: self.controls.clone(),
         };
         let grammar = grammar.filter(|_| !plain);
         let scope = grammar.map(|(_, scope)| scope);
@@ -257,22 +257,20 @@ impl Doc {
             self.highlight = grammar
                 .and_then(|(catalog, scope)| catalog.session(scope))
                 .map(Highlight::new);
-        } else if self.key.is_some_and(|old| old.revision != key.revision) {
+        } else if self.key.as_ref().is_some_and(|old| old.revision != key.revision) {
             if let Some(highlight) = &mut self.highlight {
                 highlight.retain_unchanged(buf);
             }
         }
-        if self.key != Some(key) || grammar_changed {
+        if self.key.as_ref() != Some(&key) || grammar_changed {
+            let revision = key.revision;
             let previous = self.key.replace(key);
             self.cells.clear();
             if grammar_changed {
                 self.extra_rows.clear();
-            } else if let Some(old) = previous {
-                if (Key {
-                    revision: key.revision,
-                    ..old
-                }) == key
-                {
+            } else if let Some(mut old) = previous {
+                old.revision = revision;
+                if self.key.as_ref() == Some(&old) {
                     self.extra_rows.retain(|line, height| {
                         buf.lines().get(*line).is_some_and(|text| {
                             std::ptr::addr_eq(height.text.as_ptr(), Arc::as_ptr(text))
@@ -339,7 +337,7 @@ impl Doc {
                 font,
                 glyph_width,
                 buf.tab_size,
-                self.controls,
+                &self.controls,
             );
             job.wrap = wrap_setting(wrap && !long, width);
             let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
@@ -360,7 +358,7 @@ impl Doc {
             } else {
                 changed |= self.extra_rows.remove(&line).is_some();
             }
-            let columns = invisibles::columns(display, buf.tab_size, self.controls);
+            let columns = invisibles::columns(display, buf.tab_size, &self.controls);
             self.cells.insert(
                 line,
                 Cell {
@@ -456,7 +454,7 @@ fn style_job_text(
     font_id: &FontId,
     glyph_w: f32,
     tab_size: usize,
-    controls: Controls,
+    controls: &Controls,
 ) -> LayoutJob {
     let tab_w = tab_size.max(1) as f32 * glyph_w;
     let mut job = LayoutJob {
@@ -492,7 +490,7 @@ fn fmt(font_id: &FontId, color: Color32) -> TextFormat {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push(job: &mut LayoutJob, s: &str, font_id: &FontId, color: Color32, glyph_w: f32, tab_w: f32, controls: Controls, palette: &Palette) {
+fn push(job: &mut LayoutJob, s: &str, font_id: &FontId, color: Color32, glyph_w: f32, tab_w: f32, controls: &Controls, palette: &Palette) {
     if s.is_empty() {
         return;
     }

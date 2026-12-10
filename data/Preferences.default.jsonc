@@ -40,6 +40,7 @@
   "show_line_endings": false, // Show actual line separators independently of the whitespace mode
   "line_ending_style": "symbol", // symbol: end-of-line arrow; name: LF, CRLF or CR
   "show_control_characters": true, // Show C0/C1, zero-width space, BOM, soft hyphen and bidi format controls
+  "invisible_character_visibility": {}, // Individual overrides. For example: {"U+0020":true,"U+FEFF":false,"CRLF":true}
   "control_character_style": "name", // name: NUL, ZWSP, RLO etc.; codepoint: U+0000 etc.
   "whitespace_color": null, // null uses the theme. Accepts #RRGGBB or #RRGGBBAA
   "trailing_whitespace_color": null, // null uses the theme accent for trailing spaces/tabs

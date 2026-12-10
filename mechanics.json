@@ -116,6 +116,13 @@
    "notes": "Boundary hides single spaces between words. Legacy tracking means selection. Line endings independently show return-arrow symbols or actual LF/CRLF/CR names, including mixed separators; no extra marker for soft wraps or EOF. Controls expand to names or U+ codepoint labels with original/display column mapping, preserving buffer, clipboard and saved bytes. C0/C1, ZWSP, embedded BOM, SHY, WJ and bidi formatting are covered; ZWJ/ZWNJ, combining marks and variation selectors keep shaping. Colors accept hex with optional alpha; null follows the theme. Mode picker and toggles in native/window menus and palette save single-key overrides. File configuration changes load at restart."
   },
   {
+   "name": "default invisible characters",
+   "group": "editing",
+   "value": {"invisible_character_visibility": {}},
+   "notes": "Settings checkboxes record explicit show or hide overrides per character or line ending. Explicit show applies throughout the document. Unspecified entries use the whitespace mode and category switches.",
+   "source": "data/Preferences.ui.json, src/prefs/invisibles.rs, src/paint/invisibles.rs and src/view/invisibles.rs"
+  },
+  {
    "name": "column selection",
    "group": "editing",
    "value": {"add_caret": "Alt/Option+click", "rectangle": ["Alt/Option+drag", "Alt+Shift+drag"], "drag_threshold_points": 3, "collapse": "Escape"},

@@ -624,6 +624,60 @@ mod tests {
     }
 
     #[test]
+    fn invisible_checkboxes_save_independent_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("axtext/Preferences.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r#"{"draw_white_space":"selection"}"#).unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.locale = Locale::English;
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::OpenSettings, &ctx);
+        let frame = |app: &mut App, events| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::view::paint(app, ui),
+            )
+        };
+        let click = |app: &mut App, label| {
+            let output = frame(app, vec![]);
+            let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            }).unwrap_or_else(|| panic!("missing settings control {label}"));
+            output.drop_without_applying_deltas();
+            for pressed in [true, false] {
+                frame(app, vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                    },
+                ]).drop_without_applying_deltas();
+            }
+        };
+        click(&mut app, "Search settings");
+        frame(&mut app, vec![Event::Text("invisible_character_visibility".into())])
+            .drop_without_applying_deltas();
+        click(&mut app, "Space");
+        click(&mut app, "CRLF");
+        click(&mut app, "Space");
+        app.run(Cmd::Save, &ctx);
+        let saved = prefs::parse_overrides(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(saved["draw_white_space"], "selection");
+        assert_eq!(
+            saved["invisible_character_visibility"],
+            serde_json::json!({"U+0020": false, "CRLF": true}),
+        );
+    }
+
+    #[test]
     fn settings_tabs_focus_panes_and_minimap_preview_leaves_preferences_intact() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Preferences.json");

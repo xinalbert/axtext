@@ -27,7 +27,7 @@ impl Doc {
         anchor: ColumnPoint,
         head: ColumnPoint,
     ) -> Vec<Region> {
-        let Some(key) = self.key else {
+        let Some(key) = &self.key else {
             return Vec::new();
         };
         let glyph_w = glyph_width(ctx, font);
@@ -68,10 +68,10 @@ impl Doc {
                     font,
                     glyph_w,
                     buf.tab_size,
-                    self.controls,
+                    &self.controls,
                 );
                 job.wrap = wrap_setting(key.wrap && !long, key.width);
-                let columns = super::invisibles::columns(display, buf.tab_size, self.controls);
+                let columns = super::invisibles::columns(display, buf.tab_size, &self.controls);
                 measured = Cell {
                     galley: ctx.fonts_mut(|fonts| fonts.layout_job(job)),
                     column,

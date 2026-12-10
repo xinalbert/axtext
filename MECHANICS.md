@@ -124,6 +124,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Trim trailing whitespace on save | false | `Preferences.sublime-settings:64` |
 | Ensure newline at EOF on save | false | `Preferences.sublime-settings:71` |
 | Copy and cut selections | All nonempty selections are copied in document order, separated by LF. Cut deletes the same selections as one undo transaction. | `src/buffer.rs` and `src/commands.rs` |
+| Default invisible characters | Each checkbox in Settings records an explicit show or hide value for its character or line ending. An explicit show value displays the marker throughout the document. Entries without overrides follow the whitespace mode and the category switches. The override map defaults to empty. | `data/Preferences.ui.json`, `src/prefs/invisibles.rs`, `src/paint/invisibles.rs` and `src/view/invisibles.rs` |
 | Copy with empty selection | true (copy whole line) | `Preferences.sublime-settings:208` |
 | Highlight line | true | `Preferences.sublime-settings:268` |
 | Draw white space | `none` | `Preferences.sublime-settings:277` |

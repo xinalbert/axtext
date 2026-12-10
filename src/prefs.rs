@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 mod invisibles;
 pub(crate) mod form;
 pub use invisibles::{ControlStyle, LineEndingStyle, WhitespaceMode};
+pub(crate) use invisibles::{control_name, whitespace_kind, Invisible, InvisibleVisibility, WhitespaceKind};
 
 pub(crate) const DEFAULT_PREFERENCES: &str = include_str!("../data/Preferences.default.jsonc");
 const PREFERENCES_NAME: &str = "Preferences.json";
@@ -115,6 +116,8 @@ pub struct Settings {
     pub show_line_endings: bool,
     pub line_ending_style: LineEndingStyle,
     pub show_control_characters: bool,
+    #[serde(default)]
+    pub invisible_character_visibility: InvisibleVisibility,
     pub control_character_style: ControlStyle,
     pub whitespace_color: Option<String>,
     pub trailing_whitespace_color: Option<String>,
