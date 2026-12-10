@@ -660,11 +660,19 @@
    "notes": "Shared across windows. Multiple file requests run in the background at any size. Tabs preserve request order. UI updates apply at most four completed loads."
   },
   {
+   "name": "background load budget",
+   "group": "files",
+   "value": 256,
+   "unit": "MiB",
+   "source": "src/loading.rs and data/Preferences.default.jsonc background_load_budget_mib",
+   "notes": "Concurrent loads are budgeted by source bytes. Oversized documents load alone. Paged preview counts up to 1 MiB per load."
+  },
+  {
    "name": "background file open threshold",
    "group": "files",
    "value": 8,
    "unit": "MiB",
-   "source": "src/loading.rs BACKGROUND_BYTES"
+   "source": "src/loading.rs BACKGROUND_OPEN_BYTES"
   },
   {
    "name": "document memory",

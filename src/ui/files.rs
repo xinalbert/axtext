@@ -5,7 +5,7 @@ use super::workspace::{CloseDecision, WindowRequest};
 use crate::buffer::{Buffer, DocumentVersion, SaveResult};
 use crate::cmd::PanelKind;
 use crate::file_io::{Encoding, FileStamp, LineEnding};
-use crate::loading::{Load, BACKGROUND_BYTES, MAX_LOADS};
+use crate::loading::{Load, BACKGROUND_OPEN_BYTES, MAX_LOADS};
 use crate::prefs::Settings;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -88,7 +88,7 @@ struct Saving {
 }
 
 pub(super) fn should_load_in_background(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() >= BACKGROUND_BYTES)
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() >= BACKGROUND_OPEN_BYTES)
 }
 
 pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>, VecDeque<u64>) {
@@ -1087,7 +1087,7 @@ mod tests {
         let mut app = App::new(settings, std::slice::from_ref(&original), None, None);
 
         let line = "external update\n";
-        let external_text = line.repeat((BACKGROUND_BYTES as usize).div_ceil(line.len()));
+        let external_text = line.repeat((BACKGROUND_OPEN_BYTES as usize).div_ceil(line.len()));
         std::fs::write(&original, external_text).unwrap();
         app.run(Cmd::Reload, &ctx);
         assert!(app.is_loading());

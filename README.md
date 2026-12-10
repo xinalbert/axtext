@@ -154,7 +154,7 @@ Settings opens the same editor with a left and right pane.
   dialog. On macOS, it appears as a sheet over the current editor window.
   Saves replace the destination atomically. An existing Save As target or a
   change on disk requires confirmation.
-- Files starting at 8 MiB open and save in the background. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
+- Files starting at 8 MiB open and save in the background. The **Background file load budget (MiB)** setting defaults to 256 MiB of source data across concurrent loads. A file larger than the budget loads on its own. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
 
 Use the sidebar icon at the far left of the bottom status bar to expand or
 collapse the sidebar. It stays available when the sidebar is hidden or no files

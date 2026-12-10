@@ -68,6 +68,7 @@
   "ensure_newline_at_eof_on_save": false, // Add a final newline on save
   "default_line_ending": "LF", // Line ending for new documents. LF, CRLF, or CR
   "fallback_encoding": "UTF-8", // Encoding used when automatic detection needs a fallback
+  "background_load_budget_mib": 256, // Total source size for concurrent background loads in MiB
 
   // Window defaults. Restored windows use their workspace geometry and sidebar state.
   "window_width": 1100.0,

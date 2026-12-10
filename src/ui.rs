@@ -2016,7 +2016,8 @@ mod component_tests {
         let path = temp.path().join("large.txt");
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(b"first\r\nfind this\r\n").unwrap();
-        file.write_all(&vec![b'a'; crate::loading::BACKGROUND_BYTES as usize]).unwrap();
+        file.write_all(&vec![b'a'; crate::loading::BACKGROUND_OPEN_BYTES as usize])
+            .unwrap();
         drop(file);
         let settings = Settings { git_enabled: false, ..Settings::default() };
         let mut app = App::new(settings, &[], Some(temp.path().to_owned()), None);

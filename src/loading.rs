@@ -6,12 +6,68 @@ use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver},
-    Arc, Mutex, OnceLock,
+    Arc, Condvar, Mutex, OnceLock,
 };
 
-pub const BACKGROUND_BYTES: u64 = 8 << 20;
+pub const BACKGROUND_OPEN_BYTES: u64 = 8 << 20;
 const PREVIEW_BYTES: u64 = 1 << 30;
 pub const MAX_LOADS: usize = 4;
+
+// File bytes approximate the transient I/O cost. Preview jobs read one page.
+#[derive(Default)]
+struct LoadBudget {
+    active: Mutex<Vec<(u64, u64)>>,
+    changed: Condvar,
+}
+
+static LOAD_BUDGET: std::sync::LazyLock<LoadBudget> = std::sync::LazyLock::new(LoadBudget::default);
+
+struct LoadPermit<'a> {
+    budget: &'a LoadBudget,
+    reservation: (u64, u64),
+}
+
+impl LoadBudget {
+    fn acquire(&self, bytes: u64, limit: u64, cancel: &AtomicBool) -> io::Result<LoadPermit<'_>> {
+        let bytes = bytes.clamp(1, limit);
+        let mut active = self.active.lock().unwrap();
+        loop {
+            file_io::check_cancel(cancel)?;
+            let effective_limit = active
+                .iter()
+                .fold(limit, |limit, &(_, other)| limit.min(other));
+            let used: u64 = active.iter().map(|&(bytes, _)| bytes).sum();
+            if used + bytes <= effective_limit {
+                let reservation = (bytes, limit);
+                active.push(reservation);
+                return Ok(LoadPermit {
+                    budget: self,
+                    reservation,
+                });
+            }
+            active = self.changed.wait(active).unwrap();
+        }
+    }
+
+    fn cancel(&self, cancel: &AtomicBool) {
+        // Synchronize with wait so a cancellation cannot wake the worker too early.
+        let _active = self.active.lock().unwrap();
+        cancel.store(true, Ordering::Relaxed);
+        self.changed.notify_all();
+    }
+}
+
+impl Drop for LoadPermit<'_> {
+    fn drop(&mut self) {
+        let mut active = self.budget.active.lock().unwrap();
+        let index = active
+            .iter()
+            .position(|&entry| entry == self.reservation)
+            .unwrap();
+        active.swap_remove(index);
+        self.budget.changed.notify_all();
+    }
+}
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -85,7 +141,7 @@ impl Load {
 
 impl Drop for Load {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        LOAD_BUDGET.cancel(&self.cancel);
     }
 }
 
@@ -97,7 +153,15 @@ fn load(
     cancel: &AtomicBool,
 ) -> io::Result<Loaded> {
     let len = std::fs::metadata(path)?.len();
-    if offset.is_some() || len >= PREVIEW_BYTES {
+    let preview = offset.is_some() || len >= PREVIEW_BYTES;
+    let bytes = if preview {
+        len.min(file_io::PAGE_BYTES)
+    } else {
+        len
+    };
+    let limit = u64::from(settings.background_load_budget_mib.get()) << 20;
+    let _permit = LOAD_BUDGET.acquire(bytes, limit, cancel)?;
+    if preview {
         let (text, format, stamp, offset, len) =
             file_io::read_page(path, offset.unwrap_or(0), encoding, cancel)?;
         let buffer = Buffer::from_page(&text, path, format, stamp, settings);
@@ -115,6 +179,35 @@ fn load(
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom, Write};
+
+    #[test]
+    fn background_budget_releases_capacity_and_cancels_waiters() {
+        use std::time::Duration;
+        let budget = LoadBudget::default();
+        let active = AtomicBool::new(false);
+        let stop = AtomicBool::new(false);
+        let first = budget.acquire(7, 10, &active).unwrap();
+        std::thread::scope(|scope| {
+            let (sender, receiver) = mpsc::channel();
+            let budget_ref = &budget;
+            let stop_ref = &stop;
+            scope.spawn(move || {
+                let result = budget_ref.acquire(4, 10, stop_ref);
+                sender.send(result.err().map(|error| error.kind())).unwrap();
+            });
+            assert!(receiver.recv_timeout(Duration::from_millis(30)).is_err());
+            budget.cancel(&stop);
+            assert_eq!(
+                receiver.recv_timeout(Duration::from_secs(2)).unwrap(),
+                Some(io::ErrorKind::Interrupted)
+            );
+        });
+        drop(first);
+        let oversized = budget.acquire(20, 10, &active).unwrap();
+        assert_eq!(oversized.reservation, (10, 10));
+        drop(oversized);
+        assert!(budget.acquire(4, 10, &active).is_ok());
+    }
 
     #[test]
     fn preview_keeps_internal_bom_characters_at_page_start() {

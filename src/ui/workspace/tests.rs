@@ -435,7 +435,9 @@ fn legacy_workspace_reserves_slots_for_background_loads() {
     let mut large = fs::File::create(&slow).unwrap();
     use std::io::Write;
     large.write_all(b"background document\n").unwrap();
-    large.set_len(crate::loading::BACKGROUND_BYTES).unwrap();
+    large
+        .set_len(crate::loading::BACKGROUND_OPEN_BYTES)
+        .unwrap();
     fs::write(&fast, "second document").unwrap();
     fs::write(
         directory.path().join("session.json"),

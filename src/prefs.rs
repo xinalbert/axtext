@@ -108,6 +108,7 @@ pub struct Settings {
     pub default_line_ending: String,
     #[serde(rename = "fallback_encoding")]
     pub fallback_encoding: String,
+    pub background_load_budget_mib: std::num::NonZeroU32,
     #[serde(rename = "draw_white_space")]
     pub draw_white_space: WhitespaceMode,
     pub show_spaces: bool,
