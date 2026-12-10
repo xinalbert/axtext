@@ -49,7 +49,6 @@ pub(crate) use files::{file_name, FileDialog};
 use fonts::install_fonts;
 pub(crate) use input::outline_id;
 pub use input::{console_id, edit_id, find_id, overlay_id, palette_id, prompt_id, replace_id};
-use screenshot::SAMPLE;
 pub use screenshot::{image_spread, write_png, Shot};
 pub use tab::Tab;
 
@@ -211,7 +210,12 @@ impl App {
         let pal = Palette::new(scheme_for(&settings));
         let (mut tabs, startup_restore) = files::startup_tabs(&settings, files);
         if tabs.is_empty() {
-            tabs.push(Tab::new(Buffer::from_text(SAMPLE, &settings)));
+            let buffer = if shot.is_some() {
+                Buffer::from_text(screenshot::SAMPLE, &settings)
+            } else {
+                Buffer::untitled(&settings)
+            };
+            tabs.push(Tab::new(buffer));
         }
         let recent: Vec<PathBuf> = tabs.iter().filter_map(|t| t.buf.path.clone()).collect();
         let side_open = folder.is_some() || settings.side_bar_visible;

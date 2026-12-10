@@ -646,6 +646,13 @@
    "source": "Preferences.sublime-settings:244"
   },
   {
+   "name": "startup document",
+   "group": "files",
+   "value": "Blank untitled document when launching without files or a saved workspace",
+   "source": "src/main.rs, src/ui.rs and src/ui/screenshot.rs",
+   "notes": "Screenshot mode can open the rendering sample."
+  },
+  {
    "name": "hot exit",
    "group": "files",
    "value": true,

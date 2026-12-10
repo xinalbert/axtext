@@ -91,8 +91,8 @@ impl App {
     }
 }
 
-/// What a fresh window shows. Written for this program; it exercises the
-/// highlighter, the wrap cache, the gutter and the minimap at once.
+/// The fallback document for screenshot mode exercises the highlighter,
+/// wrap cache, gutter and minimap.
 pub(super) const SAMPLE: &str = r#"// axtext — a small editor, painted by hand
 // 中文：用输入法打字可以显示汉字
 //

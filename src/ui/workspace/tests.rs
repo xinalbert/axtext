@@ -12,6 +12,19 @@ fn workspace(path: &std::path::Path) -> Workspace {
 }
 
 #[test]
+fn first_launch_opens_a_blank_untitled_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = workspace(directory.path());
+    let [tab] = &app.root.tabs[..] else {
+        panic!("first launch should open one document");
+    };
+    assert!(tab.buf.is_empty_file());
+    assert!(tab.buf.path.is_none());
+    assert!(!tab.buf.dirty);
+    assert_eq!(tab.buf.head(), Pt::default());
+}
+
+#[test]
 fn branch_switch_checks_unsaved_documents_in_other_windows() {
     use crate::git::{Action, Git};
     use crate::ui::source_control::Request;
