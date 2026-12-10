@@ -1,6 +1,7 @@
 //! Rules for the settings form and lossless edits of its shared JSONC draft.
 
 use crate::buffer::{Buffer, Pt};
+use crate::file_io::Encoding;
 use crate::i18n::Locale;
 use jsonc_parser::cst::{CstInputValue, CstLeafNode, CstNode, CstRootNode};
 use serde::Deserialize;
@@ -36,8 +37,19 @@ pub(crate) struct Rule {
 }
 
 pub(crate) static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../data/Preferences.ui.json"))
-        .expect("read bundled settings UI rules")
+    let mut groups: Vec<Group> =
+        serde_json::from_str(include_str!("../../data/Preferences.ui.json"))
+            .expect("read bundled settings UI rules");
+    let fallback = groups
+        .iter_mut()
+        .flat_map(|group| &mut group.settings)
+        .find(|rule| rule.key == "fallback_encoding")
+        .expect("fallback encoding setting");
+    fallback.choices = Encoding::ALL
+        .into_iter()
+        .map(|encoding| Value::from(encoding.label()))
+        .collect();
+    groups
 });
 
 pub(crate) enum Edit {
@@ -183,7 +195,6 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_io::Encoding;
     use crate::prefs::{parse_overrides, Settings};
     use serde_json::json;
 

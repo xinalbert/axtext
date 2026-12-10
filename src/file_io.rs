@@ -61,7 +61,7 @@ impl Encoding {
     }
 
     pub fn has_default_bom(self) -> bool {
-        matches!(self, Self::Utf8Bom | Self::Utf16Le | Self::Utf16Be)
+        !self.bom().is_empty()
     }
 
     fn bom(self) -> &'static [u8] {
@@ -145,28 +145,53 @@ pub struct Format {
     pub ending_override: bool,
 }
 
+fn detect_bom(bytes: &[u8]) -> Option<Encoding> {
+    [Encoding::Utf8Bom, Encoding::Utf16Le, Encoding::Utf16Be]
+        .into_iter()
+        .find(|encoding| bytes.starts_with(encoding.bom()))
+}
+
+fn resolve_encoding(
+    requested: Option<Encoding>,
+    detected: Option<Encoding>,
+    fallback: Encoding,
+) -> (Encoding, bool) {
+    let encoding = match (requested, detected) {
+        (Some(Encoding::Utf8), Some(Encoding::Utf8Bom)) => Encoding::Utf8Bom,
+        (Some(encoding), _) | (None, Some(encoding)) => encoding,
+        (None, None) => fallback,
+    };
+    let bom = detected == Some(encoding);
+    if encoding == Encoding::Utf8Bom && !bom {
+        (Encoding::Utf8, false)
+    } else {
+        (encoding, bom)
+    }
+}
+
 pub fn decode(
     bytes: &[u8],
     requested: Option<Encoding>,
     fallback: Encoding,
 ) -> io::Result<(Cow<'_, str>, Encoding, bool)> {
-    let detected = [Encoding::Utf8Bom, Encoding::Utf16Le, Encoding::Utf16Be]
-        .into_iter()
-        .find(|encoding| bytes.starts_with(encoding.bom()));
-    let encoding = match (requested, detected) {
-        (Some(Encoding::Utf8), Some(Encoding::Utf8Bom)) => Encoding::Utf8Bom,
-        (Some(encoding), _) | (None, Some(encoding)) => encoding,
-        (None, None) if std::str::from_utf8(bytes).is_ok() => Encoding::Utf8,
-        (None, None) => fallback,
-    };
-    let bom = detected == Some(encoding);
+    let detected = detect_bom(bytes);
+    if requested.is_none() && detected.is_none() {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return Ok((Cow::Borrowed(text), Encoding::Utf8, false));
+        }
+    }
+    let (encoding, bom) = resolve_encoding(requested, detected, fallback);
     let bytes = if bom {
         &bytes[encoding.bom().len()..]
     } else {
         bytes
     };
+    Ok((decode_bytes(bytes, encoding)?, encoding, bom))
+}
+
+fn decode_bytes(bytes: &[u8], encoding: Encoding) -> io::Result<Cow<'_, str>> {
     let invalid = || encoding.invalid_text();
-    let text = match encoding {
+    Ok(match encoding {
         Encoding::Utf8 | Encoding::Utf8Bom => {
             Cow::Borrowed(std::str::from_utf8(bytes).map_err(|_| invalid())?)
         }
@@ -191,13 +216,7 @@ pub fn decode(
             .expect("legacy codec")
             .decode_without_bom_handling_and_without_replacement(bytes)
             .ok_or_else(invalid)?,
-    };
-    let encoding = if encoding == Encoding::Utf8Bom && !bom {
-        Encoding::Utf8
-    } else {
-        encoding
-    };
-    Ok((text, encoding, bom))
+    })
 }
 
 pub fn encode(text: &str, format: &Format, writer: &mut impl Write) -> io::Result<()> {
@@ -387,22 +406,16 @@ pub fn read_page(
     let len = metadata.len();
     let offset = offset.min(len.saturating_sub(1) / PAGE_BYTES * PAGE_BYTES);
     let mut head = [0; 3];
-    let head_len = file.read(&mut head)?;
-    let encoding = encoding
-        .or_else(|| {
-            [Encoding::Utf8Bom, Encoding::Utf16Le, Encoding::Utf16Be]
-                .into_iter()
-                .find(|encoding| head[..head_len].starts_with(encoding.bom()))
-        })
-        .unwrap_or_default();
-    let (text, encoding, bom) = if matches!(
+    let head = &mut head[..len.min(3) as usize];
+    file.read_exact(head)?;
+    let (encoding, bom) = resolve_encoding(encoding, detect_bom(head), Encoding::Utf8);
+    let text = if matches!(
         encoding,
         Encoding::Gb18030 | Encoding::Big5 | Encoding::ShiftJis | Encoding::EucKr
     ) {
-        let text = read_multibyte_page(&mut file, offset, len, encoding, cancel)?;
-        (text, encoding, false)
+        read_multibyte_page(&mut file, offset, len, encoding, cancel)?
     } else {
-        read_aligned_page(&mut file, offset, encoding, cancel)?
+        read_aligned_page(&mut file, offset, encoding, bom, cancel)?
     };
     if FileStamp::at(path)?.as_ref() != Some(&stamp) {
         return Err(io::Error::other("file changed while it was being read"));
@@ -419,14 +432,19 @@ fn read_aligned_page(
     file: &mut File,
     offset: u64,
     encoding: Encoding,
+    bom: bool,
     cancel: &AtomicBool,
-) -> io::Result<(String, Encoding, bool)> {
+) -> io::Result<String> {
     file.seek(SeekFrom::Start(offset))?;
     check_cancel(cancel)?;
     let mut bytes = Vec::with_capacity(PAGE_BYTES as usize + 4);
     file.take(PAGE_BYTES + 4).read_to_end(&mut bytes)?;
     check_cancel(cancel)?;
-    let mut start = 0;
+    let mut start = if offset == 0 && bom {
+        encoding.bom().len()
+    } else {
+        0
+    };
     let mut end = bytes.len().min(PAGE_BYTES as usize);
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
         let continuation = |b: u8| b & 0xc0 == 0x80;
@@ -451,20 +469,17 @@ fn read_aligned_page(
             end += 2;
         }
     }
-    let (text, actual, bom) =
-        decode(&bytes[start..end], Some(encoding), encoding).or_else(|error| {
-            if encoding == Encoding::Gbk {
-                let (text, _, _) = encoding_rs::GBK.decode(&bytes[start..end]);
-                Ok((text, encoding, false))
-            } else {
-                Err(error)
-            }
-        })?;
-    Ok((
-        text.into_owned(),
-        if offset == 0 { actual } else { encoding },
-        bom,
-    ))
+    let bytes = bytes
+        .get(start..end)
+        .ok_or_else(|| encoding.invalid_text())?;
+    let text = decode_bytes(bytes, encoding).or_else(|error| {
+        if encoding == Encoding::Gbk {
+            Ok(encoding_rs::GBK.decode_without_bom_handling(bytes).0)
+        } else {
+            Err(error)
+        }
+    })?;
+    Ok(text.into_owned())
 }
 
 fn read_multibyte_page(

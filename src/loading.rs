@@ -117,6 +117,31 @@ mod tests {
     use std::io::{Seek, SeekFrom, Write};
 
     #[test]
+    fn preview_keeps_internal_bom_characters_at_page_start() {
+        for encoding in [Encoding::Utf8Bom, Encoding::Utf16Le, Encoding::Utf16Be] {
+            let mut bytes = Vec::new();
+            let format = file_io::Format {
+                encoding,
+                bom: true,
+                ..Default::default()
+            };
+            file_io::encode("", &format, &mut bytes).unwrap();
+            let ascii_bytes = if encoding == Encoding::Utf8Bom { 1 } else { 2 };
+            let text = "a".repeat((file_io::PAGE_BYTES as usize - bytes.len()) / ascii_bytes);
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file_io::encode(&format!("{text}\u{feff}next"), &format, &mut file).unwrap();
+            let cancel = AtomicBool::new(false);
+            let first = file_io::read_page(file.path(), 0, None, &cancel).unwrap();
+            assert_eq!(first.0, text);
+            let second =
+                file_io::read_page(file.path(), file_io::PAGE_BYTES, None, &cancel).unwrap();
+            assert_eq!(second.0, "\u{feff}next");
+            assert_eq!(second.1.encoding, encoding);
+            assert!(second.1.bom);
+        }
+    }
+
+    #[test]
     fn file_loading_workers_limit_concurrent_jobs() {
         use std::sync::{atomic::AtomicUsize, Condvar};
         use std::time::Duration;
