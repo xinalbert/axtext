@@ -1,0 +1,208 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+      - '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.ref_name }}
+
+jobs:
+  verify:
+    name: Verify release tag
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      tag_object: ${{ steps.tag.outputs.tag_object }}
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify annotated tag and release metadata
+        id: tag
+        shell: bash
+        run: |
+          tag_ref="refs/tags/$RELEASE_TAG"
+          if [[ "$(git cat-file -t "$tag_ref")" != 'tag' ]]; then
+            echo "Expected an annotated tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          commit=$(git rev-parse "$tag_ref^{commit}")
+          test "$commit" = "$(git rev-parse HEAD)"
+          test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          python3 scripts/release_version.py verify --tag "$RELEASE_TAG"
+          printf 'commit=%s\ntag_object=%s\n' "$commit" "$(git rev-parse "$tag_ref")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and package (${{ matrix.platform }})
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            extension: tar.gz
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+            extension: tar.gz
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
+            extension: zip
+            macos_arch: x86_64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            extension: zip
+            macos_arch: arm64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            extension: zip
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform: windows-arm64
+            extension: zip
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0-${{ matrix.target }}
+      CARGO_TARGET_DIR: target
+      RELEASE_TARGET: ${{ matrix.target }}
+      PACKAGE_NAME: axtext-${{ github.ref_name }}-${{ matrix.platform }}
+      ARCHIVE: dist/axtext-${{ github.ref_name }}-${{ matrix.platform }}.${{ matrix.extension }}
+    steps:
+      - name: Check out verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+
+      - name: Install Rust
+        run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Test release build
+        run: cargo test --release --locked --target ${{ matrix.target }}
+
+      - name: Package Linux archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist "$PACKAGE_NAME"
+          cp "target/$RELEASE_TARGET/release/axtext" "$PACKAGE_NAME/"
+          cp -R grammars "$PACKAGE_NAME/"
+          "./$PACKAGE_NAME/axtext" --version
+          tar -czf "$ARCHIVE" "$PACKAGE_NAME"
+
+      - name: Package macOS application
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_ARCH: ${{ matrix.macos_arch }}
+        run: |
+          app=dist/axtext.app
+          AXTEXT_BINARY_PATH="target/$RELEASE_TARGET/release/axtext" sh packaging/macos/build-app.sh "$app"
+          lipo "$app/Contents/MacOS/axtext" -verify_arch "$MACOS_ARCH"
+          "$app/Contents/MacOS/axtext" --version
+          ditto -c -k --keepParent "$app" "$ARCHIVE"
+
+      - name: Package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist, $env:PACKAGE_NAME | Out-Null
+          Copy-Item "target/$env:RELEASE_TARGET/release/axtext.exe" "$env:PACKAGE_NAME/"
+          Copy-Item -Recurse grammars "$env:PACKAGE_NAME/"
+          & "./$env:PACKAGE_NAME/axtext.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path $env:PACKAGE_NAME -DestinationPath $env:ARCHIVE
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify archives and publish
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_TAG_OBJECT: ${{ needs.verify.outputs.tag_object }}
+        run: |
+          prefix="axtext-$RELEASE_TAG"
+          assets=(
+            "$prefix-linux-x86_64.tar.gz" "$prefix-linux-arm64.tar.gz"
+            "$prefix-macos-x86_64.zip" "$prefix-macos-arm64.zip"
+            "$prefix-windows-x86_64.zip" "$prefix-windows-arm64.zip"
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "Missing or empty release archive: $asset" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+
+          tag_object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')
+          if [[ "$tag_object" != "$VERIFIED_TAG_OBJECT" ]]; then
+            echo "The release tag changed after verification: $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+          if draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == 'false' ]]; then
+              echo "Release $RELEASE_TAG is already published."
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "axtext $RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" "${assets[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
