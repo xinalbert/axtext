@@ -23,13 +23,31 @@ tags fixed.
 | `2026-12-08` | `2026.12.8` | `2026.12.8` | `20261208` |
 | `2026-12-08-1` | `2026.12.8+1` | `2026.12.8` | `20261208.1` |
 
-Synchronize the manifest, lockfile, and bundle metadata, then verify the exact
-release tag before tagging the metadata commit.
+Substitute the next unused release tag for the example below. Synchronize and
+verify the version metadata, commit it with the release changes, then push the
+annotated tag to GitHub. Use the remote that points to the GitHub repository,
+shown here as `github`. If the version files already match the tag, use the
+existing release commit.
 
 ```sh
-python3 scripts/release_version.py sync --tag 2026-12-08
-python3 scripts/release_version.py verify --tag 2026-12-08
+release_tag=2026-12-08
+python3 scripts/release_version.py sync --tag "$release_tag"
+python3 scripts/release_version.py verify --tag "$release_tag"
+git add Cargo.toml Cargo.lock packaging/macos/Info.plist
+git commit -m "Release axtext $release_tag"
+git tag -a "$release_tag" -m "axtext $release_tag"
+git push github "refs/tags/$release_tag"
 ```
 
-The build script verifies these three files against the version in the Cargo
-manifest before packaging.
+The tagged commit must include the [Release workflow](../../.github/workflows/release.yml).
+The workflow verifies the tag and version metadata, then builds and tests x86_64
+and ARM64 on Windows, macOS, and Linux. When all six builds succeed, it publishes
+a GitHub Release with generated notes and `SHA256SUMS`.
+
+| Platform | Files in the release |
+| --- | --- |
+| Windows | ZIP archives containing `axtext.exe` and `grammars/` |
+| macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with bundled grammars |
+| Linux | `tar.gz` archives containing `axtext` and `grammars/`, built on Ubuntu 24.04 |
+
+The local macOS build script also verifies the version metadata before packaging.

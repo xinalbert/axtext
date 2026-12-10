@@ -15,6 +15,24 @@ cargo test --locked
 Use `--offline` for a warmed Cargo cache. For a targeted buffer check, pass
 `buffer::tests` as the test filter.
 
+## Releases
+
+- Choose the next unused annotated Git tag in `YYYY-MM-DD` or `YYYY-MM-DD-N`
+  format. Use a positive integer `N` for later releases on the same date.
+  Keep published tags fixed.
+- Before tagging, run `python3 scripts/release_version.py sync --tag <tag>` and
+  `python3 scripts/release_version.py verify --tag <tag>`. Commit the synchronized
+  versions in `Cargo.toml`, `Cargo.lock`, and `packaging/macos/Info.plist` together.
+  Tag the commit containing the release workflow, and use the `github` remote
+  for the tag push.
+- Keep the CI and release matrices aligned across Windows, macOS, and Linux on
+  x86_64 and ARM64. Build and test all six targets with `--locked` from the
+  verified tagged commit. Package the TextMate grammars with each distribution
+  and use the existing macOS app bundle script.
+- Publish through the tag-triggered workflow after all six archives are present.
+  Include generated release notes and `SHA256SUMS`.
+  [Release workflow](.github/workflows/release.yml) · [Release guide](packaging/macos/README.md#release-versions)
+
 ## Project conventions
 
 - Pin `axeguiponent` to a Git revision from
