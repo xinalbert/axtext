@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
@@ -405,6 +406,7 @@ pub fn read_page(
     path: &Path,
     offset: u64,
     encoding: Option<Encoding>,
+    fallback: Encoding,
     cancel: &AtomicBool,
 ) -> io::Result<(String, Format, FileStamp, u64, u64)> {
     check_cancel(cancel)?;
@@ -428,14 +430,33 @@ pub fn read_page(
     let mut head = [0; 3];
     let head = &mut head[..len.min(3) as usize];
     file.read_exact(head)?;
-    let (encoding, bom) = resolve_encoding(encoding, detect_bom(head), Encoding::Utf8);
-    let text = if matches!(
-        encoding,
-        Encoding::Gb18030 | Encoding::Big5 | Encoding::ShiftJis | Encoding::EucKr
-    ) {
-        read_multibyte_page(&mut file, offset, len, encoding, cancel)?
-    } else {
-        read_aligned_page(&mut file, offset, encoding, bom, cancel)?
+    let detected = detect_bom(head);
+    let (initial, bom) = resolve_encoding(encoding, detected, Encoding::Utf8);
+    let nominal_end = offset.saturating_add(PAGE_BYTES).min(len);
+    let mut read = |encoding, bom| {
+        let start = after_split_crlf(&mut file, offset, len, encoding)?;
+        let end = after_split_crlf(&mut file, nominal_end, len, encoding)?;
+        let bytes = start..end;
+        if matches!(
+            encoding,
+            Encoding::Gbk | Encoding::Gb18030 | Encoding::Big5 | Encoding::ShiftJis | Encoding::EucKr
+        ) {
+            read_multibyte_page(&mut file, bytes, len, encoding, cancel)
+        } else {
+            read_aligned_page(&mut file, bytes, encoding, bom, cancel)
+        }
+    };
+    let (text, encoding) = match read(initial, bom) {
+        Err(error)
+            if error.kind() == io::ErrorKind::InvalidData
+                && encoding.is_none()
+                && detected.is_none()
+                && !matches!(fallback, Encoding::Utf8 | Encoding::Utf8Bom) =>
+        {
+            let (fallback, _) = resolve_encoding(None, None, fallback);
+            (read(fallback, false)?, fallback)
+        }
+        result => (result?, initial),
     };
     if FileStamp::at(path)?.as_ref() != Some(&stamp) {
         return Err(io::Error::other("file changed while it was being read"));
@@ -448,27 +469,54 @@ pub fn read_page(
     Ok((text, format, stamp, offset, len))
 }
 
+/// Assign both code units of a CRLF separator to the page containing CR.
+fn after_split_crlf(
+    file: &mut File,
+    boundary: u64,
+    len: u64,
+    encoding: Encoding,
+) -> io::Result<u64> {
+    let (separator, unit): (&[u8], u64) = match encoding {
+        Encoding::Utf16Le => (b"\r\0\n\0", 2),
+        Encoding::Utf16Be => (b"\0\r\0\n", 2),
+        _ => (b"\r\n", 1),
+    };
+    if boundary < unit || len - boundary < unit {
+        return Ok(boundary);
+    }
+    let mut bytes = [0; 4];
+    let pair = &mut bytes[..separator.len()];
+    file.seek(SeekFrom::Start(boundary - unit))?;
+    file.read_exact(pair)?;
+    Ok(if pair == separator {
+        boundary + unit
+    } else {
+        boundary
+    })
+}
+
 fn read_aligned_page(
     file: &mut File,
-    offset: u64,
+    page: Range<u64>,
     encoding: Encoding,
     bom: bool,
     cancel: &AtomicBool,
 ) -> io::Result<String> {
-    file.seek(SeekFrom::Start(offset))?;
+    file.seek(SeekFrom::Start(page.start))?;
     check_cancel(cancel)?;
-    let mut bytes = Vec::with_capacity(PAGE_BYTES as usize + 4);
-    file.take(PAGE_BYTES + 4).read_to_end(&mut bytes)?;
+    let length = page.end - page.start;
+    let mut bytes = Vec::with_capacity(length as usize + 4);
+    file.take(length + 4).read_to_end(&mut bytes)?;
     check_cancel(cancel)?;
-    let mut start = if offset == 0 && bom {
+    let mut start = if page.start == 0 && bom {
         encoding.bom().len()
     } else {
         0
     };
-    let mut end = bytes.len().min(PAGE_BYTES as usize);
+    let mut end = bytes.len().min(length as usize);
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
         let continuation = |b: u8| b & 0xc0 == 0x80;
-        while offset > 0 && start < end && continuation(bytes[start]) {
+        while page.start > 0 && start < end && continuation(bytes[start]) {
             start += 1;
         }
         while end < bytes.len() && continuation(bytes[end]) {
@@ -482,7 +530,7 @@ fn read_aligned_page(
                 u16::from_be_bytes([bytes[i], bytes[i + 1]])
             }
         };
-        if offset > 0 && (0xdc00..=0xdfff).contains(&unit(0)) {
+        if page.start > 0 && (0xdc00..=0xdfff).contains(&unit(0)) {
             start = 2;
         }
         if end + 2 <= bytes.len() && (0xd800..=0xdbff).contains(&unit(end - 2)) {
@@ -492,25 +540,18 @@ fn read_aligned_page(
     let bytes = bytes
         .get(start..end)
         .ok_or_else(|| encoding.invalid_text())?;
-    let text = decode_bytes(bytes, encoding).or_else(|error| {
-        if encoding == Encoding::Gbk {
-            Ok(encoding_rs::GBK.decode_without_bom_handling(bytes).0)
-        } else {
-            Err(error)
-        }
-    })?;
-    Ok(text.into_owned())
+    Ok(decode_bytes(bytes, encoding)?.into_owned())
 }
 
 fn read_multibyte_page(
     file: &mut File,
-    offset: u64,
+    page: Range<u64>,
     len: u64,
     encoding: Encoding,
     cancel: &AtomicBool,
 ) -> io::Result<String> {
     let mut buffer = vec![0; 64 * 1024];
-    let mut start = offset;
+    let mut start = page.start;
     while start > 0 {
         let block = start.saturating_sub(buffer.len() as u64);
         let size = (start - block) as usize;
@@ -542,20 +583,19 @@ fn read_multibyte_page(
         }
     };
     file.seek(SeekFrom::Start(start))?;
-    while start < offset {
+    while start < page.start {
         check_cancel(cancel)?;
-        let size = (offset - start).min(buffer.len() as u64) as usize;
+        let size = (page.start - start).min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..size])?;
         decode(&buffer[..size], &mut text, false)?;
         text.clear();
         start += size as u64;
     }
     check_cancel(cancel)?;
-    let end = offset.saturating_add(PAGE_BYTES).min(len);
-    buffer.resize((end - offset) as usize, 0);
+    buffer.resize((page.end - page.start) as usize, 0);
     file.read_exact(&mut buffer)?;
     // A character completed beyond this page's byte range appears on the next page.
-    decode(&buffer, &mut text, end == len)?;
+    decode(&buffer, &mut text, page.end == len)?;
     Ok(text)
 }
 

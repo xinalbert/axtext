@@ -92,6 +92,8 @@ fn load_queue() -> mpsc::Sender<Job> {
 pub struct Page {
     pub offset: u64,
     pub len: u64,
+    /// An explicit encoding or a fallback already identified while paging.
+    pub encoding: Option<Encoding>,
 }
 
 pub struct Loaded {
@@ -162,12 +164,21 @@ fn load(
     let limit = u64::from(settings.background_load_budget_mib.get()) << 20;
     let _permit = LOAD_BUDGET.acquire(bytes, limit, cancel)?;
     if preview {
+        let fallback = crate::editorconfig::Rules::for_path(path)
+            .encoding
+            .unwrap_or_else(|| Encoding::from_setting(&settings.fallback_encoding));
         let (text, format, stamp, offset, len) =
-            file_io::read_page(path, offset.unwrap_or(0), encoding, cancel)?;
+            file_io::read_page(path, offset.unwrap_or(0), encoding, fallback, cancel)?;
+        let encoding =
+            (encoding.is_some() || format.encoding != Encoding::Utf8).then_some(format.encoding);
         let buffer = Buffer::from_page(&text, path, format, stamp, settings);
         Ok(Loaded {
             buffer,
-            page: Some(Page { offset, len }),
+            page: Some(Page {
+                offset,
+                len,
+                encoding,
+            }),
         })
     } else {
         let buffer = Buffer::open_cancellable(path, settings, encoding, cancel)?;
@@ -179,6 +190,56 @@ fn load(
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom, Write};
+
+    #[test]
+    fn large_preview_uses_fallback_after_an_ascii_page() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.seek(SeekFrom::Start(file_io::PAGE_BYTES)).unwrap();
+        file.write_all(&[0xd6, 0xd0, b'\n']).unwrap(); // 中 in GBK
+        file.as_file().set_len(PREVIEW_BYTES).unwrap();
+        let settings = Settings {
+            fallback_encoding: "GBK".to_owned(),
+            ..Settings::default()
+        };
+        let stop = AtomicBool::new(false);
+        let first = load(file.path(), &settings, None, None, &stop).unwrap();
+        assert_eq!(first.buffer.format.encoding, Encoding::Utf8);
+        assert_eq!(first.page.unwrap().encoding, None);
+        let offset = Some(file_io::PAGE_BYTES);
+        let second = load(file.path(), &settings, None, offset, &stop).unwrap();
+        assert_eq!(second.buffer.line_text(0), "中");
+        assert_eq!(second.page.unwrap().encoding, Some(Encoding::Gbk));
+        assert!(load(file.path(), &settings, Some(Encoding::Utf8), offset, &stop).is_err());
+    }
+
+    #[test]
+    fn large_preview_keeps_crlf_on_one_page() {
+        for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be, Encoding::Gbk] {
+            let format = file_io::Format {
+                encoding,
+                bom: encoding.has_default_bom(),
+                ..Default::default()
+            };
+            let mut bom = Vec::new();
+            file_io::encode("", &format, &mut bom).unwrap();
+            let unit = if matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be) {
+                2
+            } else {
+                1
+            };
+            let prefix = "a".repeat((file_io::PAGE_BYTES as usize - bom.len()) / unit - 1);
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file_io::encode(&format!("{prefix}\r\nnext"), &format, &mut file).unwrap();
+            let stop = AtomicBool::new(false);
+            let read = |offset| {
+                file_io::read_page(file.path(), offset, Some(encoding), Encoding::Utf8, &stop)
+                    .unwrap()
+                    .0
+            };
+            assert_eq!(&read(0)[prefix.len()..], "\r\n");
+            assert_eq!(read(file_io::PAGE_BYTES), "next");
+        }
+    }
 
     #[test]
     fn background_budget_releases_capacity_and_cancels_waiters() {
@@ -224,10 +285,11 @@ mod tests {
             let mut file = tempfile::NamedTempFile::new().unwrap();
             file_io::encode(&format!("{text}\u{feff}next"), &format, &mut file).unwrap();
             let cancel = AtomicBool::new(false);
-            let first = file_io::read_page(file.path(), 0, None, &cancel).unwrap();
+            let first = file_io::read_page(file.path(), 0, None, Encoding::Utf8, &cancel).unwrap();
             assert_eq!(first.0, text);
             let second =
-                file_io::read_page(file.path(), file_io::PAGE_BYTES, None, &cancel).unwrap();
+                file_io::read_page(file.path(), file_io::PAGE_BYTES, None, Encoding::Utf8, &cancel)
+                    .unwrap();
             assert_eq!(second.0, "\u{feff}next");
             assert_eq!(second.1.encoding, encoding);
             assert!(second.1.bom);

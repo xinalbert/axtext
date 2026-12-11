@@ -715,7 +715,7 @@
    "value": 1,
    "unit": "GiB",
    "source": "src/loading.rs PREVIEW_BYTES",
-   "notes": "Read-only with 1 MiB pages"
+   "notes": "Read-only with 1 MiB pages. Preview uses the explicit encoding or BOM when available, and otherwise tries UTF-8 before the configured fallback. A CRLF at a page boundary stays on the page containing CR."
   },
   {
    "name": "input method composition",

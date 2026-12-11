@@ -400,7 +400,7 @@ impl App {
         if offset != page.offset && offset < page.len {
             self.start_load(
                 path,
-                Some(tab.buf.format.encoding),
+                page.encoding,
                 Some(offset),
                 Some(tab.document_version()),
                 ctx,
@@ -889,7 +889,15 @@ impl App {
         let Some(path) = tab.buf.path.clone() else {
             return;
         };
-        let encoding = encoding.or(Some(tab.buf.format.encoding));
+        let encoding = encoding.or_else(|| {
+            if let Some(view) = &tab.pending_view {
+                view.encoding
+            } else if let Some(page) = tab.page {
+                page.encoding
+            } else {
+                Some(tab.buf.format.encoding)
+            }
+        });
         if tab.pending_view.is_some() || tab.page.is_some() || should_load_in_background(&path) {
             let offset = tab.pending_view.as_ref().and_then(|view| view.page_offset)
                 .or_else(|| tab.page.map(|_| 0));

@@ -318,7 +318,7 @@ impl Tab {
             selections,
             scroll,
             page_offset: self.page.map(|page| page.offset),
-            encoding: Some(self.buf.format.encoding),
+            encoding: self.page.map_or(Some(self.buf.format.encoding), |page| page.encoding),
         }
     }
 }
