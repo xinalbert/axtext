@@ -2,6 +2,35 @@ use super::*;
 use crate::buffer::Region;
 use egui::{Context, Event, Id, Key, Modifiers, PointerButton, RawInput};
 
+#[test]
+fn code_folds_follow_edits_and_undo_and_clear_when_switching_to_plain_text() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.tabs[0].buf = Buffer::from_text("// heading\nfn item() {\n    body();\n}\n", &app.settings);
+    app.tabs[0].buf.lang = crate::syntax::Lang::Rust;
+    app.tabs[0].toggle_fold(1);
+    assert_eq!(app.tabs[0].folds, [2..4]);
+
+    app.tabs[0].buf.set_regions(vec![
+        Region::caret(Pt::default()),
+        Region::caret(Pt::new(1, 0)),
+    ]);
+    app.run(Cmd::Paste("\n".to_owned()), &ctx);
+    app.tabs[0].update_folds();
+    assert_eq!(app.tabs[0].folds, [4..6]);
+
+    app.run(Cmd::Undo, &ctx);
+    app.tabs[0].update_folds();
+    assert_eq!(app.tabs[0].folds, [2..4]);
+    app.run(Cmd::Redo, &ctx);
+    app.tabs[0].update_folds();
+    assert_eq!(app.tabs[0].folds, [4..6]);
+
+    app.run(Cmd::SetSyntax(crate::grammars::Selection::Plain), &ctx);
+    app.tabs[0].update_folds();
+    assert!(app.tabs[0].folds.is_empty());
+}
+
 fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),

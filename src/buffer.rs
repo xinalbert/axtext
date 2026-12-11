@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
+mod line_anchors;
 mod persistence;
 #[cfg(test)]
 mod tests;
@@ -72,6 +73,7 @@ pub struct DocumentVersion {
 #[derive(Clone, Debug)]
 struct Snapshot {
     lines: Lines,
+    line_anchors: Vec<line_anchors::Anchor>,
     regions: Vec<Region>,
     scroll: f32,
     scroll_x: f32,
@@ -85,6 +87,7 @@ struct Snapshot {
 pub struct Buffer {
     pub path: Option<std::path::PathBuf>,
     lines: Lines,
+    pub(crate) line_anchors: line_anchors::Anchors,
     /// At least one selection for each editable document.
     regions: Vec<Region>,
     pub scroll_y: f32,
@@ -123,6 +126,7 @@ impl Buffer {
         Self {
             path: None,
             lines,
+            line_anchors: Default::default(),
             regions: vec![Region::caret(Pt::default())],
             scroll_y: 0.0,
             scroll_x: 0.0,
@@ -537,6 +541,7 @@ impl Buffer {
         if let Some(endings) = &mut self.format.mixed_endings {
             endings.remove(separator);
         }
+        self.line_anchors.splice(line..line + 1, 0);
         let removed = self.lines.remove(line);
         self.estimated_bytes = self.estimated_bytes.saturating_sub(removed.len() + 1);
         removed
@@ -574,6 +579,7 @@ impl Buffer {
 
     fn replace(&mut self, r: Range<Pt>, with: &str) -> Pt {
         let pieces: Vec<&str> = with.split('\n').collect();
+        self.line_anchors.replace(&r, pieces.len() - 1);
 
         if pieces.len() - 1 != r.end.line - r.start.line {
             self.splice_endings(r.start.line..r.end.line, pieces.len() - 1);
@@ -615,6 +621,7 @@ impl Buffer {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             lines: self.lines.clone(),
+            line_anchors: self.line_anchors.snapshot(),
             regions: self.regions.clone(),
             scroll: self.scroll_y,
             scroll_x: self.scroll_x,
@@ -667,6 +674,7 @@ impl Buffer {
 
     fn restore(&mut self, s: Snapshot) {
         self.revision = self.revision.wrapping_add(1);
+        self.line_anchors.restore(&s.line_anchors, &self.lines, &s.lines);
         self.lines = s.lines;
         self.fast_layout = s.fast_layout;
         self.estimated_bytes = s.estimated_bytes;
@@ -966,6 +974,7 @@ impl Buffer {
         let first = set[0];
         let block: Vec<_> = set.iter().map(|&l| self.lines[l].clone()).collect();
         self.splice_endings(last..last, block.len());
+        self.line_anchors.splice(last + 1..last + 1, block.len());
         self.splice_lines(last + 1..last + 1, block);
         let shift = (last + 1 - first) as i64;
         self.regions = self
@@ -1032,12 +1041,14 @@ impl Buffer {
             }
             let prior = self.lines.remove(a - 1);
             self.lines.insert(b, prior);
+            self.line_anchors.move_line(a - 1, b);
         } else {
             if b + 1 >= self.lines.len() {
                 return;
             }
             let next = self.lines.remove(b + 1);
             self.lines.insert(a, next);
+            self.line_anchors.move_line(b + 1, a);
         }
         let d = if up { -1 } else { 1 };
         self.regions = self

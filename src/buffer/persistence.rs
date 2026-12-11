@@ -12,6 +12,7 @@ const BACKGROUND_SAVE_LINES: usize = 100_000;
 pub struct SaveResult {
     stamp: FileStamp,
     lines: Option<(Lines, usize)>,
+    removed_lines: Vec<usize>,
     format: Format,
     rules: crate::editorconfig::Rules,
     pub encoding_conflict: Option<Encoding>,
@@ -239,9 +240,11 @@ impl Buffer {
                 endings.push_back(format.ending);
             }
         }
-        if options.trim || options.final_newline {
-            coalesce_adjacent_cr_lf(&self.lines, &mut changed, &mut format);
-        }
+        let removed_lines = if options.trim || options.final_newline {
+            coalesce_adjacent_cr_lf(&self.lines, &mut changed, &mut format)
+        } else {
+            Vec::new()
+        };
         let stamp = file_io::atomic_write(path, expected, |writer| {
             let parts = text_parts(
                 changed.as_ref().unwrap_or(&self.lines),
@@ -259,6 +262,7 @@ impl Buffer {
         Ok(SaveResult {
             stamp,
             lines,
+            removed_lines,
             format,
             rules,
             encoding_conflict,
@@ -269,6 +273,9 @@ impl Buffer {
         if result.lines.is_some() || result.format != self.format {
             self.begin_edit(now_ms, true);
             if let Some((lines, bytes)) = result.lines {
+                for line in result.removed_lines {
+                    self.line_anchors.splice(line..line + 1, 0);
+                }
                 self.lines = lines;
                 self.estimated_bytes = bytes;
                 self.fast_layout |= self.large_document();
@@ -360,9 +367,13 @@ fn text_parts<'a>(
 }
 
 // A CR followed by an LF through an empty row is one separator on disk.
-fn coalesce_adjacent_cr_lf(original: &Lines, changed: &mut Option<Lines>, format: &mut Format) {
+fn coalesce_adjacent_cr_lf(
+    original: &Lines,
+    changed: &mut Option<Lines>,
+    format: &mut Format,
+) -> Vec<usize> {
     let Some(endings) = &mut format.mixed_endings else {
-        return;
+        return Vec::new();
     };
     let lines = changed.as_ref().unwrap_or(original);
     let indices: Vec<_> = endings
@@ -371,14 +382,15 @@ fn coalesce_adjacent_cr_lf(original: &Lines, changed: &mut Option<Lines>, format
         .enumerate()
         .filter_map(|(index, (&before, &after))| {
             (before == LineEnding::Cr && after == LineEnding::Lf && lines[index + 1].is_empty())
-                .then_some(index)
+                .then_some(index + 1)
         })
         .collect();
-    for index in indices.into_iter().rev() {
+    for &line in indices.iter().rev() {
         changed
             .get_or_insert_with(|| original.clone())
-            .remove(index + 1);
-        endings.set(index, LineEnding::CrLf);
-        endings.remove(index + 1);
+            .remove(line);
+        endings.set(line - 1, LineEnding::CrLf);
+        endings.remove(line);
     }
+    indices.into_iter().rev().collect()
 }

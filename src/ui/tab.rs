@@ -24,7 +24,7 @@ pub struct Tab {
     pub outline: crate::code::blocks::Cache,
     pub outline_query: String,
     document_generation: u64,
-    fold_revision: u64,
+    fold_version: Option<(u64, crate::syntax::Lang, usize)>,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
     selection_count: Option<(u64, Vec<Region>, usize)>,
     recovery: Option<Arc<Mutex<Option<session::Recovery>>>>,
@@ -52,7 +52,7 @@ impl Tab {
             outline: Default::default(),
             outline_query: String::new(),
             document_generation: 0,
-            fold_revision: 0,
+            fold_version: None,
             bracket_cache: None,
             selection_count: None,
             recovery: None,
@@ -114,7 +114,7 @@ impl Tab {
         self.page = page;
         self.doc = paint::new_doc();
         self.folds.clear();
-        self.fold_revision = self.buf.revision();
+        self.fold_version = None;
         self.bracket_cache = None;
         self.selection_count = None;
         self.outline = Default::default();
@@ -122,13 +122,18 @@ impl Tab {
     }
 
     pub fn update_folds(&mut self) {
-        if self.fold_revision != self.buf.revision() {
+        let version = (self.buf.revision(), self.buf.lang, self.buf.tab_size);
+        if self.fold_version != Some(version) {
             self.folds = self
-                .folds
-                .iter()
-                .filter_map(|range| crate::code::fold_range(&self.buf, range.start - 1))
+                .buf
+                .line_anchors
+                .lines()
+                .filter_map(|line| crate::code::fold_range(&self.buf, line))
                 .collect();
-            self.fold_revision = self.buf.revision();
+            self.folds.sort_unstable_by_key(|range| range.start);
+            self.folds.dedup();
+            self.retain_fold_headers();
+            self.fold_version = Some(version);
         }
         self.doc.set_folds(&self.folds);
     }
@@ -137,11 +142,13 @@ impl Tab {
         self.update_folds();
         if let Some(index) = self.folds.iter().position(|range| range.start == line + 1) {
             self.folds.remove(index);
+            self.buf.line_anchors.retain(|header| header != line);
         } else if let Some(range) = self.fold_ranges.range(&self.buf, self.document_version(), line) {
             if range.contains(&self.buf.head().line) {
                 self.buf
                     .set_single_caret(Pt::new(line, self.buf.line_len(line)));
             }
+            self.buf.line_anchors.track(line);
             self.folds.push(range);
             self.folds.sort_unstable_by_key(|range| range.start);
         }
@@ -149,8 +156,18 @@ impl Tab {
     }
 
     pub fn show_line(&mut self, line: usize) {
+        self.update_folds();
         self.folds.retain(|range| !range.contains(&line));
+        self.retain_fold_headers();
         self.doc.set_folds(&self.folds);
+    }
+
+    fn retain_fold_headers(&mut self) {
+        self.buf.line_anchors.retain(|header| {
+            self.folds
+                .binary_search_by_key(&(header + 1), |range| range.start)
+                .is_ok()
+        });
     }
 
     pub fn brackets(&mut self) -> Option<[Pt; 2]> {
