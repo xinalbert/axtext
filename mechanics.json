@@ -266,6 +266,13 @@
    "source": "src/view/status.rs"
   },
   {
+   "name": "Git status bar item",
+   "group": "layout",
+   "value": "Branch icon and name for the active file's repository, with an outlined badge for a positive changed-file count",
+   "notes": "Click opens Source Control for that repository. Git diffs show their own repository. Detection and updates use the background Git worker.",
+   "source": "src/view/status.rs and src/ui/source_control.rs"
+  },
+  {
    "name": "selection character count",
    "group": "layout",
    "value": "Total across nonempty selections, beside the line and column button",

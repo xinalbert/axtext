@@ -15,7 +15,7 @@ use crate::prefs::Settings;
 use crate::theme::{self, Palette, Scheme};
 use crate::{paint, view};
 use egui::{FontId, Pos2, Rect};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -420,16 +420,7 @@ impl App {
     fn tick(&mut self, ctx: &egui::Context) {
         self.source_control.poll();
         if self.settings.git_enabled {
-            let mut directories = self.folders.clone();
-            if let Some(directory) = &self.source_control.directory {
-                if !directories.contains(directory) { directories.push(directory.clone()); }
-            }
-            if directories.is_empty() {
-                if let Some(parent) = self.buf().and_then(|buffer| buffer.path.as_deref()).and_then(Path::parent) {
-                    directories.push(parent.to_owned());
-                }
-            }
-            self.source_control.observe(&directories, &self.settings.git_executable, ctx);
+            self.observe_source_control(ctx);
         }
         if std::mem::take(&mut self.file_actions.restore_focus) {
             self.focus_editor(ctx);

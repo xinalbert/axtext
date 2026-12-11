@@ -2,7 +2,7 @@
 
 use super::App;
 use crate::git::{Action, Change, Git, Snapshot};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
@@ -171,9 +171,8 @@ impl State {
         match reply {
             Ok(Reply::Snapshot(snapshot, committed, watch, diff, canonical)) => {
                 let root = snapshot.root.clone();
-                if self.directory.is_none() {
-                    self.directory = Some(job.directory.clone());
-                }
+                self.observed
+                    .insert(root.clone(), (root.clone(), Some(root.clone()), self.now));
                 self.observed.insert(
                     job.directory.clone(),
                     (canonical, Some(root.clone()), self.now),
@@ -341,6 +340,13 @@ impl State {
             .sum()
     }
 
+    fn snapshot_for_directory(&self, directory: &Path) -> Option<&Arc<Snapshot>> {
+        let (_, root, _) = self.observed.get(directory)?;
+        self.repositories
+            .get(root.as_ref()?)
+            .map(|tracked| &tracked.snapshot)
+    }
+
     pub fn start(&mut self, request: Request, executable: &str, ctx: &egui::Context) {
         if self.foreground_busy() {
             return;
@@ -483,6 +489,48 @@ impl State {
 }
 
 impl App {
+    fn active_file_directory(&self) -> Option<&Path> {
+        self.buf()?.path.as_deref()?.parent()
+    }
+
+    pub(super) fn observe_source_control(&mut self, ctx: &egui::Context) {
+        let mut directories = Vec::new();
+        if let Some(directory) = self.active_file_directory() {
+            directories.push(directory.to_owned());
+        }
+        for directory in self.folders.iter().chain(&self.source_control.directory) {
+            if !directories.contains(directory) {
+                directories.push(directory.clone());
+            }
+        }
+        self.source_control
+            .observe(&directories, &self.settings.git_executable, ctx);
+    }
+
+    pub(crate) fn status_repository(&self) -> Option<Arc<Snapshot>> {
+        if !self.settings.git_enabled {
+            return None;
+        }
+        if self.source_control.diff_active {
+            return self.source_control.snapshot.clone();
+        }
+        self.source_control
+            .snapshot_for_directory(self.active_file_directory()?)
+            .cloned()
+    }
+
+    pub(crate) fn show_repository_source_control(&mut self, repo: &Snapshot, ctx: &egui::Context) {
+        if self
+            .source_control
+            .snapshot
+            .as_ref()
+            .is_none_or(|current| current.root != repo.root)
+        {
+            self.source_control.select_directory(repo.root.clone());
+        }
+        self.show_source_control(ctx);
+    }
+
     pub(crate) fn activate_git_diff(&mut self, ctx: &egui::Context) {
         self.source_control.diff_active = true;
         self.cancel_composition();
@@ -630,6 +678,66 @@ mod tests {
             },
         )
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn status_tracks_the_active_document_with_an_unrelated_sidebar_repository() {
+        let sidebar = fixture();
+        let active = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        let nested = active.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("active.txt"), "active\n").unwrap();
+        fs::write(outside.path().join("outside.txt"), "outside\n").unwrap();
+        let paths = [
+            nested.join("active.txt"),
+            outside.path().join("outside.txt"),
+            sidebar.path().join("notes.txt"),
+        ];
+        let ctx = egui::Context::default();
+        let mut app = App::new(
+            Settings::default(),
+            &paths,
+            Some(sidebar.path().to_owned()),
+            None,
+        );
+        app.side_open = false;
+        app.source_control.select_directory(sidebar.path().to_owned());
+        app.source_control.start(Request::Refresh, "git", &ctx);
+        wait(&mut app.source_control);
+        let sidebar_root = sidebar.path().canonicalize().unwrap();
+
+        app.observe_source_control(&ctx);
+        wait(&mut app.source_control);
+        let repository = app.status_repository().unwrap();
+        assert_eq!(repository.root, active.path().canonicalize().unwrap());
+        assert_eq!(repository.changes.len(), 2);
+        assert_eq!(app.source_control.snapshot.as_ref().unwrap().root, sidebar_root);
+        assert!(!app.side_open);
+
+        app.cur = 1;
+        assert!(app.status_repository().is_none());
+        app.observe_source_control(&ctx);
+        wait(&mut app.source_control);
+        assert!(app.status_repository().is_none());
+
+        app.cur = 2;
+        assert_eq!(app.status_repository().unwrap().root, sidebar_root);
+        app.show_repository_source_control(&repository, &ctx);
+        assert!(app.side_open && app.source_control.open);
+        assert_eq!(app.source_control.snapshot.as_ref().unwrap().root, repository.root);
+
+        app.cur = 0;
+        fs::remove_file(active.path().join("notes.txt")).unwrap();
+        app.source_control.start(
+            Request::Update(repository, crate::git::refresh::Invalidation::all()),
+            "git",
+            &ctx,
+        );
+        wait(&mut app.source_control);
+        assert_eq!(app.status_repository().unwrap().changes.len(), 1);
+        app.settings.git_enabled = false;
+        assert!(app.status_repository().is_none());
     }
 
     #[test]

@@ -2,10 +2,12 @@
 
 use super::{icons, mono, outline_focused_button};
 use crate::cmd::Cmd;
+use crate::git::Snapshot;
 use crate::theme;
 use crate::ui::{App, STATUS_H};
 use axeguiponent::{StatusBar, StatusBarStyle, StatusItem};
-use egui::{Frame, Id, Margin, Sense, Vec2};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{vec2, Frame, Id, Margin, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     #[derive(Clone, Copy, Debug, Hash)]
@@ -32,10 +34,8 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     let next = locale.text("next");
     let plain = locale.text("syntax-plain");
     let mixed = locale.text("status-mixed-endings");
+    let repository = app.status_repository();
     let mut message = Vec::new();
-    let git_branch = app.source_control.snapshot.as_ref().filter(|_| app.settings.git_enabled)
-        .map(|snapshot| format!("Git: {}", snapshot.branch));
-    if let Some(branch) = &git_branch { message.push(StatusItem::button(branch, Action::Git)); }
     if app.is_saving() {
         message.push(StatusItem::text(&saving).color(pal.caret));
     } else if app.is_loading() {
@@ -136,10 +136,19 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
             ui.spacing_mut().interact_size.y = ui.available_height();
             ui.horizontal(|ui| {
                 let toggle = sidebar_toggle(app, ui);
+                let git_clicked = repository
+                    .as_deref()
+                    .is_some_and(|repo| repository_button(app, ui, repo).clicked());
                 let action = StatusBar::new(Id::unique("axtext.status"))
                     .style(style)
                     .show(ui, message.as_slice(), &right);
-                if toggle.clicked() { Some(Action::Sidebar) } else { action }
+                if toggle.clicked() {
+                    Some(Action::Sidebar)
+                } else if git_clicked {
+                    Some(Action::Git)
+                } else {
+                    action
+                }
             }).inner
         });
     app.reg.status = panel.response.rect;
@@ -152,9 +161,65 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
         Some(Action::CancelOpen) => app.run(Cmd::CancelOpen, ctx),
         Some(Action::PreviousPage) => app.run(Cmd::PreviousPage, ctx),
         Some(Action::NextPage) => app.run(Cmd::NextPage, ctx),
-        Some(Action::Git) => app.run(Cmd::ShowGit, ctx),
+        Some(Action::Git) => {
+            if let Some(repo) = repository {
+                app.show_repository_source_control(&repo, ctx);
+            }
+        }
         None => {}
     }
+}
+
+fn repository_button(app: &App, ui: &mut egui::Ui, repo: &Snapshot) -> egui::Response {
+    let pal = app.pal;
+    let count = repo.changes.len();
+    let painter = ui.painter();
+    let font = egui::FontId::proportional(theme::UI_FONT);
+    let badge =
+        (count > 0).then(|| painter.layout_no_wrap(count.to_string(), font.clone(), pal.panel_fg));
+    let badge_width = badge.as_ref().map_or(0.0, |galley| galley.size().x + 12.0);
+    let branch_width = (ui.available_width() * 0.24).clamp(32.0, 180.0);
+    let mut job = LayoutJob::simple_singleline(repo.branch.clone(), font, pal.panel_fg);
+    job.wrap = TextWrapping::truncate_at_width(branch_width);
+    let branch = painter.layout_job(job);
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(27.0 + branch.size().x + badge_width, ui.available_height()),
+        Sense::click(),
+    );
+    let label = app.locale.with(
+        "git-status-branch",
+        [
+            ("branch", repo.branch.as_str().into()),
+            ("count", count.into()),
+        ],
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, ui.is_enabled(), &label)
+    });
+    let painter = ui.painter_at(rect);
+    if response.hovered() {
+        painter.rect_filled(rect.shrink(1.0), 3.0, pal.widget_button_hover);
+    }
+    let center = rect.left_center();
+    icons::Icon::Git.paint(ui, center + vec2(11.0, 0.0), pal.panel_fg, 16.0);
+    let branch_right = center.x + 21.0 + branch.size().x;
+    let branch_top = center.y - branch.size().y * 0.5;
+    painter.galley(egui::pos2(center.x + 21.0, branch_top), branch, pal.panel_fg);
+    if let Some(badge) = badge {
+        let badge_rect = Rect::from_center_size(
+            egui::pos2(branch_right + 10.0 + badge.size().x * 0.5, center.y),
+            vec2(badge.size().x + 8.0, badge.size().y + 2.0),
+        );
+        painter.rect_stroke(
+            badge_rect,
+            3.0,
+            Stroke::new(1.0, pal.panel_fg),
+            StrokeKind::Inside,
+        );
+        painter.galley(badge_rect.center() - badge.size() * 0.5, badge, pal.panel_fg);
+    }
+    outline_focused_button(ui, &response, pal);
+    response.on_hover_text(format!("{label}\n{}", repo.root.display()))
 }
 
 fn sidebar_toggle(app: &App, ui: &mut egui::Ui) -> egui::Response {

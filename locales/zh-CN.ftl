@@ -380,3 +380,4 @@ git-status-renamed = Git：重命名
 git-status-deleted = Git：已删除
 git-status-conflict = Git：合并冲突
 git-status-directory = Git：此目录下有 { $count } 个变更文件
+git-status-branch = { $branch } · { $count } 个变更文件

@@ -403,3 +403,7 @@ git-status-renamed = Git: renamed
 git-status-deleted = Git: deleted
 git-status-conflict = Git: merge conflict
 git-status-directory = Git: { $count } changed files in this folder
+git-status-branch = { $branch } · { $count ->
+    [one] 1 changed file
+   *[other] { $count } changed files
+    }
