@@ -671,7 +671,7 @@
    "group": "files",
    "value": "atomic replacement",
    "source": "src/ui/files.rs, src/buffer/persistence.rs and src/file_io.rs",
-   "notes": "The first save of an untitled file and Save As open the system save dialog. Large buffers save in the background. Disk changes and existing Save As destinations require confirmation."
+   "notes": "The first save of an untitled file and Save As open the system save dialog. Large buffers save in the background. Saving existing files preserves extended attributes on macOS and Linux. Disk changes and existing Save As destinations require confirmation."
   },
   {
    "name": "file loading workers",

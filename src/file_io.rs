@@ -559,6 +559,24 @@ fn read_multibyte_page(
     Ok(text)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_extended_attributes(source: &File, destination: &File) -> io::Result<()> {
+    use xattr::FileExt;
+
+    let names = match source.list_xattr() {
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => return Ok(()),
+        result => result?,
+    };
+    for name in names {
+        if let Some(value) = source.get_xattr(&name)? {
+            if destination.get_xattr(&name)?.as_deref() != Some(value.as_slice()) {
+                destination.set_xattr(&name, &value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checks the expected disk version immediately before replacing the destination.
 /// For a symlink, replace the resolved file and preserve the link itself.
 pub fn atomic_write(
@@ -594,6 +612,10 @@ pub fn atomic_write(
             .set_permissions(metadata.permissions())?;
     }
     write(temporary.as_file_mut())?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if expected.is_some() {
+        copy_extended_attributes(&File::open(&destination)?, temporary.as_file())?;
+    }
     temporary.as_file().sync_all()?;
     if FileStamp::at(path)?.as_ref() != expected
         || FileStamp::at(&destination)?.as_ref() != expected
@@ -618,6 +640,31 @@ pub fn atomic_write(
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn saving_a_document_preserves_extended_attributes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sample.txt");
+        fs::write(&path, "before").unwrap();
+        let name = "user.axtext-test";
+        let value = b"original attribute\0with binary bytes";
+        xattr::set(&path, name, value).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = crate::ui::App::new(
+            crate::prefs::Settings::default(),
+            std::slice::from_ref(&path),
+            None,
+            None,
+        );
+        app.tabs[0].buf.insert("after ", 0.0);
+        app.run(crate::cmd::Cmd::Save, &ctx);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after before");
+        assert_eq!(
+            xattr::get(&path, name).unwrap().as_deref(),
+            Some(value.as_slice())
+        );
+    }
 
     #[test]
     fn atomic_write_preserves_symlinks_permissions_and_the_old_file_on_failure() {
