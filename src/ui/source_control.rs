@@ -26,6 +26,11 @@ enum Reply {
         Option<DiffUpdate>,
         PathBuf,
     ),
+    SameRepository {
+        root: PathBuf,
+        canonical: PathBuf,
+    },
+    RepositoryMissing(Option<PathBuf>),
     Diff(crate::git::diff::Document),
 }
 
@@ -110,7 +115,12 @@ impl State {
             return;
         }
         self.cancel_background();
-        if let Some(previous) = &self.directory {
+        if let Some(previous) = self
+            .snapshot
+            .as_ref()
+            .map(|repo| &repo.root)
+            .or(self.directory.as_ref())
+        {
             self.drafts.insert(
                 previous.clone(),
                 (
@@ -120,19 +130,16 @@ impl State {
                 ),
             );
         }
-        let (message, name, email) = self.drafts.get(&path).cloned().unwrap_or_default();
+        let snapshot = self.snapshot_for_directory(&path).cloned();
+        let draft_key = snapshot.as_ref().map_or(&path, |repo| &repo.root);
+        let (message, name, email) = self.drafts.get(draft_key).cloned().unwrap_or_default();
         self.message = message;
         self.user_name = name;
         self.user_email = email;
         self.new_branch.clear();
         self.remote_name = "origin".into();
         self.remote_url.clear();
-        self.snapshot = self
-            .observed
-            .get(&path)
-            .and_then(|(_, root, _)| root.as_ref())
-            .and_then(|root| self.repositories.get(root))
-            .map(|tracked| tracked.snapshot.clone());
+        self.snapshot = snapshot;
         if let Some(snapshot) = &self.snapshot {
             if self.user_name.is_empty() {
                 self.user_name = snapshot.user_name.clone();
@@ -171,6 +178,16 @@ impl State {
         match reply {
             Ok(Reply::Snapshot(snapshot, committed, watch, diff, canonical)) => {
                 let root = snapshot.root.clone();
+                let retired = self
+                    .observed
+                    .get(&job.directory)
+                    .and_then(|(directory, old, _)| {
+                        let old = old.as_ref()?;
+                        (directory == old && old != &root).then(|| old.clone())
+                    });
+                if let Some(retired) = retired {
+                    self.retire_repository(&retired);
+                }
                 self.observed
                     .insert(root.clone(), (root.clone(), Some(root.clone()), self.now));
                 self.observed.insert(
@@ -211,6 +228,16 @@ impl State {
                 }
                 tracked.checked = self.now;
                 if selected {
+                    if let Some(old) = self.snapshot.as_ref().filter(|old| old.root != root) {
+                        self.detach_repository(old.root.clone());
+                    }
+                    if self.snapshot.is_none() {
+                        if let Some((message, name, email)) = self.drafts.get(&root) {
+                            self.message.clone_from(message);
+                            self.user_name.clone_from(name);
+                            self.user_email.clone_from(email);
+                        }
+                    }
                     if self.user_name.is_empty() {
                         self.user_name = snapshot.user_name.clone();
                     }
@@ -238,22 +265,67 @@ impl State {
                     }
                 }
             }
+            Ok(Reply::SameRepository { root, canonical }) => {
+                self.observed
+                    .insert(job.directory.clone(), (canonical, Some(root), self.now));
+            }
+            Ok(Reply::RepositoryMissing(root)) => {
+                if let Some(root) = root {
+                    self.retire_repository(&root);
+                }
+                if self.directory.as_ref() == Some(&job.directory) {
+                    if let Some(repo) = &self.snapshot {
+                        self.detach_repository(repo.root.clone());
+                    }
+                }
+                self.observed.insert(
+                    job.directory.clone(),
+                    (job.directory.clone(), None, self.now),
+                );
+            }
             Ok(Reply::Diff(text)) => self.diff = Some(Arc::new(text)),
             Err(error) if job.foreground => {
                 self.error = Some(error);
                 self.completed = false;
             }
             Err(_) => {
-                self.observed.insert(
-                    job.directory.clone(),
-                    (job.directory.clone(), None, self.now),
-                );
+                self.observed
+                    .entry(job.directory.clone())
+                    .or_insert_with(|| (job.directory.clone(), None, self.now))
+                    .2 = self.now;
                 if let Some(tracked) = self.repositories.get_mut(&job.directory) {
                     tracked.pending = crate::git::refresh::Invalidation::all();
                     tracked.checked = self.now + 3.0;
                 }
             }
         }
+    }
+
+    fn retire_repository(&mut self, root: &Path) {
+        self.repositories.remove(root);
+        self.decorations.remove(root);
+        self.observed
+            .retain(|_, (_, known, _)| known.as_deref() != Some(root));
+        if self.snapshot.as_ref().is_some_and(|repo| repo.root == root) {
+            self.detach_repository(root.to_owned());
+        }
+    }
+
+    fn detach_repository(&mut self, root: PathBuf) {
+        let draft = (
+            std::mem::take(&mut self.message),
+            std::mem::take(&mut self.user_name),
+            std::mem::take(&mut self.user_email),
+        );
+        self.drafts.insert(root, draft);
+        self.snapshot = None;
+        self.selected = None;
+        self.diff = None;
+        self.diff_open = false;
+        self.diff_active = false;
+        self.new_branch.clear();
+        self.remote_url.clear();
+        self.completed = false;
     }
 
     /// Native events only invalidate paths. Git status remains the source of truth.
@@ -276,11 +348,28 @@ impl State {
         if self.busy() {
             return;
         }
+        for (root, tracked) in &mut self.repositories {
+            if let Some(watch) = &tracked.watch {
+                let invalidation = watch.take();
+                if invalidation.repository {
+                    for (canonical, _, checked) in self.observed.values_mut() {
+                        if canonical.starts_with(root) {
+                            *checked = f64::NEG_INFINITY;
+                        }
+                    }
+                }
+                tracked.pending.merge(invalidation);
+            } else if self.now - tracked.checked >= 3.0 {
+                tracked
+                    .pending
+                    .merge(crate::git::refresh::Invalidation::all());
+            }
+        }
         for directory in directories {
             if self
                 .observed
                 .get(directory)
-                .is_none_or(|(_, root, checked)| root.is_none() && self.now - checked >= 30.0)
+                .is_none_or(|(_, _, checked)| self.now - checked >= 30.0)
             {
                 self.start(Request::Observe(directory.clone()), executable, ctx);
                 return;
@@ -288,15 +377,6 @@ impl State {
         }
         if self.now - self.last_refresh < 0.25 {
             return;
-        }
-        for tracked in self.repositories.values_mut() {
-            if let Some(watch) = &tracked.watch {
-                tracked.pending.merge(watch.take());
-            } else if self.now - tracked.checked >= 3.0 {
-                tracked
-                    .pending
-                    .merge(crate::git::refresh::Invalidation::all());
-            }
         }
         let selected = self
             .repositories
@@ -362,6 +442,10 @@ impl State {
         };
         // Resolve this once per background job, never once per painted file row.
         let snapshot = self.snapshot.clone();
+        let previous_root = self
+            .snapshot_for_directory(&directory)
+            .map(|repo| repo.root.clone());
+        let check_only = matches!(request, Request::Observe(_)) && previous_root.is_some();
         let mutation = matches!(request, Request::Apply(_) | Request::Init);
         let foreground = !matches!(request, Request::Observe(_) | Request::Update(..));
         let selected = if let Request::Update(previous, invalidation) = &request {
@@ -413,7 +497,7 @@ impl State {
         std::thread::spawn(move || {
             let git = Git::new(executable, worker_stop);
             let snapshot_reply = |snapshot: Snapshot, committed: bool| {
-                let watch = needs_watch
+                let watch = (needs_watch || previous_root.as_ref() != Some(&snapshot.root))
                     .then(|| {
                         let wake = wake.clone();
                         crate::git::refresh::Watch::new(&git, &snapshot.root, move || {
@@ -452,6 +536,23 @@ impl State {
                 )
             };
             let reply = match request {
+                Request::Observe(_) if check_only => match git.discover(&work_directory) {
+                    Ok(root) if previous_root.as_ref() == Some(&root) => {
+                        let canonical = work_directory
+                            .canonicalize()
+                            .unwrap_or_else(|_| work_directory.clone());
+                        Ok(Reply::SameRepository { root, canonical })
+                    }
+                    Ok(_) => git.inspect(&work_directory)
+                        .map(|snapshot| snapshot_reply(snapshot, false)),
+                    Err(_) => {
+                        let removed = previous_root.filter(|root| {
+                            std::fs::symlink_metadata(root.join(".git"))
+                                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                        });
+                        Ok(Reply::RepositoryMissing(removed))
+                    }
+                },
                 Request::Refresh | Request::Observe(_) => git
                     .inspect(&work_directory)
                     .map(|snapshot| snapshot_reply(snapshot, false)),
@@ -678,6 +779,48 @@ mod tests {
             },
         )
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn status_rediscovers_a_nested_repository_after_its_git_directory_changes() {
+        let parent = fixture();
+        let nested = parent.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        let path = nested.join("notes.txt");
+        fs::write(&path, "nested").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::new(Settings::default(), &[path], None, None);
+        let observe = |app: &mut App, time| {
+            ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |_| {
+                app.observe_source_control(&ctx);
+            }).drop_without_applying_deltas();
+            wait(&mut app.source_control);
+        };
+        let parent_root = parent.path().canonicalize().unwrap();
+        observe(&mut app, 0.0);
+        assert_eq!(app.status_repository().unwrap().root, parent_root);
+
+        assert!(std::process::Command::new("git")
+            .current_dir(&nested)
+            .args(["init", "--quiet"])
+            .status()
+            .unwrap()
+            .success());
+        observe(&mut app, 31.0);
+        assert_eq!(app.status_repository().unwrap().root, nested.canonicalize().unwrap());
+
+        fs::rename(nested.join(".git"), parent.path().join("saved-nested-git")).unwrap();
+        observe(&mut app, 62.0);
+        assert_eq!(app.status_repository().unwrap().root, parent_root);
+        assert_eq!(app.source_control.repositories.len(), 1);
+
+        let repository = app.status_repository().unwrap();
+        app.show_repository_source_control(&repository, &ctx);
+        fs::rename(parent.path().join(".git"), parent.path().join("saved-parent-git")).unwrap();
+        observe(&mut app, 93.0);
+        assert!(app.status_repository().is_none());
+        assert!(app.source_control.snapshot.is_none());
+        assert!(app.source_control.repositories.is_empty());
     }
 
     #[test]

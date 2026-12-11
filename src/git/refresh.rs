@@ -151,6 +151,10 @@ fn classify(root: &Path, metadata: &[PathBuf], event: &Event, next: &mut Invalid
                 _ => {}
             }
         } else if let Ok(relative) = path.strip_prefix(root) {
+            if relative.file_name().is_some_and(|name| name == ".git") {
+                next.repository = true;
+                continue;
+            }
             // Native backends may report a directory instead of individual children.
             if relative.as_os_str().is_empty()
                 || path.is_dir()
@@ -266,6 +270,9 @@ mod tests {
         let mut ignore = Invalidation::default();
         classify(root, &metadata, &event("nested/.gitignore"), &mut ignore);
         assert!(ignore.status);
+        let mut nested = Invalidation::default();
+        classify(root, &metadata, &event("nested/.git"), &mut nested);
+        assert!(nested.repository);
         let mut flooded = Invalidation::default();
         for index in 0..300 {
             classify(

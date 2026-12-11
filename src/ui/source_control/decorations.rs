@@ -71,6 +71,10 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    pub(super) fn remove(&mut self, root: &Path) {
+        self.repositories.remove(root);
+    }
+
     pub fn update(&mut self, snapshot: &Snapshot) {
         let repo = self.repositories.entry(snapshot.root.clone()).or_default();
         let next: BTreeMap<_, _> = snapshot
