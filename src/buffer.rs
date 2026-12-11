@@ -229,6 +229,15 @@ impl Buffer {
         &self.lines
     }
 
+    /// Share the text for structural analysis without copying editing history.
+    pub(crate) fn folding_snapshot(&self) -> Self {
+        let mut snapshot = Self::with_lines(self.lines.clone());
+        snapshot.lang = self.lang;
+        snapshot.tab_size = self.tab_size;
+        snapshot.fast_layout = self.fast_layout;
+        snapshot
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

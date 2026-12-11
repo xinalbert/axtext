@@ -20,6 +20,7 @@ pub struct Tab {
     pub external_change: bool,
     pub page: Option<crate::loading::Page>,
     pub folds: Vec<std::ops::Range<usize>>,
+    pub(crate) fold_ranges: crate::code::folds::Cache,
     pub outline: crate::code::blocks::Cache,
     pub outline_query: String,
     document_generation: u64,
@@ -47,6 +48,7 @@ impl Tab {
             external_change: false,
             page: None,
             folds: Vec::new(),
+            fold_ranges: Default::default(),
             outline: Default::default(),
             outline_query: String::new(),
             document_generation: 0,
@@ -135,7 +137,7 @@ impl Tab {
         self.update_folds();
         if let Some(index) = self.folds.iter().position(|range| range.start == line + 1) {
             self.folds.remove(index);
-        } else if let Some(range) = crate::code::fold_range(&self.buf, line) {
+        } else if let Some(range) = self.fold_ranges.range(&self.buf, self.document_version(), line) {
             if range.contains(&self.buf.head().line) {
                 self.buf
                     .set_single_caret(Pt::new(line, self.buf.line_len(line)));

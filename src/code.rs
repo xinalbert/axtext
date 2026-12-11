@@ -3,6 +3,7 @@ use crate::syntax::{self, Lang, LexState, Scope};
 use std::ops::Range;
 
 pub(crate) mod blocks;
+pub(crate) mod folds;
 
 pub fn closing(open: char) -> Option<char> {
     match open {
@@ -102,7 +103,7 @@ pub fn bracket_pair(buffer: &Buffer, caret: Pt) -> Option<[Pt; 2]> {
     None
 }
 
-pub fn can_fold(buffer: &Buffer, line: usize) -> bool {
+fn can_fold(buffer: &Buffer, line: usize) -> bool {
     if buffer.fast_layout || buffer.lang == Lang::Plain {
         return false;
     }

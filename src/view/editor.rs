@@ -275,6 +275,8 @@ fn editor_pane(
         );
     }
     let visible = tab.doc.visible_lines(scroll.y, text.height());
+    tab.fold_ranges
+        .update(&tab.buf, tab.document_version(), &visible, ctx);
     if active {
         app.accessibility.update(
             ui,
@@ -622,10 +624,7 @@ fn paint_text(
         invisibles::show(&painter, tab, line, coords, g, settings, pal);
 
         let folded = tab.folds.iter().any(|range| range.start == line + 1);
-        if folded
-            || (crate::code::can_fold(document, line)
-                && crate::code::fold_range(document, line).is_some())
-        {
+        if folded || tab.fold_ranges.has_fold(line) {
             let control =
                 Rect::from_min_size(Pos2::new(gutter.left() + 2.0, y), Vec2::new(14.0, g.row_h));
             let button = ui
