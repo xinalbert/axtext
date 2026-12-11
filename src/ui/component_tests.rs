@@ -1410,6 +1410,52 @@ fn replace_enter_uses_the_new_field_text_and_advances_to_the_next_match() {
 }
 
 #[test]
+fn scrolling_a_c_header_past_a_quoted_include_keeps_folding_available() {
+    let ctx = Context::default();
+    let settings = Settings {
+        git_enabled: false,
+        ..Settings::default()
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("widget.h");
+    let padding = "\n".repeat(100);
+    let text = format!(
+        "{padding}#include \"dependency.h\"\n\nstruct Widget {{\n    int value;\n}};\n{padding}"
+    );
+    std::fs::write(&path, text).unwrap();
+    let mut app = App::new(settings, &[path], None, None);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.buf().unwrap().scroll_y, 0.0);
+
+    let pos = app.reg.text.center();
+    let delta = egui::vec2(0.0, -99.0 * app.row_h);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerMoved(pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta,
+                source: egui::MouseWheelSource::Trackpad,
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    let header = 102;
+    let tab = &app.tabs[0];
+    assert!(tab.buf.scroll_y > 0.0);
+    assert!(tab
+        .doc
+        .visible_lines(tab.buf.scroll_y, app.reg.text.height())
+        .contains(&header));
+
+    app.run(Cmd::FoldAt(header), &ctx);
+    assert_eq!(app.tabs[0].doc.next_visible(header, 1), header + 3);
+}
+
+#[test]
 fn a_search_hit_inside_a_fold_reveals_its_document_line() {
     let ctx = Context::default();
     let settings = Settings::default();

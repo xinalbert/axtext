@@ -114,7 +114,7 @@ impl Lang {
 }
 
 fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_' || c == '$' || c == '@' || c == '#'
+    c.is_alphabetic() || c == '_' || c == '$'
 }
 fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
@@ -412,6 +412,7 @@ pub fn tokenize(line: &str, lang: Lang, state: &mut LexState) -> Vec<Tok> {
         // identifier
         if is_ident_start(c) {
             let s = i;
+            i += 1;
             while i < b.len() && is_ident(b[i]) {
                 i += 1;
             }
@@ -579,6 +580,7 @@ fn tokenize_yaml(b: &[char]) -> Vec<Tok> {
         }
         if is_ident_start(c) {
             let s = i;
+            i += 1;
             while i < b.len() && (is_ident(b[i]) || b[i] == '-' || b[i] == '.') {
                 i += 1;
             }
