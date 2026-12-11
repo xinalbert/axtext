@@ -208,7 +208,8 @@ impl App {
         shot: Option<Arc<Shot>>,
     ) -> Self {
         let pal = Palette::new(scheme_for(&settings));
-        let (mut tabs, startup_restore) = files::startup_tabs(&settings, files);
+        let mut file_operations = files::Files::default();
+        let (mut tabs, startup_restore) = files::startup_tabs(&settings, files, &mut file_operations);
         if tabs.is_empty() {
             let buffer = if shot.is_some() {
                 Buffer::from_text(screenshot::SAMPLE, &settings)
@@ -249,7 +250,7 @@ impl App {
             panel: PanelKind::Find,
             prompt: Prompt::None,
             prompt_text: String::new(),
-            files: files::Files::default(),
+            files: file_operations,
             exit_approved: false,
             close_on_frame: None,
             startup_restore,

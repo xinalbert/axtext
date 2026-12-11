@@ -255,13 +255,12 @@ impl App {
                         placeholder.buf.path = Some(path.clone());
                         placeholder.pending_view = Some(saved.clone());
                         if let Some(Err(error)) = result {
-                            self.set_status(&self.locale.with(
-                                "status-open-error",
-                                [
-                                    ("name", path.display().to_string().into()),
-                                    ("error", error.to_string().into()),
-                                ],
-                            ));
+                            placeholder.id = saved.id;
+                            self.files.queue_open_error(
+                                path.clone(),
+                                error,
+                                Some(placeholder.document_version()),
+                            );
                         } else {
                             self.startup_restore.push_back(saved.id);
                         }

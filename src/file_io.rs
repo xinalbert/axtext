@@ -87,15 +87,20 @@ impl Encoding {
     }
 
     fn invalid_text(self) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "invalid {} text. Choose an encoding to reopen the file",
-                self.label()
-            ),
-        )
+        io::Error::new(io::ErrorKind::InvalidData, InvalidText(self))
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct InvalidText(pub Encoding);
+
+impl std::fmt::Display for InvalidText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "invalid {} text", self.0.label())
+    }
+}
+
+impl std::error::Error for InvalidText {}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum LineEnding {

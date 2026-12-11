@@ -9,6 +9,7 @@ use crate::loading::{Load, BACKGROUND_OPEN_BYTES, MAX_LOADS};
 use crate::prefs::Settings;
 use std::collections::VecDeque;
 use std::future::Future;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,9 +26,14 @@ pub(super) struct Files {
     reload_request: Option<(DocumentVersion, Option<Encoding>)>,
     last_disk_check: f64,
     loads: Vec<PendingLoad>,
+    open_errors: VecDeque<OpenError>,
 }
 
 pub(crate) enum FileDialog<'a> {
+    OpenError {
+        path: &'a Path,
+        error: &'a io::Error,
+    },
     Conflict {
         path: &'a Path,
         same_file: bool,
@@ -36,6 +42,12 @@ pub(crate) enum FileDialog<'a> {
     Reload,
     Format,
     Close(&'a Tab),
+}
+
+struct OpenError {
+    path: PathBuf,
+    error: io::Error,
+    document: Option<DocumentVersion>,
 }
 
 struct PendingLoad {
@@ -91,7 +103,11 @@ pub(super) fn should_load_in_background(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.len() >= BACKGROUND_OPEN_BYTES)
 }
 
-pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>, VecDeque<u64>) {
+pub(super) fn startup_tabs(
+    settings: &Settings,
+    files: &[PathBuf],
+    file_operations: &mut Files,
+) -> (Vec<Tab>, VecDeque<u64>) {
     let mut tabs: Vec<Tab> = Vec::new();
     let mut startup_restore = VecDeque::new();
     let mut seen = std::collections::HashSet::new();
@@ -99,7 +115,7 @@ pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>,
         let f = match std::path::absolute(requested) {
             Ok(path) => path,
             Err(error) => {
-                eprintln!("could not resolve {}: {error}", requested.display());
+                file_operations.queue_open_error(requested.clone(), error, None);
                 continue;
             }
         };
@@ -114,10 +130,25 @@ pub(super) fn startup_tabs(settings: &Settings, files: &[PathBuf]) -> (Vec<Tab>,
         }
         match Buffer::from_file(&f, settings) {
             Ok(buf) => tabs.push(Tab::new(buf)),
-            Err(e) => eprintln!("could not open {}: {e}", f.display()),
+            Err(error) => file_operations.queue_open_error(f, error, None),
         }
     }
     (tabs, startup_restore)
+}
+
+impl Files {
+    pub(super) fn queue_open_error(
+        &mut self,
+        path: PathBuf,
+        error: io::Error,
+        document: Option<DocumentVersion>,
+    ) {
+        self.open_errors.push_back(OpenError {
+            path,
+            error,
+            document,
+        });
+    }
 }
 
 fn loading_tab(path: PathBuf, settings: &Settings, encoding: Option<Encoding>, offset: Option<u64>) -> Tab {
@@ -198,7 +229,8 @@ impl App {
         let absolute = match std::path::absolute(path) {
             Ok(path) => path,
             Err(error) => {
-                self.report_file_error(&error.to_string());
+                self.files.queue_open_error(path.to_owned(), error, None);
+                ctx.request_repaint();
                 return;
             }
         };
@@ -255,14 +287,9 @@ impl App {
                 self.focus_editor(ctx);
                 self.set_status(&self.locale.with("status-open-file", [("name", file_name(path).into())]));
             }
-            Err(e) => {
-                self.log_line(&format!("could not open {}: {e}", path.display()));
-                self.panel_open = true;
-                self.search.clear();
-                self.panel = PanelKind::Console;
-                self.set_status(&self.locale.with("status-open-error", [
-                    ("name", file_name(path).into()), ("error", e.to_string().into()),
-                ]));
+            Err(error) => {
+                self.files.queue_open_error(absolute, error, None);
+                ctx.request_repaint();
             }
         }
     }
@@ -340,6 +367,14 @@ impl App {
             };
             let load = self.files.loads.remove(index);
             completed += 1;
+            let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                tab.document_version() == load.replace
+                    && tab.buf.path.as_ref() == Some(&load.path)
+                    && !tab.saving
+            }) else {
+                self.set_message("status-reload-skipped");
+                continue;
+            };
             match result {
                 Ok(loaded) => {
                     if load
@@ -350,14 +385,6 @@ impl App {
                         self.set_message("status-preview-changed");
                         continue;
                     }
-                    let Some(tab) = self.tabs.iter_mut().find(|tab| {
-                        tab.document_version() == load.replace
-                            && tab.buf.path.as_ref() == Some(&load.path)
-                            && !tab.saving
-                    }) else {
-                        self.set_message("status-reload-skipped");
-                        continue;
-                    };
                     let view = tab.pending_view.take();
                     let restored = view.is_some();
                     tab.replace_buffer(loaded.buffer, loaded.page);
@@ -375,10 +402,8 @@ impl App {
                     }
                 }
                 Err(error) => {
-                    self.report_file_error(&self.locale.with("status-open-error", [
-                        ("name", file_name(&load.path).into()),
-                        ("error", error.to_string().into()),
-                    ]));
+                    self.files.queue_open_error(load.path, error, Some(load.replace));
+                    ctx.request_repaint();
                 }
             }
         }
@@ -913,7 +938,8 @@ impl App {
                 self.after_edit(ctx);
             }
             Err(error) => {
-                self.report_file_error(&self.locale.with("status-reload-error", [("error", error.to_string().into())]));
+                self.files.queue_open_error(path, error, Some(version));
+                ctx.request_repaint();
             }
         }
     }
@@ -974,6 +1000,39 @@ impl App {
                 .and_then(|request| request.tabs.first())
                 .and_then(|id| self.tabs.iter().find(|tab| tab.id == *id))
                 .map(FileDialog::Close)
+                .or_else(|| {
+                    self.files
+                        .open_errors
+                        .front()
+                        .map(|failure| FileDialog::OpenError {
+                            path: &failure.path,
+                            error: &failure.error,
+                        })
+                })
+        }
+    }
+
+    pub(crate) fn finish_open_error(&mut self, encoding: Option<Encoding>, ctx: &egui::Context) {
+        let Some(failure) = self.files.open_errors.pop_front() else {
+            return;
+        };
+        ctx.request_repaint();
+        let Some(encoding) = encoding else {
+            return;
+        };
+        if let Some(version) = failure.document {
+            let Some(index) = self.tabs.iter().position(|tab| {
+                tab.document_version() == version
+                    && tab.buf.path.as_deref() == Some(failure.path.as_path())
+            }) else {
+                self.set_message("status-reload-skipped");
+                return;
+            };
+            self.cur = index;
+            self.sync_split();
+            self.request_reload(Some(encoding), ctx);
+        } else {
+            self.open_path_encoded(&failure.path, Some(encoding), false, ctx);
         }
     }
 

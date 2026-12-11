@@ -1,11 +1,11 @@
-//! Save, reload, and encoding confirmations for open documents.
+//! Open errors and file operation confirmations.
 
 use super::dialog;
 use crate::ui::{App, FileDialog, Prompt};
 use egui::Id;
 
 pub(super) fn file_dialog(app: &mut App, ctx: &egui::Context) {
-    use crate::file_io::{Encoding, LineEnding};
+    use crate::file_io::{Encoding, InvalidText, LineEnding};
     use egui::containers::menu::{MenuButton, MenuConfig};
 
     let Some(dialog) = app.file_dialog() else {
@@ -16,6 +16,48 @@ pub(super) fn file_dialog(app: &mut App, ctx: &egui::Context) {
     let id = Id::unique("axtext.file_dialog");
     let pal = app.pal;
     match dialog {
+        FileDialog::OpenError { path, error } => {
+            let invalid_text = error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<InvalidText>());
+            let response = dialog::show(ctx, pal, id, locale.text("file-open-error"), |ui| {
+                ui.add(egui::Label::new(crate::ui::file_name(path)).truncate())
+                    .on_hover_text(path.display().to_string());
+                if let Some(InvalidText(encoding)) = invalid_text {
+                    ui.label(locale.with(
+                        "file-invalid-encoding",
+                        [("encoding", encoding.label().into())],
+                    ));
+                } else {
+                    ui.label(error.to_string());
+                }
+                dialog::actions(ui, |ui| {
+                    let done = dialog::primary(ui, pal, locale.text("done"), true);
+                    let retry = if invalid_text.is_some() {
+                        MenuButton::new(locale.text("file-open-with-encoding"))
+                            .config(MenuConfig::new().style(pal.menu_style()))
+                            .ui(ui, |ui| {
+                                let selected = Encoding::ALL
+                                    .into_iter()
+                                    .find(|encoding| ui.button(encoding.label()).clicked());
+                                if selected.is_some() {
+                                    ui.close();
+                                }
+                                selected
+                            })
+                            .1
+                            .and_then(|response| response.inner)
+                    } else {
+                        None
+                    };
+                    (done, retry)
+                })
+            });
+            let (done, retry) = response.inner;
+            if done || retry.is_some() || response.should_close() {
+                app.finish_open_error(retry, ctx);
+            }
+        }
         FileDialog::Conflict {
             path,
             same_file,

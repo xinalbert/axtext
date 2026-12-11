@@ -323,10 +323,53 @@ fn a_failed_batch_file_does_not_block_other_tabs_or_retry() {
     assert_eq!(loaded.buf.line_text(0), "valid file");
     assert!(!loaded.is_read_only());
     assert!(app.tabs[failed].is_read_only());
-    fs::write(&broken, "fixed file").unwrap();
-    app.open_path(&broken, &ctx);
+    assert!(matches!(
+        app.file_dialog(),
+        Some(FileDialog::OpenError { path, error })
+            if path == broken && error.kind() == std::io::ErrorKind::InvalidData
+    ));
+    app.finish_open_error(Some(crate::file_io::Encoding::Latin1), &ctx);
     wait_for_files(&mut app, &ctx);
     assert_eq!(app.cur, failed);
-    assert_eq!(app.buf().unwrap().line_text(0), "fixed file");
+    assert_eq!(app.buf().unwrap().line_text(0), "ÿÿÿ");
     assert!(!app.tabs[failed].is_read_only());
+    assert!(app.file_dialog().is_none());
+}
+
+#[test]
+fn open_error_dialog_keeps_the_current_panel_and_retries_the_failed_path() {
+    let ctx = egui::Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let broken = directory.path().join("encoded.txt");
+    fs::write(&broken, [0xe9]).unwrap();
+    let settings = Settings {
+        panel_visible: false,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings.clone(), &[], None, None);
+    let original_tab = app.tabs[0].id;
+    let log_count = app.console_lines.len();
+
+    app.open_path(&broken, &ctx);
+    assert!(matches!(app.file_dialog(), Some(FileDialog::OpenError { path, .. }) if path == broken));
+    assert!(!app.panel_open);
+    assert_eq!(app.console_lines.len(), log_count);
+    assert_eq!(app.tabs[app.cur].id, original_tab);
+
+    app.finish_open_error(Some(crate::file_io::Encoding::Latin1), &ctx);
+    assert!(app.file_dialog().is_none());
+    assert_eq!(app.buf().unwrap().path.as_deref(), Some(broken.as_path()));
+    assert_eq!(app.buf().unwrap().line_text(0), "é");
+    assert!(!app.panel_open);
+
+    let missing = directory.path().join("missing.txt");
+    let mut startup = App::new(settings, std::slice::from_ref(&missing), None, None);
+    assert!(matches!(
+        startup.file_dialog(),
+        Some(FileDialog::OpenError { path, error })
+            if path == missing && error.kind() == std::io::ErrorKind::NotFound
+    ));
+    startup.finish_open_error(None, &ctx);
+    assert!(!startup.file_modal_visible());
+    assert!(startup.buf().unwrap().is_empty_file());
 }
