@@ -149,6 +149,8 @@ pub struct Settings {
     // --- appearance ---
     #[serde(rename = "theme")]
     pub theme: String,
+    #[serde(default)]
+    pub ui_colors: std::collections::BTreeMap<String, String>,
     #[serde(rename = "color_scheme")]
     pub color_scheme: String,
     #[serde(rename = "color_scheme_dark")]

@@ -362,6 +362,11 @@ The application's messages live in [en-US.ftl](locales/en-US.ftl) and
 IDs for axtext's menus. Document encoding, fonts, and input methods continue to
 use their own settings.
 
+In **Theme and colors**, choose the original dark (Default or dark) or light theme,
+midnight, forest or paper. Click a swatch or enter a hex color. Individual
+`ui_colors` entries override the preset across themes. Reset one row or the
+whole group to restore inherited colors. Save and restart to apply.
+
 ## Keyboard shortcuts
 
 On macOS, the system menu bar contains File, Edit, and View. The window buttons

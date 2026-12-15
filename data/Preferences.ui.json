@@ -3,11 +3,17 @@
     "title": ["Interface and text","界面与文字"],
     "settings": [
       {"key":"interface_language","title":["Interface language","界面语言"],"enum":["system","en-US","zh-CN"]},
-      {"key":"theme","title":["Theme","主题"],"enum":["Default","dark","light"]},
       {"key":"font_size","title":["Font size","字号"],"description":["Size of document text in logical points.","正文文字大小，单位为逻辑点。"]},
       {"key":"line_spacing","title":["Line spacing","行间距"]},
       {"key":"line_padding_top","title":["Top line padding","行顶部留白"]},
       {"key":"line_padding_bottom","title":["Bottom line padding","行底部留白"]}
+    ]
+  },
+  {
+    "title": ["Theme and colors","主题与配色"],
+    "settings": [
+      {"key":"theme","title":["Theme preset","主题预设"],"enum":["Default","dark","light","midnight","forest","paper"]},
+      {"key":"ui_colors","title":["Custom colors","自定义颜色"],"description":["Overrides apply across presets. Save and restart to apply.","自定义颜色优先于预设。保存并重启后生效。"]}
     ]
   },
   {

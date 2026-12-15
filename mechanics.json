@@ -1,6 +1,7 @@
 {
  "version": 1,
  "values": [
+  {"name":"ui_colors","group":"appearance","value":{},"source":"data/Preferences.default.jsonc; src/theme/presets.rs"},
   {
    "name": "font face",
    "group": "typography",

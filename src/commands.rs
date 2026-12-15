@@ -593,6 +593,7 @@ impl App {
                     crate::theme::Scheme::Dark => "dark".to_string(),
                     crate::theme::Scheme::Light => "light".to_string(),
                 };
+                self.pal = crate::theme::Palette::configured(&self.settings);
                 self.pal.apply(ctx);
                 for t in &mut self.tabs {
                     t.doc = crate::paint::new_doc();

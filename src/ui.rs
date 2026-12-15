@@ -12,7 +12,7 @@ use crate::buffer::{Buffer, Pt};
 use crate::cmd::{Cmd, Intent, Overlay, PanelKind};
 use crate::file_io::Encoding;
 use crate::prefs::Settings;
-use crate::theme::{self, Palette, Scheme};
+use crate::theme::{self, Palette};
 use crate::{paint, view};
 use egui::{FontId, Pos2, Rect};
 use std::path::PathBuf;
@@ -206,7 +206,7 @@ impl App {
         folder: Option<PathBuf>,
         shot: Option<Arc<Shot>>,
     ) -> Self {
-        let pal = Palette::new(scheme_for(&settings));
+        let pal = Palette::configured(&settings);
         let mut file_operations = files::Files::default();
         let (mut tabs, startup_restore) = files::startup_tabs(&settings, files, &mut file_operations);
         if tabs.is_empty() {
@@ -534,14 +534,5 @@ impl App {
     fn menu_commands_active(&self) -> bool {
         self.shot.is_none() && !self.exit_approved && !self.suspended
             && !self.file_modal_visible() && !self.settings_prompt_open()
-    }
-}
-
-// ------------------------------------------------------------- free helpers
-
-fn scheme_for(settings: &Settings) -> Scheme {
-    match settings.theme.as_str() {
-        "light" | "Light" => Scheme::Light,
-        _ => Scheme::Dark,
     }
 }

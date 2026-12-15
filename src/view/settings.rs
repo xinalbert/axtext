@@ -1,5 +1,7 @@
 //! Builds settings controls from the registered keys and their JSON value types.
 
+mod colors;
+
 use crate::buffer::Buffer;
 use crate::i18n::Locale;
 use crate::prefs::form::{self, Edit, Rule};
@@ -220,7 +222,11 @@ fn row(
                 reset
             };
             let widget = |ui: &mut Ui| ui.add_enabled_ui(editable, |ui| {
-                if rule.key == "invisible_character_visibility" {
+                if rule.key == "ui_colors" {
+                    let preset = overrides.get("theme").or_else(|| inherited.get("theme"))
+                        .and_then(Value::as_str).unwrap_or("Default");
+                    colors::show(ui, locale, preset, value)
+                } else if rule.key == "invisible_character_visibility" {
                     invisible_checklist(ui, locale, value, |key| {
                         overrides.get(key).or_else(|| inherited.get(key))
                     })
@@ -230,7 +236,7 @@ fn row(
             })
             .inner;
             if ui.available_width() >= 780.0
-                && rule.key != "invisible_character_visibility"
+                && !matches!(rule.key.as_str(), "ui_colors" | "invisible_character_visibility")
                 && !value.is_array()
             {
                 ui.columns(2, |columns| {

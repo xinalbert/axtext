@@ -6,7 +6,8 @@
   "interface_language": "system", // system, en-US, or zh-CN
   "git_enabled": true, // Native Git sidebar; no embedded terminal
   "git_executable": "git", // System Git executable, or an absolute executable path
-  "theme": "Default", // Default or dark for the dark palette, light for the light palette
+  "theme": "Default", // Default, dark, light, midnight, forest, paper
+  "ui_colors": {}, // Individual palette overrides, for example {"caret":"#FF8040"}
   "font_size": 12.0, // Editor text size in logical points
   "line_spacing": 1.0, // Extra spacing between rows, in logical points
   "line_padding_top": 0.0, // Extra padding above text, in logical points

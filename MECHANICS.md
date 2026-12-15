@@ -8,6 +8,9 @@ See the [machine-readable values](mechanics.json).
 
 ## 1. Look — colours
 
+The tables describe the built-in dark and light palettes. Additional presets
+(midnight, forest, paper) and individual `ui_colors` overrides are defined in `src/theme/presets.rs`.
+
 **Default scheme = `Mariana`** (`Preferences.sublime-settings:153`, macOS override adds
 `magenta` → the binary's `color_scheme_dark`/`color_scheme_light` settings register these
 keys). Light appearance switches to `Breakers` (`magenta` is a light scheme; the scheme

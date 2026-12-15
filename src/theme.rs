@@ -129,6 +129,8 @@ fn base_hue(delta_l: f32) -> Color32 {
     hsl(215.0, 10.0, (50.0 + delta_l).clamp(0.0, 100.0))
 }
 
+mod presets;
+
 impl Palette {
     pub fn new(appearance: Scheme) -> Self {
         match appearance {
