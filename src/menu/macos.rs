@@ -253,6 +253,7 @@ fn key_equivalent(cmd: &Cmd) -> (&'static str, Flags) {
         CommandPalette => ("p", shift),
         FontLarger => ("=", command),
         FontSmaller => ("-", command),
+        FontReset => ("0", command),
         _ => ("", Flags::empty()),
     }
 }

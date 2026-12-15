@@ -319,6 +319,8 @@ impl App {
     /// Runs once the graphics context exists. Font measuring has to wait for
     /// the first frame: egui cannot lay text out before a pass has run.
     pub fn start(mut self, cc: &eframe::CreationContext<'_>) -> Self {
+        // The editor owns the font shortcuts, including Command/Ctrl + 0.
+        cc.egui_ctx.options_mut(|options| options.zoom_with_keyboard = false);
         install_fonts(&cc.egui_ctx);
         self.pal.apply(&cc.egui_ctx);
         #[cfg(target_os = "macos")]

@@ -63,6 +63,7 @@ pub enum Cmd {
     ShowGit,
     NextFile,
     PrevFile,
+    SelectTab(usize),
     MoveFileLeft,
     MoveFileRight,
     MoveToNewWindow,
@@ -197,6 +198,7 @@ impl Cmd {
             ShowGit => ("cmd-show-git", "⌃⇧G"),
             NextFile => ("cmd-next-file", "⌃⇥"),
             PrevFile => ("cmd-prev-file", "⌃⇧⇥"),
+            SelectTab(_) => ("cmd-select-tab", ""),
             MoveFileLeft => ("cmd-move-file-left", "⌘⇧←"),
             MoveFileRight => ("cmd-move-file-right", "⌘⇧→"),
             MoveToNewWindow => ("cmd-move-to-new-window", ""),
@@ -282,7 +284,7 @@ impl Cmd {
             GotoOverlay | CommandPalette | GotoLine | ToggleSideBar | TogglePanel => {
                 "group-goto"
             }
-            NextFile | PrevFile | MoveFileLeft | MoveFileRight | MoveToNewWindow | CloseWindow
+            NextFile | PrevFile | SelectTab(_) | MoveFileLeft | MoveFileRight | MoveToNewWindow | CloseWindow
             | SplitRight | SplitDown | FocusOtherPane | CloseSplit => "group-tabs",
             _ => "menu-view",
         }

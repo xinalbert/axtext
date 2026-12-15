@@ -55,6 +55,8 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
         "menu-view",
         &[
             Cmd::CommandPalette,
+            Cmd::PrevFile,
+            Cmd::NextFile,
             Cmd::SplitRight,
             Cmd::SplitDown,
             Cmd::FocusOtherPane,
@@ -76,6 +78,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::SelectLanguage,
             Cmd::FontLarger,
             Cmd::FontSmaller,
+            Cmd::FontReset,
         ],
     ),
 ];

@@ -102,6 +102,7 @@ cmd-goto-line = Goto Line
 cmd-toggle-side-bar = Toggle Sidebar
 cmd-next-file = Next Tab
 cmd-prev-file = Previous Tab
+cmd-select-tab = Select Tab
 cmd-move-file-left = Move File Left
 cmd-move-file-right = Move File Right
 cmd-font-larger = Font Larger

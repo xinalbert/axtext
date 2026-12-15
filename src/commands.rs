@@ -123,6 +123,9 @@ impl App {
     }
 
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
+        if matches!(cmd, Cmd::SelectTab(index) if index >= self.tabs.len()) {
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(self.cur) { tab.sync_editing_language(&self.grammars); }
         if matches!(cmd, Cmd::CloseAll) {
             self.source_control.diff_open = false;
@@ -133,7 +136,7 @@ impl App {
                 self.close_git_diff(ctx);
                 return;
             }
-            if matches!(cmd, Cmd::New | Cmd::OpenSettings | Cmd::NextFile | Cmd::PrevFile | Cmd::CloseAll) {
+            if matches!(cmd, Cmd::New | Cmd::OpenSettings | Cmd::NextFile | Cmd::PrevFile | Cmd::SelectTab(_) | Cmd::CloseAll) {
                 self.source_control.diff_active = false;
             } else if cmd.requires_document() {
                 return;
@@ -501,17 +504,15 @@ impl App {
                 }
                 self.focus(ctx, crate::ui::console_id());
             }
-            NextFile => {
-                if self.tabs.len() > 1 {
-                    self.cur = (self.cur + 1) % self.tabs.len();
-                    self.after_edit(ctx);
-                }
-            }
-            PrevFile => {
-                if self.tabs.len() > 1 {
-                    self.cur = (self.cur + self.tabs.len() - 1) % self.tabs.len();
-                    self.after_edit(ctx);
-                }
+            NextFile | PrevFile | SelectTab(_) => {
+                let count = self.tabs.len();
+                self.cur = match cmd {
+                    SelectTab(index) => index,
+                    PrevFile => (self.cur + count - 1) % count,
+                    _ => (self.cur + 1) % count,
+                };
+                self.layout_dirty = true;
+                self.focus_editor(ctx);
             }
             MoveFileLeft => self.move_tab(-1),
             MoveToNewWindow => {

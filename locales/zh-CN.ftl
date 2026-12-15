@@ -100,6 +100,7 @@ cmd-goto-line = 跳转到行
 cmd-toggle-side-bar = 显示或隐藏侧栏
 cmd-next-file = 下一个标签页
 cmd-prev-file = 上一个标签页
+cmd-select-tab = 切换到指定标签页
 cmd-move-file-left = 标签页左移
 cmd-move-file-right = 标签页右移
 cmd-font-larger = 放大字体

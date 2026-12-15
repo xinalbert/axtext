@@ -236,6 +236,17 @@ impl App {
 
         // The macOS keymap measured in MECHANICS.md §3.
         let cmd = match (m.command, m.alt, m.shift, key) {
+            (true, false, false, Key::PageUp) => PrevFile,
+            (true, false, false, Key::PageDown) => NextFile,
+            (true, false, false, Key::Num9) => SelectTab(self.tabs.len().saturating_sub(1)),
+            (true, false, false, Key::Num1) => SelectTab(0),
+            (true, false, false, Key::Num2) => SelectTab(1),
+            (true, false, false, Key::Num3) => SelectTab(2),
+            (true, false, false, Key::Num4) => SelectTab(3),
+            (true, false, false, Key::Num5) => SelectTab(4),
+            (true, false, false, Key::Num6) => SelectTab(5),
+            (true, false, false, Key::Num7) => SelectTab(6),
+            (true, false, false, Key::Num8) => SelectTab(7),
             (false, false, false, egui::Key::Escape) if self.settings_open()
                 && !self.panel_open && self.focused_field(ctx).is_none() => Close,
             (true, false, false, egui::Key::Comma) => OpenSettings,
@@ -288,7 +299,7 @@ impl App {
             (true, true, false, egui::Key::R) => ReplaceAll,
             (true, true, false, egui::Key::Enter) => ReplaceCurrent,
             (true, false, _, egui::Key::Q) => Quit,
-            (true, false, _, egui::Key::Equals) => FontLarger,
+            (true, false, _, Key::Equals | Key::Plus) => FontLarger,
             (true, true, false, egui::Key::Equals) => FontLarger,
             (true, false, _, egui::Key::Minus) => FontSmaller,
             (true, false, _, egui::Key::Num0) => FontReset,
