@@ -50,14 +50,13 @@ See the [macOS packaging and version guide](packaging/macos/README.md).
 
 Open **axtext → Settings…** on macOS or **File → Settings…** on Windows and
 Linux. Browse categories or search by label or JSON key. **Reset** removes a
-user override and displays the inherited value. **Open JSON** shows the
-read-only defaults beside the same editable user draft. **Save** opens a
-dialog with the result. Restart axtext to apply saved changes. The tab close
-button prompts to save or discard any unsaved changes.
-
-**Import** loads a JSON or JSONC file into the draft, and **Export** includes
-unsaved changes. The **Minimap** checkbox in the JSON view controls preview
-strips for its two panes. The [commented defaults](data/Preferences.default.jsonc)
+user override and displays the inherited value. **Compare JSON** shows the
+read-only defaults beside the editable user draft. Paste JSON or JSONC into
+the user pane or copy it out directly. Both views share the same draft.
+Use **Save** or Cmd+S (Ctrl+S on Windows and Linux). A successful save clears
+the modified indicator. Restart axtext to apply saved changes. Closing the
+tab prompts to save or discard unsaved changes. The **Minimap** checkbox
+controls both JSON panes. The [commented defaults](data/Preferences.default.jsonc)
 list all keys. The [form rules](data/Preferences.ui.json) define category order,
 English and Chinese labels, optional descriptions and dropdown choices.
 Other controls follow the default JSON value type. Unlisted keys can be edited

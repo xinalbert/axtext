@@ -2,7 +2,7 @@
 
 use super::split::{Direction, Split};
 use super::{App, Tab};
-use crate::buffer::{Buffer, Pt};
+use crate::buffer::Buffer;
 use crate::cmd::{Cmd, PanelKind};
 use crate::file_io::{self, Encoding, FileStamp};
 use crate::i18n::Locale;
@@ -25,8 +25,7 @@ pub(super) enum Close {
 
 enum Pending {
     Close(Close),
-    Import(String),
-    SaveResult(Result<(), String>),
+    SaveError(String),
 }
 
 #[derive(Clone, Copy)]
@@ -34,8 +33,6 @@ enum Action {
     Back,
     ToggleView,
     Save,
-    Import,
-    Export,
     Discard,
     Cancel,
     SaveAndClose,
@@ -47,7 +44,7 @@ pub(super) struct SettingsPage {
     pub previous_tab: Option<u64>,
     pub previous_split: Option<Split>,
     previous_panel: (bool, PanelKind),
-    feedback: Option<(String, bool)>,
+    feedback: Option<String>,
     pending: Option<Pending>,
     show_minimap: bool,
     json: bool,
@@ -160,7 +157,7 @@ impl App {
         ) else { return };
         if let Some(inherited) = page.inherited.get(key) {
             page.feedback = form::update(&mut tab.buf, key, edit, inherited, self.time * 1000.0)
-                .err().map(|error| (error_message(self.locale, error), true));
+                .err().map(|error| error_message(self.locale, error));
             ui.ctx().request_repaint();
         }
     }
@@ -247,55 +244,32 @@ impl App {
     }
 
     pub(crate) fn draw_settings_toolbar(&mut self, ui: &mut Ui) {
-        let Some(page) = &self.settings_page else {
-            return;
-        };
+        let editable = self.user_settings_index()
+            .is_some_and(|index| !self.tabs[index].is_read_only());
+        let Some(page) = &mut self.settings_page else { return };
         let locale = self.locale;
-        let mut show_minimap = page.show_minimap;
         let panel = egui::Panel::top("axtext.settings.actions").show(ui, |ui| {
+            let mut action = None;
             ui.horizontal_wrapped(|ui| {
-                if ui.button(locale.text("settings-back")).clicked() {
-                    return Some(Action::Back);
+                if !page.json {
+                    page.form.search(ui, locale, self.pal);
                 }
-                ui.separator();
+                if ui.add_enabled(editable, egui::Button::new(locale.text("cmd-save"))).clicked() {
+                    action = Some(Action::Save);
+                }
                 let view = if page.json { "settings-view-form" } else { "settings-view-json" };
                 if ui.button(locale.text(view)).clicked() {
-                    return Some(Action::ToggleView);
+                    action = Some(Action::ToggleView);
                 }
-                if ui.button(locale.text("settings-import")).clicked() {
-                    return Some(Action::Import);
-                }
-                if ui.button(locale.text("settings-export")).clicked() {
-                    return Some(Action::Export);
-                }
-                let save = ui
-                    .add_enabled(
-                        self.user_settings_index()
-                            .is_some_and(|index| !self.tabs[index].is_read_only()),
-                        egui::Button::new(locale.text("cmd-save")),
-                    )
-                    .clicked();
                 if page.json {
-                    ui.separator();
-                    ui.checkbox(&mut show_minimap, locale.text("settings-minimap"));
+                    ui.checkbox(&mut page.show_minimap, locale.text("settings-minimap"));
                 }
-                save.then_some(Action::Save)
-            })
-            .inner
-            .or_else(|| {
-                if let Some((message, error)) = &page.feedback {
-                    ui.label(RichText::new(message).color(if *error {
-                        self.pal.invalid
-                    } else {
-                        self.pal.text_dim
-                    }));
-                }
-                None
-            })
+            });
+            if let Some(message) = &page.feedback {
+                ui.label(RichText::new(message).color(self.pal.invalid));
+            }
+            action
         });
-        if let Some(page) = &mut self.settings_page {
-            page.show_minimap = show_minimap;
-        }
         if let Some(action) = panel.inner {
             self.settings_action(action, &ui.ctx().clone());
         }
@@ -308,15 +282,11 @@ impl App {
         let Some(pending) = &page.pending else { return };
         let locale = self.locale;
         let pal = self.pal;
-        if let Pending::SaveResult(result) = pending {
-            let title = if result.is_ok() { "settings-save-success" } else { "settings-save-failed" };
+        if let Pending::SaveError(message) = pending {
             let modal = crate::view::dialog::show(
-                ctx, pal, Id::unique("axtext.settings.save_result"), locale.text(title),
+                ctx, pal, Id::unique("axtext.settings.save_result"), locale.text("settings-save-failed"),
                 |ui| {
-                    match result {
-                        Ok(()) => { ui.label(locale.text("settings-saved")); }
-                        Err(message) => { ui.label(RichText::new(message).color(pal.invalid)); }
-                    }
+                    ui.label(RichText::new(message).color(pal.invalid));
                     crate::view::dialog::actions(ui, |ui| {
                         crate::view::dialog::primary(ui, pal, locale.text("settings-acknowledge"), true)
                     })
@@ -327,27 +297,20 @@ impl App {
             }
             return;
         }
-        let (title, first, action) = match pending {
-            Pending::Close(_) => ("settings-save-changes", "cmd-save", Action::SaveAndClose),
-            Pending::Import(_) => ("settings-replace-draft", "settings-import", Action::Import),
-            Pending::SaveResult(_) => unreachable!(),
-        };
         let modal = crate::view::dialog::show(
             ctx,
             pal,
             Id::unique("axtext.settings.confirm"),
-            locale.text(title),
+            locale.text("settings-save-changes"),
             |ui| {
-                if let Some((message, true)) = &page.feedback {
+                if let Some(message) = &page.feedback {
                     ui.label(RichText::new(message).color(pal.invalid));
                 }
                 crate::view::dialog::actions(ui, |ui| {
-                    if crate::view::dialog::primary(ui, pal, locale.text(first), true) {
-                        return Some(action);
+                    if crate::view::dialog::primary(ui, pal, locale.text("cmd-save"), true) {
+                        return Some(Action::SaveAndClose);
                     }
-                    if matches!(pending, Pending::Close(_))
-                        && ui.button(locale.text("discard")).clicked()
-                    {
+                    if ui.button(locale.text("discard")).clicked() {
                         return Some(Action::Discard);
                     }
                     ui.button(locale.text("cancel"))
@@ -369,36 +332,33 @@ impl App {
             return;
         };
         let locale = self.locale;
-        let result = match action {
+        let result: io::Result<()> = match action {
             Action::Back => {
                 if self.prepare_settings_close(Close::Page) {
                     self.focus_editor(ctx);
                 }
-                Ok(None)
+                Ok(())
             }
             Action::ToggleView => {
                 let page = self.settings_page.as_mut().expect("settings page");
                 page.json = !page.json;
                 self.apply_pane_geometry(Default::default());
                 self.focus_editor(ctx);
-                Ok(None)
+                Ok(())
             }
             Action::Save => {
                 let result = save(&mut self.tabs[index]).map_err(|error| error_message(locale, error));
                 let page = self.settings_page.as_mut().expect("settings page");
                 page.feedback = None;
-                page.pending = Some(Pending::SaveResult(result));
-                Ok(None)
+                page.pending = result.err().map(Pending::SaveError);
+                Ok(())
             }
-            Action::Import => self.import_settings(index, ctx).map(|()| None),
-            Action::Export => self.export_settings(index),
             Action::SaveAndClose => save(&mut self.tabs[index]).map(|()| {
                 self.complete_settings_close(ctx);
-                None
             }),
             Action::Discard => {
                 self.complete_settings_close(ctx);
-                Ok(None)
+                Ok(())
             }
             Action::Cancel => {
                 let page = self.settings_page.as_mut().expect("settings page");
@@ -407,24 +367,16 @@ impl App {
                     ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
                 self.focus_editor(ctx);
-                Ok(None)
+                Ok(())
             }
             Action::AcknowledgeSave => {
                 self.settings_page.as_mut().expect("settings page").pending = None;
                 self.focus_editor(ctx);
-                Ok(None)
+                Ok(())
             }
         };
-        if let Some(page) = &mut self.settings_page {
-            match result {
-                Ok(Some("settings-saved")) => {
-                    page.feedback = None;
-                    page.pending = Some(Pending::SaveResult(Ok(())));
-                }
-                Ok(Some(id)) => page.feedback = Some((locale.text(id).into_owned(), false)),
-                Ok(None) => {}
-                Err(error) => page.feedback = Some((error_message(locale, error), true)),
-            }
+        if let (Some(page), Err(error)) = (&mut self.settings_page, result) {
+            page.feedback = Some(error_message(locale, error));
         }
         ctx.request_repaint();
     }
@@ -444,58 +396,6 @@ impl App {
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 
-    fn import_settings(&mut self, index: usize, ctx: &Context) -> io::Result<()> {
-        let page = self.settings_page.as_mut().expect("settings page");
-        let text = if let Some(Pending::Import(text)) = page.pending.take() {
-            text
-        } else {
-            let Some(path) = file_dialog(self.locale, "settings-import").pick_file() else {
-                return Ok(());
-            };
-            let text = read_import(&path)?;
-            if self.tabs[index].buf.dirty {
-                page.pending = Some(Pending::Import(text));
-                return Ok(());
-            }
-            text
-        };
-        if self.tabs[index].is_read_only() {
-            return Err(io::Error::other("user settings are read-only"));
-        }
-        let buffer = &mut self.tabs[index].buf;
-        let end = buffer.lines().len() - 1;
-        buffer.replace_ranges(
-            [(Pt::default()..Pt::new(end, buffer.line_len(end)), text)],
-            self.time * 1000.0,
-        );
-        page.feedback = None;
-        self.activate_split_pane(1, ctx);
-        self.after_edit(ctx);
-        Ok(())
-    }
-
-    fn export_settings(&mut self, index: usize) -> io::Result<Option<&'static str>> {
-        let Some(path) = file_dialog(self.locale, "settings-export")
-            .set_file_name("Preferences.json")
-            .save_file()
-        else {
-            return Ok(None);
-        };
-        let tab = &mut self.tabs[index];
-        let active = tab.buf.path.as_deref().expect("preferences path");
-        if path == active
-            || std::fs::canonicalize(&path)
-                .ok()
-                .zip(std::fs::canonicalize(active).ok())
-                .is_some_and(|(export, active)| export == active)
-        {
-            save(tab)?;
-            return Ok(Some("settings-saved"));
-        }
-        let stamp = FileStamp::at(&path)?;
-        write(&tab.buf, &path, stamp.as_ref())?;
-        Ok(Some("settings-exported"))
-    }
 }
 
 fn named_buffer(text: &str, path: PathBuf, settings: &Settings) -> Buffer {
@@ -513,13 +413,6 @@ fn open_preferences(path: PathBuf, settings: &Settings) -> io::Result<Buffer> {
         }
         Err(error) => Err(error),
     }
-}
-
-fn read_import(path: &Path) -> io::Result<String> {
-    let (bytes, _, _) = file_io::read_file(path)?;
-    let (text, _, _) = file_io::decode(&bytes, Some(Encoding::Utf8), Encoding::Utf8)?;
-    prefs::validate_user_preferences(&text)?;
-    Ok(text.into_owned())
 }
 
 fn save(tab: &mut Tab) -> io::Result<()> {
@@ -549,15 +442,10 @@ fn error_message(locale: Locale, error: io::Error) -> String {
         .into_owned()
 }
 
-fn file_dialog(locale: Locale, title: &'static str) -> rfd::FileDialog {
-    rfd::FileDialog::new()
-        .set_title(locale.text(title))
-        .add_filter("JSON / JSONC", &["json", "jsonc"])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buffer::Pt;
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
     use std::fs;
 
@@ -785,22 +673,17 @@ mod tests {
     }
 
     #[test]
-    fn preferences_transfer_validates_drafts_and_preserves_external_changes() {
+    fn preferences_save_validates_drafts_and_preserves_external_changes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Preferences.json");
-        let transfer = dir.path().join("transfer.jsonc");
         fs::write(&path, "{}").unwrap();
         let mut tab = Tab::new(open_preferences(path.clone(), &Settings::default()).unwrap());
-        fs::write(&transfer, r#"{"ruler_width": 0}"#).unwrap();
-        assert!(read_import(&transfer).is_err());
-        let draft = "{\n  // Keep the ruler comment\n  \"show_rulers\": false,\n}\n";
-        fs::write(&transfer, draft).unwrap();
-        let text = read_import(&transfer).unwrap();
-        tab.buf
-            .replace_ranges([(Pt::default()..Pt::new(0, 2), text)], 0.0);
-        let export = dir.path().join("export.jsonc");
-        write(&tab.buf, &export, None).unwrap();
-        assert_eq!(fs::read_to_string(export).unwrap(), draft);
+        tab.buf.insert("invalid", 0.0);
+        assert!(save(&mut tab).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+        tab.buf.undo(1.0);
+        let text = "{\n  // Keep the ruler comment\n  \"show_rulers\": false,\n}\n";
+        tab.buf.replace_ranges([(Pt::default()..Pt::new(0, 2), text)], 2.0);
         assert!(tab.buf.dirty);
         fs::write(&path, r#"{"font_size": 16}"#).unwrap();
         assert!(save(&mut tab).is_err());
@@ -861,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_save_reports_success_and_errors_in_a_modal() {
+    fn settings_save_only_reports_errors_in_a_modal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Preferences.json");
         fs::write(&path, "{}").unwrap();
@@ -906,7 +789,7 @@ mod tests {
         app.tabs[index].buf.undo(1.0);
         app.tabs[index].buf.insert(" ", 2.0);
         app.run(Cmd::Save, &ctx);
-        check_modal(&mut app, "Settings saved");
+        assert!(!app.settings_prompt_open());
         assert!(!app.settings_dirty());
         assert_eq!(fs::read_to_string(path).unwrap(), " {}");
     }

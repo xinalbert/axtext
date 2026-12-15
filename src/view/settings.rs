@@ -11,11 +11,22 @@ use serde_json::{Map, Value};
 #[derive(Default)]
 pub(crate) struct State {
     query: String,
+    search_changed: bool,
     category: Option<usize>,
     draft: Option<(u64, Result<Map<String, Value>, String>)>,
 }
 
 impl State {
+    pub(crate) fn search(&mut self, ui: &mut Ui, locale: Locale, palette: Palette) {
+        let width = (ui.available_width() - 320.0).max(90.0);
+        self.search_changed = ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .hint_text(locale.text("settings-search"))
+                .desired_width(width)
+                .background_color(palette.widget_bg),
+        ).changed();
+    }
+
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
@@ -42,12 +53,6 @@ impl State {
             .inner_margin(Margin::symmetric(22, 14))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
-                let search = ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(locale.text("settings-search"))
-                        .desired_width(f32::INFINITY)
-                        .background_color(palette.widget_bg),
-                );
                 let Ok(overrides) = draft else {
                     ui.label(locale.text("settings-fix-json"));
                     if let Err(error) = draft {
@@ -62,7 +67,10 @@ impl State {
                 ui.horizontal_top(|ui| {
                     if ui.available_width() >= 600.0 {
                         ui.allocate_ui_with_layout(
-                            egui::vec2(178.0, ui.available_height()),
+                            egui::vec2(
+                                (ui.available_width() * 0.16).clamp(168.0, 240.0),
+                                ui.available_height(),
+                            ),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.add_space(5.0);
@@ -89,7 +97,7 @@ impl State {
                         self.category = None;
                     }
                     let mut scroll = egui::ScrollArea::vertical().id_salt("settings-form");
-                    if search.changed() || category_changed {
+                    if self.search_changed || category_changed {
                         scroll = scroll.vertical_scroll_offset(0.0);
                     }
                     let width = ui.available_width();
@@ -98,7 +106,7 @@ impl State {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             scroll.show(ui, |ui| {
-                                ui.set_max_width(720.0);
+                                ui.set_width(ui.available_width());
                                 let mut displayed = false;
                                 for (index, group) in form::GROUPS.iter().enumerate() {
                                     if !search_active
@@ -187,7 +195,8 @@ fn row(
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            let reset = ui
+            let label = |ui: &mut Ui| {
+                let reset = ui
                 .horizontal_wrapped(|ui| {
                     ui.label(RichText::new(rule.title.get(locale)).strong());
                     ui.label(
@@ -205,13 +214,12 @@ fn row(
                             .clicked()
                 })
                 .inner;
-            if let Some(description) = &rule.description {
-                ui.label(RichText::new(description.get(locale)).color(palette.text_dim));
-            }
-            if reset {
-                return Some(Edit::Reset);
-            }
-            ui.add_enabled_ui(editable, |ui| {
+                if let Some(description) = &rule.description {
+                    ui.label(RichText::new(description.get(locale)).color(palette.text_dim));
+                }
+                reset
+            };
+            let widget = |ui: &mut Ui| ui.add_enabled_ui(editable, |ui| {
                 if rule.key == "invisible_character_visibility" {
                     invisible_checklist(ui, locale, value, |key| {
                         overrides.get(key).or_else(|| inherited.get(key))
@@ -220,7 +228,23 @@ fn row(
                     control(ui, locale, rule, value, default)
                 }
             })
-            .inner
+            .inner;
+            if ui.available_width() >= 780.0
+                && rule.key != "invisible_character_visibility"
+                && !value.is_array()
+            {
+                ui.columns(2, |columns| {
+                    if label(&mut columns[0]) {
+                        Some(Edit::Reset)
+                    } else {
+                        widget(&mut columns[1])
+                    }
+                })
+            } else if label(ui) {
+                Some(Edit::Reset)
+            } else {
+                widget(ui)
+            }
         })
         .inner;
     ui.separator();
