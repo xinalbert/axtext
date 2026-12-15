@@ -11,7 +11,9 @@ use std::sync::LazyLock;
 mod invisibles;
 pub(crate) mod form;
 pub use invisibles::{ControlStyle, LineEndingStyle, WhitespaceMode};
-pub(crate) use invisibles::{control_name, whitespace_kind, Invisible, InvisibleVisibility, WhitespaceKind};
+pub(crate) use invisibles::{
+    control_name, is_bidi_control, whitespace_kind, Invisible, InvisibleVisibility, WhitespaceKind,
+};
 
 pub(crate) const DEFAULT_PREFERENCES: &str = include_str!("../data/Preferences.default.jsonc");
 const PREFERENCES_NAME: &str = "Preferences.json";

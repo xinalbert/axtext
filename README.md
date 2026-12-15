@@ -239,8 +239,9 @@ marker; soft wraps and the final empty line do not add one.
 
 **Show / Hide Control Characters** defaults to enabled. It reveals C0/C1 controls,
 zero-width space, embedded BOM, soft hyphen, word joiner and directional formatting
-characters as labels such as `<NUL>`, `<ZWSP>` or `<RLO>`. Set `codepoint` to use
-labels such as `<U+200B>`. Display expansion keeps a mapping to the original
+characters as labels such as `<NUL>` and `<ZWSP>`, with a compact `↔` marker for
+bidirectional controls. Set `codepoint` to use labels such as `<U+202E>`.
+Display expansion keeps a mapping to the original
 characters for clicks and selections; copying and saving retain the original
 text. ZWJ, ZWNJ, combining marks and variation selectors keep their text shaping.
 This does not add bidirectional layout support.
