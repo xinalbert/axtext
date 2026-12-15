@@ -363,11 +363,20 @@ fn editor_pane(
         ctx.request_repaint();
     }
     if !wrap {
+        let bottom = rect.with_min_y(text.bottom());
+        if settings.show_line_numbers {
+            let footer = bottom.with_max_x((text.left() + gutter).min(text.right()));
+            ui.painter().rect_filled(footer, 0.0, pal.gutter_bg);
+        }
         let horizontal = Rect::from_min_max(
             Pos2::new(text.left() + gutter, text.bottom()),
-            Pos2::new(text.right(), text.bottom() + scrollbar_width),
+            Pos2::new(text.right(), rect.bottom()),
         );
         let max_x = (tab.doc.widest_col() as f32 * glyph_w + ending_width - content_width).max(scroll.x);
+        if max_x > 0.0 || max_y > 0.0 {
+            let corner = bottom.with_min_x(text.right()).with_max_x(vertical.right().min(rect.right()));
+            ui.painter().rect_filled(corner, 0.0, pal.gutter_bg);
+        }
         if let Some(value) =
             scrollbar(ui, horizontal, false, scroll.x, content_width, max_x, &pal)
         {
@@ -735,7 +744,8 @@ fn paint_minimap(ui: &mut egui::Ui, pal: &Palette, tab: &Tab, rect: Rect, view_h
     }
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, pal.minimap_bg());
-    let total = tab.doc.total_height().max(rect.height());
+    // The minimap spans the scrollbar row, but the text viewport excludes it.
+    let total = tab.doc.total_height().max(view_h).max(1.0);
     let scale = rect.height() / total;
     let fg = pal.minimap_fg();
     let n = tab.buf.lines().len();
