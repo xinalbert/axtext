@@ -7,6 +7,7 @@ __pycache__/
 
 # Cargo outputs and local editor state
 /target/
+/temp/
 /dist/
 /data/Preferences.json
 /shots/
