@@ -1,5 +1,6 @@
 use crate::buffer::Buffer;
 use crate::file_io::{self, FileStamp, Format};
+#[cfg(test)]
 use crate::prefs::Settings;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -142,6 +143,7 @@ fn resolve_legacy_path(path: &mut PathBuf) {
 pub struct WorkspaceStore {
     path: PathBuf,
     pub recovery: PathBuf,
+    pub read_warning: Option<String>,
     _lock: fs::File,
 }
 
@@ -163,7 +165,15 @@ impl WorkspaceStore {
             .truncate(false)
             .open(path.with_extension("lock"))?;
         lock.try_lock().map_err(io::Error::other)?;
-        let mut saved = SavedWorkspace::read(&path)?;
+        let mut read_warning = None;
+        let mut saved = match SavedWorkspace::read(&path) {
+            Ok(saved) => saved,
+            Err(error) => {
+                // Keep ownership of the lock so independent drafts can still be opened.
+                read_warning = Some(error.to_string());
+                None
+            }
+        };
         if let Some(workspace) = &mut saved {
             for window in &mut workspace.windows {
                 for folder in window.folders.iter_mut().chain(&mut window.folder) {
@@ -179,14 +189,25 @@ impl WorkspaceStore {
             Self {
                 path,
                 recovery,
+                read_warning,
                 _lock: lock,
             },
             saved,
         ))
     }
 
-    pub fn save(&self, workspace: &SavedWorkspace) -> io::Result<()> {
+    pub fn save(&mut self, workspace: &SavedWorkspace) -> io::Result<()> {
         let expected = FileStamp::at(&self.path)?;
+        if self.read_warning.is_some() && expected.is_some() {
+            let mut backup = tempfile::Builder::new()
+                .prefix("session-backup-")
+                .suffix(".json")
+                .tempfile_in(self.path.parent().unwrap())?;
+            io::copy(&mut fs::File::open(&self.path)?, &mut backup)?;
+            backup.as_file().sync_all()?;
+            backup.keep()?;
+            self.read_warning = None;
+        }
         file_io::atomic_write(&self.path, expected.as_ref(), |writer| {
             let mut output = io::BufWriter::new(writer);
             serde_json::to_writer_pretty(&mut output, workspace).map_err(io::Error::other)?;
@@ -197,11 +218,11 @@ impl WorkspaceStore {
 }
 
 #[derive(Deserialize, Serialize)]
-pub struct Draft {
+pub struct Draft<T = String> {
     #[serde(default)]
     pub tab: Option<u64>,
     pub path: Option<PathBuf>,
-    pub text: String,
+    pub text: T,
     pub format: Format,
     pub disk_stamp: Option<FileStamp>,
 }
@@ -247,7 +268,7 @@ impl Recovery {
         let draft = Draft {
             tab,
             path: buffer.path.as_deref().map(std::path::absolute).transpose()?,
-            text: buffer.as_text(&Settings::default()),
+            text: buffer.draft_text(),
             format: buffer.format.clone(),
             disk_stamp: buffer.disk_stamp.clone(),
         };
@@ -269,37 +290,55 @@ impl Recovery {
     }
 }
 
+#[cfg(test)]
 pub fn recover(directory: &Path) -> Vec<(Recovery, Draft)> {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return Vec::new();
-    };
     let mut drafts = Vec::new();
-    for entry in entries.flatten() {
+    scan_drafts(directory, |handle, draft| drafts.push((handle, draft))).unwrap();
+    drafts
+}
+
+pub fn scan_drafts(directory: &Path, mut visit: impl FnMut(Recovery, Draft)) -> io::Result<()> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut failure = None;
+    for result in entries {
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) => { failure = Some(error); continue; }
+        };
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        let Ok(lock) = fs::File::options()
+        let lock = match fs::File::options()
             .read(true)
             .write(true)
             .open(path.with_extension("lock"))
-        else {
-            continue;
+        {
+            Ok(lock) => lock,
+            Err(error) => { failure = Some(error); continue; }
         };
-        if lock.try_lock().is_err() {
-            continue;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => continue,
+            Err(fs::TryLockError::Error(error)) => { failure = Some(error); continue; }
         }
-        let Ok(file) = fs::File::open(&path) else {
-            continue;
-        };
-        if let Ok(mut draft) = serde_json::from_reader::<_, Draft>(io::BufReader::new(file)) {
-            if let Some(path) = &mut draft.path {
-                resolve_legacy_path(path);
+        match fs::File::open(&path).and_then(|file| {
+            serde_json::from_reader::<_, Draft>(io::BufReader::new(file)).map_err(io::Error::other)
+        }) {
+            Ok(mut draft) => {
+                if let Some(path) = &mut draft.path {
+                    resolve_legacy_path(path);
+                }
+                visit(Recovery { path, _lock: lock }, draft);
             }
-            drafts.push((Recovery { path, _lock: lock }, draft));
+            Err(error) => failure = Some(error),
         }
     }
-    drafts
+    failure.map_or(Ok(()), Err)
 }
 
 pub fn recovery_dir() -> Option<PathBuf> {
@@ -371,6 +410,43 @@ mod tests {
         drop(store);
         let (_reopened, _) = WorkspaceStore::open(path).unwrap();
         drop(inherited);
+    }
+
+    #[test]
+    fn killing_a_process_mid_write_preserves_the_previous_checkpoint() {
+        use std::time::{Duration, Instant};
+        const DIRECTORY: &str = "AXTEXT_TEST_INTERRUPTED_DRAFT";
+        if let Some(path) = std::env::var_os(DIRECTORY) {
+            let path = Path::new(&path);
+            let handle = Recovery::new(path).unwrap();
+            handle.write(None, &Buffer::from_text("last complete", &Settings::default())).unwrap();
+            let expected = FileStamp::at(&handle.path).unwrap();
+            file_io::atomic_write(&handle.path, expected.as_ref(), |file| {
+                file.write_all(b"{\"text\":\"partial")?;
+                file.sync_all()?;
+                fs::write(path.join("writing"), b"")?;
+                std::thread::sleep(Duration::from_secs(15));
+                Err(io::Error::other("child was not stopped"))
+            }).unwrap();
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "session::tests::killing_a_process_mid_write_preserves_the_previous_checkpoint"])
+            .env(DIRECTORY, directory.path())
+            .stdout(std::process::Stdio::null())
+            .spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let marker = directory.path().join("writing");
+        while !marker.exists() && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        assert!(marker.exists());
+        let recovered = recover(directory.path());
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].1.text, "last complete");
     }
 
     #[test]

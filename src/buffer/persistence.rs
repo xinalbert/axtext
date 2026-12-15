@@ -177,6 +177,29 @@ impl Buffer {
         text
     }
 
+    pub fn draft_text(&self) -> impl serde::Serialize + '_ {
+        struct DraftText<'a>(&'a Buffer);
+
+        impl std::fmt::Display for DraftText<'_> {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let options = TextOptions { trim: false, final_newline: false };
+                for part in text_parts(&self.0.lines, &self.0.format, options) {
+                    out.write_str(part)?;
+                }
+                Ok(())
+            }
+        }
+
+        impl serde::Serialize for DraftText<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                // JSON escapes each fragment directly into the output buffer.
+                serializer.collect_str(self)
+            }
+        }
+
+        DraftText(self)
+    }
+
     pub fn draft_snapshot(&self) -> Self {
         Self {
             path: self.path.clone(),

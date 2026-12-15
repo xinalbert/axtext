@@ -11,6 +11,94 @@ fn workspace(path: &std::path::Path) -> Workspace {
     Workspace::new(root, Some(store), saved, true)
 }
 
+fn finish_checkpoint(app: &mut Workspace) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.checkpoint().unwrap() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn broken_session_and_bad_draft_preserve_valid_drafts_and_original_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut app = workspace(path);
+    app.root.tabs[0].buf.insert("keep this", 0.0);
+    finish_checkpoint(&mut app);
+    drop(app);
+    fs::write(path.join("session.json"), "{invalid").unwrap();
+    fs::write(path.join("recovery/broken.lock"), "").unwrap();
+    fs::write(path.join("recovery/broken.json"), "{").unwrap();
+    let mut app = workspace(path);
+    assert_eq!(app.root.tabs[0].buf.line_text(0), "keep this");
+    assert!(app.root.tabs[0].buf.dirty);
+    assert!(!app.root.status.is_empty());
+    app.commit(None, &BTreeSet::new()).unwrap();
+    let backup = fs::read_dir(path).unwrap().flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("session-backup-"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(backup.path()).unwrap(), "{invalid");
+    assert!(path.join("recovery/broken.json").exists());
+}
+
+#[test]
+fn file_arguments_keep_requested_order_and_recover_matching_and_unnamed_tabs() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let files = [path.join("a.txt"), path.join("b.txt")];
+    for file in &files {
+        fs::write(file, "disk").unwrap();
+    }
+    let mut app = workspace(path);
+    app.root.tabs[0].buf.insert("unnamed", 0.0);
+    app.root.open_path(&files[1], &Context::default());
+    app.root.tabs[1].buf.insert("edited ", 0.0);
+    finish_checkpoint(&mut app);
+    drop(app);
+    let (store, saved) = WorkspaceStore::open(path.join("session.json")).unwrap();
+    let root = App::new(Settings::default(), &files, None, None);
+    let mut app = Workspace::new(root, Some(store), saved, false);
+    let ctx = Context::default();
+    app.root.start_restored_loads(&ctx);
+    wait_for_loads(&mut app.root, &ctx);
+    assert_eq!(app.root.tabs.len(), 3);
+    assert_eq!(app.root.tabs[0].buf.line_text(0), "disk");
+    assert_eq!(app.root.tabs[1].buf.line_text(0), "edited disk");
+    assert_eq!(app.root.tabs[2].buf.line_text(0), "unnamed");
+    assert_eq!(fs::read_to_string(&files[1]).unwrap(), "disk");
+}
+
+#[test]
+fn periodic_drafts_report_write_failure_and_retry_the_latest_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = workspace(directory.path());
+    app.root.tabs[0].buf.insert("old", 0.0);
+    finish_checkpoint(&mut app);
+    let id = app.root.tabs[0].draft_id().unwrap();
+    let path = directory.path().join(format!("recovery/{id}.json"));
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    app.root.tabs[0].buf.insert(" plus", 1000.0);
+    app.autosave(2.0);
+    assert!(app.checkpoint_pending);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.checkpoint_pending {
+        assert!(Instant::now() < deadline);
+        app.autosave(2.1);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.root.status.is_empty());
+    assert!(app.root.tabs[0].buf.dirty);
+    fs::remove_dir(path).unwrap();
+    app.root.tabs[0].buf.insert(" latest", 2000.0);
+    app.autosave(4.0);
+    assert!(app.checkpoint_pending);
+    finish_checkpoint(&mut app);
+    drop(app);
+    assert_eq!(workspace(directory.path()).root.tabs[0].buf.line_text(0), "old plus latest");
+}
+
 #[test]
 fn first_launch_opens_a_blank_untitled_document() {
     let directory = tempfile::tempdir().unwrap();
@@ -74,7 +162,7 @@ fn empty_windows_restore_without_placeholder_tabs_or_discarded_drafts() {
     app.move_tab(app.root_id, moved, &ctx);
     assert!(app.root.tabs.is_empty());
     assert!(app.root.split.is_none());
-    assert!(app.checkpoint().unwrap());
+    finish_checkpoint(&mut app);
     {
         let mut child = app.children[0].editor.lock().unwrap();
         child.run(Cmd::CloseAll, &ctx);
@@ -186,7 +274,7 @@ fn renaming_a_sidebar_folder_updates_both_windows_and_recovery_paths() {
         child.tabs[0].buf.insert("edited ", 0.0);
     }
     app.root.open_path(&path, &ctx);
-    assert!(app.checkpoint().unwrap());
+    finish_checkpoint(&mut app);
     app.root.file_actions.selected = Some(Target {
         path: original.clone(), root: Some(original.clone()),
     });
@@ -416,7 +504,13 @@ fn moving_an_untitled_tab_preserves_undo_and_restores_both_windows() {
     }
     app.quit = Some(Quit::Waiting);
     app.progress_quit(&ctx);
-    assert!(app.root.exit_approved);
+    assert!(!app.root.exit_approved);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.root.exit_approved {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+        app.progress_quit(&ctx);
+    }
     drop(app);
 
     let app = workspace(directory.path());
@@ -530,7 +624,7 @@ fn window_close_excludes_its_draft_even_if_cleanup_is_interrupted() {
     app.root.tabs[0].buf.insert("discard me", 0.0);
     app.move_tab(app.root_id, app.root.tabs[0].id, &ctx);
     let id = app.children[0].id;
-    assert!(app.checkpoint().unwrap());
+    finish_checkpoint(&mut app);
     app.commit(None, &BTreeSet::new()).unwrap();
     let draft_id = app.children[0].editor.lock().unwrap().tabs[0]
         .draft_id()
@@ -629,7 +723,7 @@ fn relative_documents_survive_a_different_launch_directory() {
         app.root.open_path(std::path::Path::new("paged.txt"), &ctx);
         wait_for_loads(&mut app.root, &ctx);
         assert!(app.root.tabs[2].page.is_some());
-        assert!(app.checkpoint().unwrap());
+        finish_checkpoint(&mut app);
         app.commit(None, &BTreeSet::new()).unwrap();
         drop(app);
         std::env::set_current_dir(&elsewhere).unwrap();

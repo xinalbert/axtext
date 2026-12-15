@@ -334,6 +334,8 @@ status-replaced = { $count ->
    *[other] Replaced { $count } occurrences
     }
 status-recovered = Recovered unsaved document. Review it before saving.
+status-recovery-read-error = Some session or draft data could not be restored. { $error }
+status-draft-error = Could not save a recovery draft. Retrying automatically. { $error }
 status-unbound-chord = That ⌘K chord is unassigned.
 console-unknown = Unknown command: { $input }
 console-help-palette = axtext — ⌘⇧P opens the command palette

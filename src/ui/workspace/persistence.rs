@@ -2,9 +2,7 @@
 
 use super::{viewport, App, Child, Geometry, Tab, Workspace};
 use crate::buffer::Buffer;
-use crate::session::{
-    self, Draft, Recovery, SavedWindow, SavedWorkspace, WorkspaceStore,
-};
+use crate::session::{self, SavedWindow, SavedWorkspace, WorkspaceStore};
 use crate::ui::files;
 use std::collections::BTreeSet;
 use std::io;
@@ -18,25 +16,25 @@ impl Workspace {
         restore: bool,
     ) -> Self {
         root.workspace_managed = store.is_some();
-        let drafts = store
-            .as_ref()
-            .filter(|_| restore && root.settings.hot_exit)
-            .map_or_else(Vec::new, |store| session::recover(&store.recovery));
         let ignored_drafts: BTreeSet<_> = saved
             .iter()
             .flat_map(|snapshot| snapshot.ignored_drafts.iter().cloned())
             .collect();
-        let mut drafts: Vec<_> = drafts
-            .into_iter()
-            .filter_map(|(recovery, draft)| {
+        let mut drafts = Vec::new();
+        let mut warning = store.as_ref().and_then(|s| s.read_warning.clone());
+        if let Some(store) = store.as_ref().filter(|_| root.settings.hot_exit) {
+            // Convert each draft immediately so only one decoded text string is retained.
+            let result = session::scan_drafts(&store.recovery, |recovery, draft| {
                 if ignored_drafts.contains(&recovery.id()) {
                     recovery.discard();
-                    None
                 } else {
-                    Some((recovery, draft))
+                    drafts.push((draft.tab, Tab::from_recovery(recovery, draft, &root.settings)));
                 }
-            })
-            .collect();
+            });
+            if let Err(error) = result {
+                warning = Some(error.to_string());
+            }
+        }
         let windows = if restore {
             saved.as_ref().map_or(&[][..], |state| &state.windows)
         } else {
@@ -45,7 +43,7 @@ impl Workspace {
         if let Some(max_id) = windows
             .iter()
             .flat_map(|window| window.tabs.iter().map(|tab| tab.id))
-            .chain(drafts.iter().filter_map(|(_, draft)| draft.tab))
+            .chain(drafts.iter().map(|(_, tab)| tab.id))
             .max()
         {
             Tab::reserve_ids_through(max_id);
@@ -71,17 +69,30 @@ impl Workspace {
             }
         }
         if !drafts.is_empty() {
-            if root.tabs.len() == 1 && windows.first().is_none_or(|window| window.tabs.is_empty()) {
+            if root.tabs.len() == 1 && root.tabs[0].buf.path.is_none()
+                && windows.first().is_none_or(|window| window.tabs.is_empty()) {
                 root.tabs.clear();
+            }
+            if !restore {
+                for requested in &mut root.tabs {
+                    if let Some(index) = drafts.iter().position(|(_, tab)| {
+                        tab.buf.path.is_some() && tab.buf.path == requested.buf.path
+                    }) {
+                        let (_, mut tab) = drafts.remove(index);
+                        tab.id = requested.id;
+                        root.startup_restore.retain(|id| *id != requested.id);
+                        *requested = tab;
+                    }
+                }
             }
             let mut used: BTreeSet<_> = windows
                 .iter()
                 .flat_map(|window| window.tabs.iter().map(|tab| tab.id))
                 .collect();
-            for (recovery, draft) in drafts {
+            used.extend(root.tabs.iter().map(|tab| tab.id));
+            for (_, mut tab) in drafts {
                 // A recovery ID can outlive its workspace entry after a crash.
                 // Give orphaned drafts their own tabs even when paths coincide.
-                let mut tab = Tab::from_recovery(recovery, draft, &root.settings);
                 if !used.insert(tab.id) {
                     tab.id = Tab::allocate_id();
                 }
@@ -90,6 +101,10 @@ impl Workspace {
             root.cur = root.cur.min(root.tabs.len() - 1);
             root.set_message("status-recovered");
             root.refresh_side();
+        }
+        if let Some(error) = warning {
+            let message = root.locale.with("status-recovery-read-error", [("error", error.into())]);
+            root.set_status(&message);
         }
         #[cfg(target_os = "macos")]
         let menu_locale = root.locale;
@@ -108,6 +123,8 @@ impl Workspace {
             ignored_drafts,
             quit: None,
             last_checkpoint: 0.0,
+            writer: Default::default(),
+            checkpoint_pending: false,
             last_snapshot: 0.0,
             #[cfg(target_os = "macos")]
             menu: None,
@@ -118,7 +135,27 @@ impl Workspace {
         }
     }
 
+    pub(super) fn autosave(&mut self, time: f64) {
+        let start = self.root.settings.hot_exit && time - self.last_checkpoint >= 2.0;
+        if !start && !self.checkpoint_pending {
+            return;
+        }
+        if start {
+            self.last_checkpoint = time;
+        }
+        if let Err(error) = self.process_drafts(start) {
+            self.with_editor(self.focused, |editor| {
+                let message = editor.locale.with("status-draft-error", [("error", error.to_string().into())]);
+                editor.set_status(&message);
+            });
+        }
+    }
+
     pub(super) fn checkpoint(&mut self) -> io::Result<bool> {
+        self.process_drafts(true)
+    }
+
+    fn process_drafts(&mut self, start: bool) -> io::Result<bool> {
         let Some(directory) = self
             .store
             .as_ref()
@@ -127,21 +164,30 @@ impl Workspace {
         else {
             return Err(io::Error::other("no recovery directory"));
         };
-        let mut ready = Ok(true);
+        let mut writer = std::mem::take(&mut self.writer);
+        let mut pending = false;
+        let mut failure = None;
         self.for_editors(|_, editor| {
             let settings_tabs = editor.settings_page.as_ref().map(|page| page.tabs);
             for tab in &mut editor.tabs {
                 if settings_tabs.is_some_and(|ids| ids.contains(&tab.id)) {
                     continue;
                 }
-                match tab.checkpoint(&directory) {
-                    Err(error) if ready.is_ok() => ready = Err(error),
-                    Ok(false) if ready.is_ok() => ready = Ok(false),
+                let result = if start {
+                    tab.checkpoint(&directory, &mut writer)
+                } else {
+                    tab.poll_checkpoint()
+                };
+                match result {
+                    Err(error) => failure = Some(error),
+                    Ok(false) => pending = true,
                     _ => {}
                 }
             }
         });
-        ready
+        self.writer = writer;
+        self.checkpoint_pending = pending;
+        failure.map_or(Ok(!pending), Err)
     }
 
     pub(super) fn commit(
@@ -167,7 +213,7 @@ impl Workspace {
                 windows.push(editor.snapshot(id, discarded));
             }
         });
-        if let Some(store) = &self.store {
+        if let Some(store) = &mut self.store {
             let focused = windows
                 .iter()
                 .find(|window| window.id == self.focused)
@@ -201,7 +247,7 @@ impl App {
     pub(super) fn restore_window(
         &mut self,
         window: &SavedWindow,
-        drafts: &mut Vec<(Recovery, Draft)>,
+        drafts: &mut Vec<(Option<u64>, Tab)>,
     ) {
         self.geometry = Geometry {
             position: window.position,
@@ -230,21 +276,20 @@ impl App {
             let recovery = saved
                 .draft
                 .as_ref()
-                .and_then(|id| drafts.iter().position(|(recovery, _)| *id == recovery.id()))
+                .and_then(|id| drafts.iter().position(|(_, tab)| tab.draft_id() == Some(id.as_str())))
                 .or_else(|| {
-                    drafts.iter().position(|(_, draft)| {
-                        draft.tab == Some(saved.id) && draft.path == saved.path
+                    drafts.iter().position(|(id, tab)| {
+                        *id == Some(saved.id) && tab.buf.path == saved.path
                     })
                 })
                 .or_else(|| {
-                    drafts.iter().position(|(_, draft)| {
-                        draft.tab.is_none() && saved.path.is_some() && draft.path == saved.path
+                    drafts.iter().position(|(id, tab)| {
+                        id.is_none() && saved.path.is_some() && tab.buf.path == saved.path
                     })
                 });
             let mut tab = if let Some(index) = recovery {
-                let (recovery, draft) = drafts.remove(index);
                 self.set_message("status-recovered");
-                Tab::from_recovery(recovery, draft, &self.settings)
+                drafts.remove(index).1
             } else if let Some(path) = &saved.path {
                 match (!files::should_load_in_background(path) && saved.page_offset.is_none())
                     .then(|| Buffer::open(path, &self.settings, saved.encoding))

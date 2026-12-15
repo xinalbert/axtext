@@ -89,6 +89,8 @@ pub struct Workspace {
     ignored_drafts: BTreeSet<String>,
     quit: Option<Quit>,
     last_checkpoint: f64,
+    writer: super::tab::DraftWriter,
+    checkpoint_pending: bool,
     last_snapshot: f64,
     #[cfg(target_os = "macos")]
     menu: Option<crate::menu::macos::NativeMenu>,
@@ -612,12 +614,7 @@ impl eframe::App for Workspace {
                     .children
                     .iter()
                     .any(|child| !child.editor.lock().unwrap().closed_tabs.is_empty());
-            if self.root.settings.hot_exit && time - self.last_checkpoint >= 2.0 {
-                self.last_checkpoint = time;
-                if let Err(error) = self.checkpoint() {
-                    eprintln!("could not checkpoint workspace: {error}");
-                }
-            }
+            self.autosave(time);
             if closed_tabs || time - self.last_snapshot >= 2.0 {
                 self.last_snapshot = time;
                 if let Err(error) = self.commit(None, &BTreeSet::new()) {
@@ -625,7 +622,8 @@ impl eframe::App for Workspace {
                 }
             }
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        let delay = if self.quit.is_some() || self.checkpoint_pending { 50 } else { 500 };
+        ctx.request_repaint_after(std::time::Duration::from_millis(delay));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

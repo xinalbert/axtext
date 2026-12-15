@@ -173,8 +173,13 @@ Ctrl+Alt+W on Windows/Linux). **Close File**, **Close All Files** and **Close
 Window** let you save, discard or cancel when there are unsaved changes.
 Closing the last file leaves an empty window; it does not create an Untitled
 document. The empty state is restored on restart. With `hot_exit` enabled,
-**Quit axtext** saves recovery
-drafts for unsaved tabs before exiting. Launch without file arguments to
+axtext checks for unsaved changes every two seconds and writes recovery drafts
+in the background. The status bar reports failed writes, which are retried on
+the next check. **Quit axtext** waits for the latest drafts. After a crash,
+edits made since the last completed write may be missing. Opening files at
+launch restores matching drafts in place and adds other drafts as separate
+tabs. If the session cannot be read, axtext still checks for drafts and backs
+up the unreadable session before replacing it. Launch without file arguments to
 restore the windows, sidebar roots, tab order, active tabs, selections and scroll positions.
 On Wayland, window placement is managed by the compositor. If the original
 window is closed while other editors are open, its native surface takes over

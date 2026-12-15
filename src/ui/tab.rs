@@ -9,6 +9,29 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+type WriteJob = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+pub(super) struct DraftWriter(Option<std::sync::mpsc::Sender<WriteJob>>);
+
+impl DraftWriter {
+    fn submit(&mut self, job: WriteJob) -> std::io::Result<()> {
+        if self.0.is_none() {
+            let (send, receive) = std::sync::mpsc::channel::<WriteJob>();
+            std::thread::Builder::new().name("draft-writer".into()).spawn(move || {
+                for job in receive {
+                    job();
+                }
+            })?;
+            self.0 = Some(send);
+        }
+        self.0.as_ref().unwrap().send(job).map_err(|_| {
+            self.0 = None;
+            std::io::Error::other("draft worker stopped")
+        })
+    }
+}
+
 /// One tab: a text buffer plus the wrap/layout cache that belongs to it.
 pub struct Tab {
     pub id: u64,
@@ -208,11 +231,7 @@ impl Tab {
         self.draft_id = None;
     }
 
-    pub(super) fn checkpoint(&mut self, directory: &Path) -> std::io::Result<bool> {
-        if !self.buf.dirty {
-            self.clear_recovery();
-            return Ok(true);
-        }
+    pub(super) fn poll_checkpoint(&mut self) -> std::io::Result<bool> {
         if let Some(job) = &self.recovery_job {
             match job.try_recv() {
                 Ok((revision, result)) => {
@@ -227,6 +246,17 @@ impl Tab {
                 }
             }
         }
+        Ok(true)
+    }
+
+    pub(super) fn checkpoint(&mut self, directory: &Path, writer: &mut DraftWriter) -> std::io::Result<bool> {
+        if !self.buf.dirty {
+            self.clear_recovery();
+            return Ok(true);
+        }
+        if !self.poll_checkpoint()? {
+            return Ok(false);
+        }
         if self.recovered_revision != Some(self.buf.revision()) {
             let slot = match &self.recovery {
                 Some(slot) => Arc::clone(slot),
@@ -238,31 +268,20 @@ impl Tab {
                     cell
                 }
             };
-            if self.buf.fast_layout {
-                let snapshot = self.buf.draft_snapshot();
-                let revision = self.buf.revision();
-                let tab_id = self.id;
-                let (send, receive) = std::sync::mpsc::sync_channel(1);
-                self.recovery_job = Some(receive);
-                std::thread::spawn(move || {
-                    let result = slot
-                        .lock()
-                        .map_err(|_| std::io::Error::other("recovery lock poisoned"))
-                        .and_then(|slot| {
-                            if let Some(recovery) = &*slot {
-                                recovery.write(Some(tab_id), &snapshot)
-                            } else {
-                                Ok(())
-                            }
-                        });
-                    let _ = send.send((revision, result));
-                });
-            } else if let Ok(slot) = slot.lock() {
-                if let Some(recovery) = &*slot {
-                    recovery.write(Some(self.id), &self.buf)?;
-                }
-                self.recovered_revision = Some(self.buf.revision());
-            }
+            let snapshot = self.buf.draft_snapshot();
+            let revision = self.buf.revision();
+            let tab_id = self.id;
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            writer.submit(Box::new(move || {
+                let result = slot.lock()
+                    .map_err(|_| std::io::Error::other("recovery lock poisoned"))
+                    .and_then(|slot| match &*slot {
+                        Some(recovery) => recovery.write(Some(tab_id), &snapshot),
+                        None => Ok(()),
+                    });
+                let _ = send.send((revision, result));
+            }))?;
+            self.recovery_job = Some(receive);
         }
         Ok(self.recovered_revision == Some(self.buf.revision()))
     }

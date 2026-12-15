@@ -53,14 +53,22 @@ fn editor_performance_samples() {
     );
     report("brackets", samples);
     let drafts = tempfile::tempdir().unwrap();
+    let mut writer = tab::DraftWriter::default();
+    let mut completed = Vec::new();
     let mut samples = Vec::new();
     for i in 0..5 {
         app.tabs[0].buf.insert("q", i as f64);
-        samples.push(measured(|| {
-            assert!(app.tabs[0].checkpoint(drafts.path()).unwrap());
-        }));
+        let start = Instant::now();
+        assert!(!app.tabs[0].checkpoint(drafts.path(), &mut writer).unwrap());
+        samples.push(start.elapsed());
+        while !app.tabs[0].poll_checkpoint().unwrap() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::yield_now();
+        }
+        completed.push(start.elapsed());
     }
-    report("checkpoint", samples);
+    report("checkpoint submission", samples);
+    report("checkpoint including disk write", completed);
 
     for count in [2_000, 8_000, 16_000] {
         let mut samples = Vec::new();
