@@ -30,6 +30,7 @@ enum Pending {
 
 #[derive(Clone, Copy)]
 enum Action {
+    About,
     Back,
     ToggleView,
     Save,
@@ -211,7 +212,7 @@ impl App {
         match cmd {
             Cmd::Save | Cmd::SaveAll => self.settings_action(Action::Save, ctx),
             Cmd::Close => self.close_settings_tab(ctx),
-            Cmd::CloseWindow | Cmd::Quit => return false,
+            Cmd::CloseWindow | Cmd::Quit | Cmd::About => return false,
             _ if self.settings_form_open() => {}
             _ => return !cmd.available_in_settings(),
         }
@@ -263,6 +264,9 @@ impl App {
                 }
                 if page.json {
                     ui.checkbox(&mut page.show_minimap, locale.text("settings-minimap"));
+                }
+                if ui.button(locale.text("native-about")).clicked() {
+                    action = Some(Action::About);
                 }
             });
             if let Some(message) = &page.feedback {
@@ -333,6 +337,7 @@ impl App {
         };
         let locale = self.locale;
         let result: io::Result<()> = match action {
+            Action::About => return self.run(Cmd::About, ctx),
             Action::Back => {
                 if self.prepare_settings_close(Close::Page) {
                     self.focus_editor(ctx);

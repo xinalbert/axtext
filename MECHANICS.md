@@ -6,6 +6,10 @@ The reference values below come from files and binary inspection. Entries citing
 axtext source describe the current implementation.
 See the [machine-readable values](mechanics.json).
 
+Diagnostic logs default to 15 days (`data/Preferences.default.jsonc`). At startup
+`src/diagnostics.rs` prunes events older than that many 24-hour periods from
+both logs. Rotation at 64 KiB retains one previous file and may shorten history.
+
 ## 1. Look — colours
 
 The tables describe the built-in dark and light palettes. Additional presets

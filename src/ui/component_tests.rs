@@ -1162,6 +1162,23 @@ fn search_validates_the_document_and_groups_replacements() {
 }
 
 #[test]
+fn about_blocks_editor_input_and_can_open_from_settings() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.run(Cmd::About, &ctx);
+    frame(&mut app, &ctx, vec![Event::Text("ignored".into())]);
+    assert!(app.about.is_some());
+    assert!(app.tabs[0].buf.is_empty_file());
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(app.about.is_none());
+    let dir = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(dir.path().join("Preferences.json"));
+    app.run(Cmd::OpenSettings, &ctx);
+    app.run(Cmd::About, &ctx);
+    assert!(app.settings_open() && app.about.is_some());
+}
+
+#[test]
 fn tab_and_font_shortcuts_follow_platform_modifiers() {
     use egui::os::OperatingSystem::{Mac, Nix, Windows};
     for os in [Mac, Windows, Nix] {

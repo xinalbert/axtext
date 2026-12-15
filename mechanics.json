@@ -3,6 +3,13 @@
  "values": [
   {"name":"ui_colors","group":"appearance","value":{},"source":"data/Preferences.default.jsonc; src/theme/presets.rs"},
   {
+   "name": "log retention",
+   "group": "diagnostics",
+   "value": 15,
+   "unit": "days",
+   "source": "data/Preferences.default.jsonc:log_retention_days; src/diagnostics.rs"
+  },
+  {
    "name": "font face",
    "group": "typography",
    "value": "Menlo",

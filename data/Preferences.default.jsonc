@@ -64,6 +64,7 @@
   "auto_indent": true, // Continue indentation; expand empty bracket pairs and indent code blocks
   "remove_bidi_controls_on_paste": true, // Remove invisible bidirectional formatting controls from pasted text
   "hot_exit": true, // Save recovery drafts on quit and restore them on launch
+  "log_retention_days": 15, // Maximum diagnostic log age in days
   "copy_with_empty_selection": true, // Copy the current line when nothing is selected
   "find_selected_text": true, // Start Find with the current selection
   "trim_trailing_white_space_on_save": false, // Remove trailing whitespace on save

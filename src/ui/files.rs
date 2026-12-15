@@ -143,6 +143,7 @@ impl Files {
         error: io::Error,
         document: Option<DocumentVersion>,
     ) {
+        crate::diagnostics::record(crate::diagnostics::Event::FileOpenError);
         self.open_errors.push_back(OpenError {
             path,
             error,
@@ -871,6 +872,7 @@ impl App {
     }
 
     fn report_file_error(&mut self, text: &str) -> bool {
+        crate::diagnostics::record(crate::diagnostics::Event::FileOperationError);
         self.log_line(text);
         self.set_status(text);
         false
@@ -977,7 +979,7 @@ impl App {
 
     pub fn file_modal_visible(&self) -> bool {
         self.files.save_dialog.is_some() || self.file_dialog().is_some() || self.file_actions.pending.is_some()
-            || self.source_control.confirm_init
+            || self.source_control.confirm_init || self.about.is_some()
     }
 
     pub fn file_dialog(&self) -> Option<FileDialog<'_>> {

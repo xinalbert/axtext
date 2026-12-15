@@ -98,6 +98,7 @@ impl NativeMenu {
             .flat_map(|(_, commands)| commands.iter().cloned())
             .collect();
         let quit_index = commands.iter().position(|cmd| matches!(cmd, Cmd::Quit))?;
+        let about_index = commands.iter().position(|cmd| matches!(cmd, Cmd::About))?;
         let target = MenuTarget::alloc(mtm).set_ivars(MenuState {
             ctx: ctx.clone(),
             commands,
@@ -117,6 +118,7 @@ impl NativeMenu {
             let id = if action == Some(sel!(terminate:)) {
                 Cmd::Quit.describe().0
             } else if action == Some(sel!(orderFrontStandardAboutPanel:)) {
+                bind(&item, &target, about_index);
                 "native-about"
             } else if action == Some(sel!(hide:)) {
                 "native-hide"

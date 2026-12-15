@@ -99,6 +99,7 @@ fn command_list() -> Vec<Cmd> {
         SelectSyntax,
         SelectLanguage,
         OpenSettings,
+        About,
         PageUp,
         PageDown,
         Home,

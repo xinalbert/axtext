@@ -9,6 +9,7 @@
 //! Sizes and colours come from `theme.rs`; each number is listed in
 //! `MECHANICS.md` with how it was measured.
 
+pub(crate) mod about;
 mod activity;
 pub(crate) mod dialog;
 mod editor;
@@ -45,7 +46,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
             if let Some(focused) = memory.focused() { memory.surrender_focus(focused); }
         });
     }
-    if app.settings_prompt_open() {
+    if app.settings_prompt_open() || app.about.is_some() {
         ui.disable();
     }
     app.reg = Reg::default();
@@ -74,6 +75,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     app.draw_settings_confirmation(&ctx);
     app.draw_file_operation(&ctx);
     git::dialogs(app, &ctx);
+    about::show(app, &ctx);
 }
 
 fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {

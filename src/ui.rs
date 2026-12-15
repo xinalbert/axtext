@@ -167,6 +167,7 @@ pub struct App {
     pub font_id: FontId,
     pub ui_font: FontId,
     pub status: String,
+    pub(crate) about: Option<view::about::State>,
     pub status_until: f64,
     pub shot: Option<Arc<Shot>>,
     pub shot_sent: bool,
@@ -281,6 +282,7 @@ impl App {
             font_id,
             ui_font: FontId::new(theme::UI_FONT, egui::FontFamily::Proportional),
             status: String::new(),
+            about: None,
             status_until: 0.0,
             shot,
             shot_sent: false,
@@ -398,6 +400,19 @@ impl App {
         self.status.clear();
         self.status_until = 0.0;
         self.refresh_side();
+    }
+
+    pub(crate) fn open_about(&mut self, ctx: &egui::Context) {
+        if self.file_modal_visible() || self.settings_prompt_open() {
+            return;
+        }
+        self.cancel_composition();
+        ctx.memory_mut(|memory| {
+            if let Some(id) = memory.focused() {
+                memory.surrender_focus(id);
+            }
+        });
+        self.about = Some(Default::default());
     }
 
     pub fn log_line(&mut self, text: &str) {

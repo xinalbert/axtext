@@ -100,6 +100,7 @@ pub struct Settings {
     pub remove_bidi_controls_on_paste: bool,
     #[serde(rename = "hot_exit")]
     pub hot_exit: bool,
+    pub log_retention_days: std::num::NonZeroU32,
     #[serde(rename = "copy_with_empty_selection")]
     pub copy_with_empty_selection: bool,
     #[serde(rename = "find_selected_text")]

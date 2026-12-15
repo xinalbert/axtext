@@ -11,6 +11,7 @@ mod buffer;
 mod cmd;
 mod code;
 mod commands;
+mod diagnostics;
 mod editorconfig;
 mod file_io;
 mod grammars;
@@ -69,9 +70,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let (store, saved) = if shot.is_none() {
+        diagnostics::initialize(settings.log_retention_days);
         match session::session_dir().map(session::WorkspaceStore::open) {
             Some(Ok((store, saved))) => (Some(store), saved),
             Some(Err(error)) => {
+                diagnostics::record(diagnostics::Event::WorkspaceUnavailable);
                 eprintln!("could not open workspace: {error}");
                 (None, None)
             }
@@ -127,6 +130,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    diagnostics::record(if result.is_ok() {
+        diagnostics::Event::Exit
+    } else {
+        diagnostics::Event::WindowError
+    });
     result?;
     if !ok {
         return Err("screenshot was blank or missing".into());

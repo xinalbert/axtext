@@ -81,4 +81,5 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::FontReset,
         ],
     ),
+    ("menu-help", &[Cmd::About]),
 ];

@@ -180,6 +180,7 @@ impl App {
         match cmd {
             FileAction(action) => self.run_file_action(action, ctx),
             OpenSettings => self.open_settings(ctx),
+            About => self.open_about(ctx),
             New => {
                 self.tabs.push(Tab::new(Buffer::untitled(&self.settings)));
                 self.cur = self.tabs.len() - 1;

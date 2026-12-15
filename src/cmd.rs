@@ -10,6 +10,7 @@ pub enum Cmd {
     New,
     Open,
     OpenSettings,
+    About,
     OpenFolder(Option<std::path::PathBuf>),
     FileAction(crate::ui::file_actions::FileAction),
     Save,
@@ -127,7 +128,7 @@ impl Cmd {
     pub(crate) fn available_in_settings(&self) -> bool {
         self.edits_document() || matches!(
             self,
-            Self::OpenSettings | Self::Save | Self::SaveAll | Self::Close | Self::CloseWindow | Self::Quit
+            Self::About | Self::OpenSettings | Self::Save | Self::SaveAll | Self::Close | Self::CloseWindow | Self::Quit
                 | Self::Copy | Self::RequestPaste
                 | Self::SelectAll | Self::FocusOtherPane | Self::Find | Self::Replace | Self::IncrementalFind
                 | Self::FindNext | Self::FindPrev | Self::FindAll | Self::ReplaceCurrent | Self::ReplaceAll
@@ -147,6 +148,7 @@ impl Cmd {
             New => ("cmd-new", "⌘N"),
             Open => ("cmd-open", "⌘O"),
             OpenSettings => ("cmd-open-settings", "⌘,"),
+            About => ("native-about", ""),
             FileAction(action) => (action.message_id(), ""),
             Save => ("cmd-save", "⌘S"),
             SaveAs => ("cmd-save-as", "⇧⌘S"),
@@ -259,6 +261,7 @@ impl Cmd {
     pub fn group(&self) -> &'static str {
         use Cmd::*;
         match self {
+            About => "menu-help",
             New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
@@ -296,7 +299,7 @@ impl Cmd {
     pub(crate) fn requires_document(&self) -> bool {
         use Cmd::*;
         !matches!(self,
-            New | Open | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
+            New | Open | About | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
                 | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowConsole
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline

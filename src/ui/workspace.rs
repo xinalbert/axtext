@@ -513,6 +513,7 @@ impl Workspace {
     }
 
     fn report_error(&mut self, id: u64, error: io::Error) {
+        crate::diagnostics::record(crate::diagnostics::Event::WorkspaceWriteError);
         self.for_editors(|_, editor| editor.suspended = false);
         self.with_editor(id, |editor| {
             let message = editor.locale.with(
@@ -683,12 +684,16 @@ fn child_viewport(id: u64) -> ViewportId {
     ViewportId::from_hash_of(("axtext.window", id))
 }
 
-fn viewport(editor: &App) -> ViewportBuilder {
+pub(crate) fn app_icon() -> &'static Arc<egui::IconData> {
     static ICON: std::sync::OnceLock<Arc<egui::IconData>> = std::sync::OnceLock::new();
-    let icon = ICON.get_or_init(|| {
+    ICON.get_or_init(|| {
         let png = include_bytes!("../../assets/app-icon/axtext.png");
         Arc::new(eframe::icon_data::from_png_bytes(png).expect("bundled app icon is a PNG"))
-    });
+    })
+}
+
+fn viewport(editor: &App) -> ViewportBuilder {
+    let icon = app_icon();
     let size = editor
         .geometry
         .size

@@ -367,6 +367,22 @@ midnight, forest or paper. Click a swatch or enter a hex color. Individual
 `ui_colors` entries override the preset across themes. Reset one row or the
 whole group to restore inherited colors. Save and restart to apply.
 
+## About and diagnostics
+
+Open **Help → About axtext**, the **About axtext** button in Settings, or
+**axtext → About axtext** on macOS. The dialog links to the project on GitHub
+and opens a new issue. **Copy diagnostics** copies the version, OS, architecture
+and build profile. **Open log folder** shows the local event log beside the
+session directory, under `logs/`. The log records timestamps and event types
+without document text, paths or console output. It rotates at 64 KiB and keeps
+one previous file. Set **Log retention (days)** in Settings (`log_retention_days`,
+default 15, positive integers only). At startup axtext removes older events from
+both files. Rotation can remove events sooner. About shows the active limit.
+
+**Preview logs for issue** displays up to 12 recent events with the build
+summary. **Continue to GitHub** sends that preview in the browser URL, which
+may remain in browser history. Review and publish the issue on GitHub.
+
 ## Keyboard shortcuts
 
 On macOS, the system menu bar contains File, Edit, and View. The window buttons

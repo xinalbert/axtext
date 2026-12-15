@@ -103,6 +103,7 @@ impl Workspace {
             root.refresh_side();
         }
         if let Some(error) = warning {
+            crate::diagnostics::record(crate::diagnostics::Event::RecoveryReadError);
             let message = root.locale.with("status-recovery-read-error", [("error", error.into())]);
             root.set_status(&message);
         }
@@ -144,6 +145,7 @@ impl Workspace {
             self.last_checkpoint = time;
         }
         if let Err(error) = self.process_drafts(start) {
+            crate::diagnostics::record(crate::diagnostics::Event::DraftWriteError);
             self.with_editor(self.focused, |editor| {
                 let message = editor.locale.with("status-draft-error", [("error", error.to_string().into())]);
                 editor.set_status(&message);

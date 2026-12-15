@@ -511,7 +511,7 @@ fn rename_without_replacing(source: &Path, destination: &Path) -> io::Result<()>
     }
 }
 
-fn launch_external(path: &Path, reveal: bool) -> io::Result<()> {
+pub(crate) fn launch_external(path: &Path, reveal: bool) -> io::Result<()> {
     use std::process::Command;
     #[cfg(target_os = "macos")]
     let mut command = {
