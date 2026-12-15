@@ -1162,6 +1162,43 @@ fn search_validates_the_document_and_groups_replacements() {
 }
 
 #[test]
+fn tab_and_font_shortcuts_follow_platform_modifiers() {
+    use egui::os::OperatingSystem::{Mac, Nix, Windows};
+    for os in [Mac, Windows, Nix] {
+        let ctx = Context::default();
+        ctx.set_os(os);
+        let command = Modifiers::COMMAND | if os == Mac { Modifiers::MAC_CMD } else { Modifiers::CTRL };
+        let ctrl = if os == Mac { Modifiers::CTRL } else { command };
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.run(Cmd::New, &ctx);
+        app.run(Cmd::New, &ctx);
+        frame(&mut app, &ctx, vec![key(Key::Num1, command), Event::Text("first".into())]);
+        assert_eq!(app.tabs[0].buf.line_text(0), "first");
+        for (k, modifiers, index) in [
+            (Key::Num8, command, 0),
+            (Key::Num9, command, 2),
+            (Key::Tab, ctrl, 0),
+            (Key::Tab, ctrl | Modifiers::SHIFT, 2),
+            (Key::PageUp, command, 1),
+            (Key::PageDown, command, 2),
+        ] {
+            frame(&mut app, &ctx, vec![key(k, modifiers)]);
+            assert_eq!(app.cur, index, "{os:?} {k:?}");
+        }
+        let initial = app.settings.font_size;
+        for (k, modifiers, delta) in [
+            (Key::Plus, command | Modifiers::SHIFT, 1.0),
+            (Key::Equals, command, 2.0),
+            (Key::Minus, command, 1.0),
+            (Key::Num0, command, 0.0),
+        ] {
+            frame(&mut app, &ctx, vec![key(k, modifiers)]);
+            assert_eq!(app.settings.font_size, initial + delta, "{os:?} {k:?}");
+        }
+    }
+}
+
+#[test]
 fn platform_shortcuts_and_ime_commit_use_the_editor() {
     let ctx = Context::default();
     ctx.set_os(egui::os::OperatingSystem::Windows);

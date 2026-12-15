@@ -383,6 +383,9 @@ the window.
 | Ctrl + backtick | Open the command console |
 | Tab / Shift + Tab | Indent or outdent in the focused editor |
 | Ctrl + Tab / Ctrl + Shift + Tab | Switch tabs on macOS, Windows, and Linux |
+| ⌘PageUp / ⌘PageDown (Ctrl on Windows/Linux) | Previous or next document tab |
+| ⌘1 through ⌘8 / ⌘9 (Ctrl on Windows/Linux) | Select a document tab by position or jump to the last tab |
+| ⌘+ or ⌘= / ⌘- / ⌘0 (Ctrl on Windows/Linux) | Increase, decrease or reset the editor font size |
 | Ctrl + H / Ctrl + G / Ctrl + Home or End | Replace, go to line, or jump to the document boundary on Windows and Linux |
 
 ### Document navigation and editing
