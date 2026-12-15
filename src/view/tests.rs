@@ -151,6 +151,34 @@ fn editor_outlines_literal_selection_matches_until_the_selection_clears() {
 }
 
 #[test]
+fn held_tab_previews_order_and_scrolls_before_release() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.tabs = (0..30).map(|_| Tab::new(crate::buffer::Buffer::untitled(&app.settings))).collect();
+    app.cur = 0;
+    let first = app.tabs[0].id;
+    let second = app.tabs[1].id;
+    let start = tab_frame(&mut app, &ctx, vec![]).rects[&first].center();
+    let button = |pos, pressed| Event::PointerButton {
+        pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE,
+    };
+    tab_frame(&mut app, &ctx, vec![Event::PointerMoved(start), button(start, true)]);
+    let edge = Pos2::new(app.reg.tabs.right() - 40.0, start.y);
+    let preview = tab_frame(&mut app, &ctx, vec![Event::PointerMoved(edge)]);
+    assert!(preview.rects[&first].left() > preview.rects[&second].left());
+    let mut held = tab_frame(&mut app, &ctx, vec![]);
+    for _ in 0..15 {
+        held = tab_frame(&mut app, &ctx, vec![]);
+    }
+    assert!(held.rects[&second].left() < preview.rects[&second].left());
+    assert_eq!(app.tabs[0].id, first);
+    let drop = tab_frame(&mut app, &ctx, vec![button(edge, false)]);
+    let target = drop.rects.values().filter(|r| r.left() < drop.rects[&first].left()).count();
+    assert!(target > 1);
+    assert_eq!(app.tabs[target].id, first);
+}
+
+#[test]
 fn tab_drags_reorder_both_directions_and_preserve_the_original_buffer() {
     for zoom in [1.0, 2.0] {
         let ctx = egui::Context::default();

@@ -54,7 +54,10 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         height: theme::TAB_BAR_H,
         min_tab_width: theme::TAB_MIN_WIDTH,
         label_padding: theme::TAB_INNER_MARGIN,
-        font: app.ui_font.clone(),
+        font: egui::FontId {
+            size: app.ui_font.size + 4.0,
+            ..app.ui_font.clone()
+        },
         active_fill: pal.tab_active_bg,
         inactive_fill: Color32::TRANSPARENT,
         active_text: pal.foreground,
@@ -97,6 +100,13 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         ui.add_space(leading_space);
                         ui.set_clip_rect(ui.clip_rect().intersect(tab_clip));
                     }
+                    let count = names.len();
+                    let reorder = if settings_open {
+                        None
+                    } else {
+                        tab_drag::preview(ui, &mut tabs[..count], detach_bounds, tab_clip)
+                    };
+                    let font = style.font.clone();
                     let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected();
                     let bar = if settings_open {
                         bar
@@ -104,12 +114,10 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         bar.detach_outside(detach_bounds)
                     };
                     let event = bar.show(ui, &tabs, active);
-                    let documents = if diff_tab { &tabs[..tabs.len() - 1] } else { &tabs[..] };
-                    let reorder = if settings_open {
-                        None
-                    } else {
-                        tab_drag::show(ui, documents, detach_bounds, tab_clip)
-                    };
+                    if let Some(drag) = &reorder {
+                        let right = tab_clip.right() - 28.0 - ui.spacing().item_spacing.x;
+                        drag.paint(ui, &tabs[drag.target], tab_clip.with_max_x(right), font, pal);
+                    }
                     ((event, reorder), ui.min_rect().right().min(tabs_limit.right()))
                 },
                 |ui| {

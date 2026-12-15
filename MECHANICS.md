@@ -84,6 +84,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | `show_line_numbers` | true | `Preferences.sublime-settings:24` |
 | `hide_minimap` | false | `Preferences.sublime-settings:199` |
 | Minimap scale | 1/3 of the text (`SCALE = 3`) | `SkylineMinimap::draw()` `0x10032547c` — the constant `3.0` at `0x1006613a0` (minimap line height = `line_height / 3`, gutter half as wide) |
+| Tab label and close symbol font size | UI font size + 4 pt | `src/view/tabs.rs` |
 | Tab bar height | 34 px | `Default.sublime-theme:625` `"tab_height": 34` (default `square`/`angled` style, `Default.sublime-theme:43-44`; the `rounded` style is 32) |
 | Menu placement | macOS system menu bar, Windows and Linux window top | `src/menu/macos.rs` and `src/view.rs` |
 | Interface language | Follow the system preference at startup. English (US) and Simplified Chinese can be selected explicitly. Missing messages use English. | `src/i18n.rs` and `src/prefs.rs` |

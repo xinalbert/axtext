@@ -110,6 +110,13 @@
    "estimated": true
   },
   {
+   "name": "tab label and close symbol font size increase over UI font",
+   "group": "typography",
+   "value": 4,
+   "unit": "pt",
+   "source": "src/view/tabs.rs"
+  },
+  {
    "name": "tab bar height",
    "group": "layout",
    "value": 34,
