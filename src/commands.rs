@@ -10,6 +10,7 @@ mod prompts;
 
 use crate::buffer::Buffer;
 use crate::cmd::{Cmd, Intent, OverlayMode, PanelKind};
+use crate::prefs::is_bidi_control;
 use crate::syntax::Lang;
 use crate::ui::{App, Prompt, Tab};
 use std::path::Path;
@@ -254,7 +255,28 @@ impl App {
             }
             Copy => self.copy_selection(ctx),
             RequestPaste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            RemoveBidiControls => {
+                let removed = self
+                    .tabs
+                    .get_mut(self.cur)
+                    .map_or(0, |tab| tab.buf.remove_bidi_controls(now));
+                if removed > 0 {
+                    self.set_status(
+                        &self
+                            .locale
+                            .with("status-bidi-controls-removed", [("count", removed.into())]),
+                    );
+                    self.after_edit(ctx);
+                } else {
+                    self.set_message("status-no-bidi-controls");
+                }
+            }
             Paste(text) => {
+                let text = if self.settings.remove_bidi_controls_on_paste {
+                    text.chars().filter(|ch| !is_bidi_control(*ch)).collect()
+                } else {
+                    text
+                };
                 if let Some(t) = self.tabs.get_mut(self.cur) {
                     t.buf.insert(&text, now);
                 }

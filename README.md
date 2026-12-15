@@ -246,6 +246,11 @@ characters for clicks and selections; copying and saving retain the original
 text. ZWJ, ZWNJ, combining marks and variation selectors keep their text shaping.
 This does not add bidirectional layout support.
 
+Pasting into a document removes bidirectional controls by default. Set
+`remove_bidi_controls_on_paste` to `false` to preserve them. **Edit → Remove
+Bidirectional Text Controls** cleans the selected ranges, or the whole document
+when there is no selection. Undo restores the removed characters.
+
 Open **Settings** to edit these independent user overrides. Unspecified values
 inherit the commented defaults on the left. For example:
 

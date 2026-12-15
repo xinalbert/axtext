@@ -96,6 +96,8 @@ pub struct Settings {
     pub auto_surround: bool,
     pub auto_delete_pairs: bool,
     pub auto_indent: bool,
+    #[serde(default = "default_true")]
+    pub remove_bidi_controls_on_paste: bool,
     #[serde(rename = "hot_exit")]
     pub hot_exit: bool,
     #[serde(rename = "copy_with_empty_selection")]
@@ -245,6 +247,10 @@ fn positive_width<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f
             "expected a positive, finite line width",
         ))
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn setting_values(settings: &Settings) -> Map<String, Value> {

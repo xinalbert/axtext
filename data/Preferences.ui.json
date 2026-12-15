@@ -68,6 +68,7 @@
       {"key":"auto_surround","title":["Surround selection","包裹选区"]},
       {"key":"auto_delete_pairs","title":["Delete empty pairs","成对删除"]},
       {"key":"auto_indent","title":["Auto-indent","自动缩进"]},
+      {"key":"remove_bidi_controls_on_paste","title":["Remove bidirectional controls on paste","粘贴时清理双向文本控制符"],"description":["Remove invisible directional formatting characters from pasted text.","从粘贴内容中移除不可见的文字方向控制符。"]},
       {"key":"hot_exit","title":["Restore unsaved changes","恢复未保存的修改"],"description":["Keep recovery drafts for unsaved documents.","为未保存的文档保留恢复草稿。"]},
       {"key":"copy_with_empty_selection","title":["Copy current line when unselected","无选区时复制当前行"]},
       {"key":"find_selected_text","title":["Find selected text","查找时带入选中文本"]},

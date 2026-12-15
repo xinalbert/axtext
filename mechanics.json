@@ -582,7 +582,14 @@
    "group": "editing",
    "value": {"auto_close_brackets": true, "auto_close_quotes": true, "auto_surround": true, "auto_delete_pairs": true, "auto_indent": true, "closing_indent_scan_lines": 512},
    "source": "data/Preferences.default.jsonc, src/buffer/typing.rs, src/code.rs, src/syntax.rs and src/commands.rs",
-   "notes": "Lexical language modes drive brackets, quotes, Python triples, Rust raw strings and conservative character-literal contexts. Matching closers skip without text changes. Surround retains selection direction; Backspace removes empty pairs. Empty brackets expand on Enter; code block markers increase indentation while ignoring comments/literals. Closing brackets can align to their opener. Manual syntax selection updates the editing mode. Plain Text and simplified layout type literally while optionally continuing base indentation. Paste and IME commits remain literal. Structural edits keep separate undo steps. Completion is lexical, without LSP suggestions, import insertion or HTML closing tags."
+   "notes": "Lexical language modes drive brackets, quotes, Python triples, Rust raw strings and conservative character-literal contexts. Matching closers skip without text changes. Surround retains selection direction; Backspace removes empty pairs. Empty brackets expand on Enter; code block markers increase indentation while ignoring comments/literals. Closing brackets can align to their opener. Manual syntax selection updates the editing mode. Plain Text and simplified layout type literally while optionally continuing base indentation. IME commits remain literal. Paste removes bidirectional controls by default. Structural edits keep separate undo steps. Completion is lexical, without LSP suggestions, import insertion or HTML closing tags."
+  },
+  {
+   "name": "bidirectional control removal",
+   "group": "editing",
+   "value": {"remove_bidi_controls_on_paste": true},
+   "source": "src/commands.rs, src/buffer.rs, src/prefs/invisibles.rs and data/Preferences.default.jsonc",
+   "notes": "Automatically filters bidirectional controls from document paste. The Edit menu and command palette remove them from selected ranges or the whole document when there is no selection. Manual removal supports undo."
   },
   {
    "name": "trim trailing white space on save",

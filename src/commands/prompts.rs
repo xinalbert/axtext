@@ -27,6 +27,7 @@ fn command_list() -> Vec<Cmd> {
         Cut,
         Copy,
         RequestPaste,
+        RemoveBidiControls,
         SelectAll,
         SplitSelectionIntoLines,
         AddNextOccurrence,

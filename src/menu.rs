@@ -34,6 +34,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::Cut,
             Cmd::Copy,
             Cmd::RequestPaste,
+            Cmd::RemoveBidiControls,
             Cmd::SelectAll,
             Cmd::Find,
             Cmd::FindInFiles,

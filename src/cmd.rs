@@ -28,6 +28,7 @@ pub enum Cmd {
     Cut,
     Copy,
     RequestPaste,
+    RemoveBidiControls,
     Paste(String),
     SelectAll,
     SplitSelectionIntoLines,
@@ -162,6 +163,7 @@ impl Cmd {
             Cut => ("cmd-cut", "⌘X"),
             Copy => ("cmd-copy", "⌘C"),
             RequestPaste | Paste(_) => ("cmd-request-paste", "⌘V"),
+            RemoveBidiControls => ("cmd-remove-bidi-controls", ""),
             SelectAll => ("cmd-select-all", "⌘A"),
             SplitSelectionIntoLines => ("cmd-split-selection-into-lines", "⇧⌘L"),
             AddNextOccurrence => ("cmd-add-next-occurrence", "⌘D"),
@@ -257,7 +259,7 @@ impl Cmd {
         match self {
             New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
-            Undo | Redo | Cut | Copy | RequestPaste | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
+            Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence
@@ -310,6 +312,7 @@ impl Cmd {
             Undo | Redo
                 | Cut
                 | Paste(_)
+                | RemoveBidiControls
                 | ToggleComment
                 | DuplicateLine
                 | DeleteLine

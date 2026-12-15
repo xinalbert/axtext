@@ -24,6 +24,30 @@ fn selected_char_count_sums_regions_and_document_line_breaks() {
 }
 
 #[test]
+fn remove_bidi_controls_from_document_preserves_other_invisibles_and_supports_undo() {
+    let settings = Settings::default();
+    let source = "\u{061c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}Z\u{200b}\u{feff}";
+    let mut buffer = Buffer::from_text(source, &settings);
+
+    assert_eq!(buffer.remove_bidi_controls(1.0), 12);
+    assert_eq!(buffer.as_text(&settings), "Z\u{200b}\u{feff}");
+    buffer.undo(2.0);
+    assert_eq!(buffer.as_text(&settings), source);
+}
+
+#[test]
+fn remove_bidi_controls_respects_nonempty_selections() {
+    let settings = Settings::default();
+    let mut buffer = Buffer::from_text("x\u{2068}a\u{2069}y\u{200e}", &settings);
+    buffer.set_regions(vec![Region::sel(Pt::new(0, 1), Pt::new(0, 4))]);
+
+    assert_eq!(buffer.remove_bidi_controls(1.0), 2);
+    assert_eq!(buffer.as_text(&settings), "xay\u{200e}");
+    buffer.undo(2.0);
+    assert_eq!(buffer.as_text(&settings), "x\u{2068}a\u{2069}y\u{200e}");
+}
+
+#[test]
 fn shared_rows_remain_independent_during_edit_and_undo() {
     let mut buffer = buf("{\n}\n{\n}\n");
     assert!(Arc::ptr_eq(&buffer.lines[0], &buffer.lines[2]));

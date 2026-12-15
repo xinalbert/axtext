@@ -31,6 +31,26 @@ fn code_folds_follow_edits_and_undo_and_clear_when_switching_to_plain_text() {
     assert!(app.tabs[0].folds.is_empty());
 }
 
+#[test]
+fn paste_removes_bidi_controls_by_default_and_can_be_disabled() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::untitled(&app.settings));
+
+    app.run(Cmd::Paste("A\u{2068}B\u{2069}C".into()), &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "ABC");
+
+    app.run(Cmd::Undo, &ctx);
+    assert!(app.buf().unwrap().is_empty_file());
+
+    app.settings.remove_bidi_controls_on_paste = false;
+    app.run(Cmd::Paste("A\u{2068}B\u{2069}C".into()), &ctx);
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "A\u{2068}B\u{2069}C"
+    );
+}
+
 fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),

@@ -5,7 +5,7 @@
 //! time, like the original's transactional undo.
 
 use crate::file_io::{Encoding, FileStamp, Format, LineEnding};
-use crate::prefs::Settings;
+use crate::prefs::{is_bidi_control, Settings};
 use crate::syntax::Lang;
 use std::ops::Range;
 use std::sync::Arc;
@@ -446,6 +446,56 @@ impl Buffer {
         }
         ranges.sort_by(|a, b| b.start.cmp(&a.start));
         self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
+    }
+
+    /// Remove bidi formatting controls from the selections, or the whole buffer when none are selected.
+    pub fn remove_bidi_controls(&mut self, now_ms: f64) -> usize {
+        let selections = merge_ranges(
+            self.regions
+                .iter()
+                .filter(|region| !region.is_empty())
+                .map(Region::range)
+                .collect(),
+        );
+        let whole_buffer = selections.is_empty();
+        let mut selection_index = 0;
+        let mut removals = Vec::new();
+        let mut removed_count = 0;
+
+        for line in 0..self.lines.len() {
+            let mut run_start = None;
+            let mut column = 0;
+            for ch in self.line_text(line).chars() {
+                let start = Pt::new(line, column);
+                let end = Pt::new(line, column + 1);
+                while selections
+                    .get(selection_index)
+                    .is_some_and(|range| range.end <= start)
+                {
+                    selection_index += 1;
+                }
+                let selected = whole_buffer
+                    || selections
+                        .get(selection_index)
+                        .is_some_and(|range| range.start <= start && end <= range.end);
+
+                if selected && is_bidi_control(ch) {
+                    run_start.get_or_insert(start);
+                    removed_count += 1;
+                } else if let Some(start) = run_start.take() {
+                    removals.push(start..Pt::new(line, column));
+                }
+                column += 1;
+            }
+            if let Some(start) = run_start {
+                removals.push(start..Pt::new(line, column));
+            }
+        }
+
+        if removed_count > 0 {
+            self.replace_ranges(removals.into_iter().rev().map(|range| (range, "")), now_ms);
+        }
+        removed_count
     }
 
     /// Delete from each caret to the next word end, line end, or separator.

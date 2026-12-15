@@ -70,6 +70,7 @@ cmd-redo = Redo
 cmd-cut = Cut
 cmd-copy = Copy
 cmd-request-paste = Paste
+cmd-remove-bidi-controls = Remove Bidirectional Text Controls
 cmd-select-all = Select All
 cmd-split-selection-into-lines = Split Selection into Lines
 cmd-add-next-occurrence = Add Next Occurrence
@@ -325,6 +326,8 @@ status-copied-path = Copied the file path
 status-font = Font size: { $size }
 status-copied-line = Copied the line
 status-copied = Copied
+status-bidi-controls-removed = Removed { $count } bidirectional text controls
+status-no-bidi-controls = No bidirectional text controls found
 status-replace-narrow = Narrow the search before replacing all matches
 status-replaced = { $count ->
     [one] Replaced { $count } occurrence
