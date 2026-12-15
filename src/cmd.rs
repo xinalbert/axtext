@@ -57,7 +57,6 @@ pub enum Cmd {
     NextResult,
     GotoOverlay,
     CommandPalette,
-    GotoSymbol,
     GotoLine,
     ToggleSideBar,
     ShowGit,
@@ -117,8 +116,6 @@ pub enum Cmd {
     ReplaceAll,
     ToggleCaseSensitive,
     ShowConsole,
-    /// Index into the symbol list, from the goto-symbol overlay.
-    GotoLineNum(usize),
     /// Open a file by path, from the goto overlay or the side bar.
     OpenPath(String),
     Quit,
@@ -133,7 +130,7 @@ impl Cmd {
                 | Self::SelectAll | Self::FocusOtherPane | Self::Find | Self::Replace | Self::IncrementalFind
                 | Self::FindNext | Self::FindPrev | Self::FindAll | Self::ReplaceCurrent | Self::ReplaceAll
                 | Self::ToggleCaseSensitive | Self::ToggleWholeWord | Self::ToggleRegex | Self::TogglePreserveCase
-                | Self::HidePanel | Self::GotoLine | Self::GotoSymbol | Self::GotoLineNum(_)
+                | Self::HidePanel | Self::GotoLine
                 | Self::Home | Self::End | Self::HomeSelect | Self::EndSelect | Self::WordLeft
                 | Self::WordRight | Self::WordLeftSelect | Self::WordRightSelect | Self::PageUp
                 | Self::PageDown | Self::PageUpSelect | Self::PageDownSelect
@@ -193,7 +190,6 @@ impl Cmd {
             NextResult => ("cmd-next-result", "F4"),
             GotoOverlay => ("cmd-goto-overlay", "⌘P"),
             CommandPalette => ("cmd-command-palette", "⇧⌘P"),
-            GotoSymbol => ("cmd-goto-symbol", "⌘R"),
             GotoLine => ("cmd-goto-line", "⌃G"),
             ToggleSideBar => ("cmd-toggle-side-bar", "⌘K ⌘B"),
             ShowGit => ("cmd-show-git", "⌃⇧G"),
@@ -253,7 +249,6 @@ impl Cmd {
             ReplaceAll => ("cmd-replace-all", "⌘⌥R"),
             ToggleCaseSensitive => ("cmd-toggle-case-sensitive", ""),
             ShowConsole => ("cmd-show-console", "⌃`"),
-            GotoLineNum(_) => ("cmd-goto-line-num", ""),
         }
     }
 
@@ -282,7 +277,7 @@ impl Cmd {
             | DeleteWordBack => "group-line",
             Find | FindInFiles | Replace | IncrementalFind | FindNext | FindPrev | FindAll | NextResult
             | TogglePreserveCase | ToggleWholeWord | ToggleRegex | HidePanel => "group-find",
-            GotoOverlay | CommandPalette | GotoSymbol | GotoLine | ToggleSideBar | TogglePanel => {
+            GotoOverlay | CommandPalette | GotoLine | ToggleSideBar | TogglePanel => {
                 "group-goto"
             }
             NextFile | PrevFile | MoveFileLeft | MoveFileRight | MoveToNewWindow | CloseWindow
@@ -376,7 +371,6 @@ pub enum PanelKind {
 pub enum OverlayMode {
     Files,
     Commands,
-    Symbols,
     Syntax,
     Language,
     Whitespace,

@@ -175,7 +175,7 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `primary+shift+up/down` select_lines · `super+g`/`super+shift+g` find_next/find_prev ·
 `super+f` incremental_find panel · `super+alt+f` replace panel · `super+i` incremental find ·
 `super+p` goto overlay · `super+t` command palette · `super+shift+p` command palette ·
-`super+r` goto symbol · `primary+g` goto line · `super+alt+left/right` prev/next sheet ·
+`primary+g` goto line · `super+alt+left/right` prev/next sheet ·
 `super+[`/`super+]` indent/outdent · `super+enter` run_tile_command(add_line_below) ·
 `super+shift+enter` add_line_above · `primary+super+up/down` swap_line_up/down ·
 `f5` toggle_record · `f6` toggle_preserve_case · `f4` next result · `primary+\`` show_panel console ·

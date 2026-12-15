@@ -2,7 +2,6 @@
 
 use crate::cmd::{Cmd, Item, Overlay, OverlayMode};
 use crate::grammars::Selection;
-use crate::syntax::Lang;
 use crate::ui::{App, Prompt};
 use std::path::{Path, PathBuf};
 
@@ -64,7 +63,6 @@ fn command_list() -> Vec<Cmd> {
         HidePanel,
         GotoOverlay,
         CommandPalette,
-        GotoSymbol,
         GotoLine,
         ToggleSideBar,
         ShowGit,
@@ -188,7 +186,6 @@ impl App {
         let all = match mode {
             OverlayMode::Files => self.file_items(),
             OverlayMode::Commands => self.command_items(ctx.os()),
-            OverlayMode::Symbols => self.symbol_items(),
             OverlayMode::Syntax => {
                 let mut choices: Vec<_> = self
                     .grammars
@@ -301,53 +298,6 @@ impl App {
                 }
             })
             .collect()
-    }
-
-    pub fn symbol_items(&self) -> Vec<Item> {
-        let Some(b) = self.buf() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for (i, line) in b.lines().iter().enumerate() {
-            let t = line.trim_end();
-            if t.is_empty() || t.chars().count() > 120 {
-                continue;
-            }
-            let w = t.trim_start();
-            let named = match b.lang {
-                Lang::Rust | Lang::C => {
-                    w.starts_with("fn ")
-                        || w.starts_with("pub fn ")
-                        || w.starts_with("unsafe fn ")
-                        || w.starts_with("struct ")
-                        || w.starts_with("enum ")
-                        || w.starts_with("trait ")
-                        || w.starts_with("impl ")
-                        || w.starts_with("type ")
-                        || w.starts_with("const ")
-                        || w.starts_with("mod ")
-                }
-                Lang::Python => w.starts_with("def ") || w.starts_with("class ") || w.starts_with("async def "),
-                Lang::JavaScript => {
-                    w.starts_with("function ")
-                        || w.starts_with("class ")
-                        || w.starts_with("const ")
-                        || w.starts_with("export ")
-                        || w.contains("=> {")
-                }
-                Lang::Markdown => w.starts_with('#'),
-                Lang::Html => w.starts_with("<h") || w.starts_with("<section") || w.starts_with("<body"),
-                _ => w.starts_with('#'),
-            };
-            if named {
-                out.push(Item {
-                    label: t.to_string(),
-                    detail: self.locale.with("item-line", [("line", (i + 1).into())]).into_owned(),
-                    cmd: Cmd::GotoLineNum(i),
-                });
-            }
-        }
-        out
     }
 }
 

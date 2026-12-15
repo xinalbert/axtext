@@ -268,7 +268,6 @@ impl App {
             (true, false, false, egui::Key::I) => IncrementalFind,
             (true, false, false, egui::Key::P) | (true, false, false, egui::Key::T) => GotoOverlay,
             (true, false, true, egui::Key::P) => CommandPalette,
-            (true, false, false, egui::Key::R) => GotoSymbol,
             (true, false, false, egui::Key::M) => ToggleMinimap,
             (true, false, true, egui::Key::U) => Uppercase,
             (true, true, false, egui::Key::U) => Lowercase,

@@ -52,16 +52,6 @@ fn editor_performance_samples() {
         samples[0].as_secs_f64() * 1000.0
     );
     report("brackets", samples);
-    report(
-        "symbols",
-        (0..7)
-            .map(|_| {
-                measured(|| {
-                    black_box(app.symbol_items());
-                })
-            })
-            .collect(),
-    );
     let drafts = tempfile::tempdir().unwrap();
     let mut samples = Vec::new();
     for i in 0..5 {

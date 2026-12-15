@@ -366,7 +366,7 @@ the window.
 | ⌘/ | Toggle comments |
 | ⌘F / ⌘⌥F / ⌘I | Find, replace or incremental find |
 | ⌥⇧⌘F (Ctrl+Alt+Shift+F on Windows/Linux) | Find in Files |
-| ⌘P / ⌘⇧P / Ctrl G / ⌘R | Go to file, open the command palette, go to line or go to symbol |
+| ⌘P / ⌘⇧P / Ctrl G | Go to file, open the command palette or go to line |
 | ⌘K ⌘B | Toggle the sidebar |
 | Ctrl + backtick | Open the command console |
 | Tab / Shift + Tab | Indent or outdent in the focused editor |

@@ -439,9 +439,7 @@ impl App {
             }
             GotoOverlay => self.open_overlay(OverlayMode::Files, ctx),
             CommandPalette => self.open_overlay(OverlayMode::Commands, ctx),
-            GotoSymbol => self.open_overlay(OverlayMode::Symbols, ctx),
             GotoLine => self.open_prompt(Prompt::GotoLine, ctx),
-            GotoLineNum(line) => self.goto_line(line),
             ShowGit => {
                 if self.settings.git_enabled { self.show_source_control(ctx); }
             }
