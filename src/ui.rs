@@ -181,7 +181,6 @@ pub struct App {
     click_time: f64,
     click_count: u8,
     click_line: usize,
-    blink_last: usize,
     shot_at: Option<usize>,
     pub edit_focus: bool,
     /// Text the OS input method is still composing (underlined at the caret).
@@ -296,7 +295,6 @@ impl App {
             click_time: 0.0,
             click_count: 0,
             click_line: 0,
-            blink_last: 0,
             shot_at: None,
             edit_focus: true,
             preedit: String::new(),
@@ -476,8 +474,8 @@ impl App {
             self.measure(&ctx);
             self.focus(&ctx, edit_id());
         }
-        // A slow tick keeps the caret blinking and status messages alive.
-        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        // Background windows still poll disk changes and expire status messages.
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
         if self.suspended {
             ui.disable();
         }

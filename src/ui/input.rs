@@ -176,11 +176,12 @@ impl App {
 
         // The caret fades over about a second, then returns (caret_style "smooth").
         let phase = (time % BLINK_PERIOD) / BLINK_PERIOD;
-        let on = phase < 0.62;
-        if on != self.caret_on && self.frames.saturating_sub(self.blink_last) > 2 {
-            self.caret_on = on;
-            self.blink_last = self.frames;
-            ctx.request_repaint();
+        self.caret_on = phase < 0.62;
+        if !self.tabs.is_empty() && ctx.input(|i| i.focused) {
+            let next = if self.caret_on { 0.62 } else { 1.0 };
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                (next - phase) * BLINK_PERIOD,
+            ));
         }
 
         for ev in events {
