@@ -6,7 +6,7 @@ description = "An independent multi-tab code editor in the spirit of the studied
 
 [dependencies]
 axeguiponent = { git = "https://github.com/xinalbert/axeguiponent.git", rev = "d13a5a90e112aba472a416c69209e35809a0f704" }
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "glow", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
 editorconfig-core = "0.1"
 egui = "0.37.0"
 encoding_rs = "0.8"
@@ -35,7 +35,11 @@ libc = "0.2"
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 xattr = "1.7"
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["wgpu"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSAttributedString", "NSObject", "NSString", "NSURL", "std"] }

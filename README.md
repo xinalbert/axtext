@@ -212,6 +212,7 @@ configuration can override these defaults:
 
 The outline's follow and bracket checkboxes save the corresponding preferences.
 Width is in logical pixels, clamped to 160–480 and at most 45% of the editor pane.
+Right navigation hides at 360 logical points of pane width and appears at 384.
 
 **Alt-click** (Option-click on macOS) adds or removes a caret. Hold **Alt/Option**
 and drag to select a rectangle across screen rows; **Alt+Shift-drag** also works.

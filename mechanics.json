@@ -320,7 +320,7 @@
    "value": {"code_outline": true, "outline_follow_editor": true, "outline_show_brackets": false, "outline_width": 240.0},
    "unit": "egui points for outline_width",
    "source": "data/Preferences.default.jsonc, src/view/outline.rs and src/code/blocks.rs",
-   "notes": "Search names/signatures, click to reveal code, hover to preview up to 24 lines and 160 characters per line. Follow the editor's active or visible block. Width clamps to 160–480 and at most 45% of the pane. Lexical ranges cover Rust, Python, JavaScript/TypeScript, C/C++, R and Shell, without full semantic parsing. Bracket blocks are optional. hide_minimap controls both right-side modes; simplified layout and panes at most 360 points wide hide them. Settings preview keeps the minimap."
+   "notes": "Search names/signatures, click to reveal code, hover to preview up to 24 lines and 160 characters per line. Follow the editor's active or visible block. Width clamps to 160–480 and at most 45% of the pane. Lexical ranges cover Rust, Python, JavaScript/TypeScript, C/C++, R and Shell, without full semantic parsing. Bracket blocks are optional. hide_minimap controls both right-side modes. Right navigation hides at 360 points of pane width and appears at 384. Simplified layout hides it. Settings preview keeps the minimap."
   },
   {
    "name": "minimap width",
@@ -328,7 +328,7 @@
    "value": 90,
    "unit": "logical points",
    "source": "src/ui.rs MINIMAP_W",
-   "notes": "Used when code_outline is false. Hidden at editor widths of 360 points or less and in simplified layout. Settings preview retains this minimap mode."
+   "notes": "Used when code_outline is false. Uses the same pane width thresholds as the outline. Simplified layout hides it. Settings preview retains this minimap mode."
   },
   {
    "name": "editor scrollbar track",

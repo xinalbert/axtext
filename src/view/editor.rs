@@ -18,6 +18,9 @@ use egui::{
 /// A find hit as the two columns it covers on one line.
 type Hit = (std::ops::Range<Pt>, bool);
 
+const RIGHT_NAV_HIDE_WIDTH: f32 = 360.0;
+const RIGHT_NAV_SHOW_WIDTH: f32 = 384.0;
+
 /// Everything the text painter needs, snapshotted before painting so the draw
 /// helpers can keep borrowing the tab they were handed.
 struct Geo {
@@ -138,7 +141,18 @@ fn editor_pane(
     let pal = app.pal;
     let plain = app.tabs[index].buf.fast_layout;
     let wrap = app.settings.wrap_enabled() && !plain;
-    let show_mini = !plain && app.show_minimap() && rect.width() > 360.0;
+    let navigation_id = ui.scope_id().with((ctx.viewport_id(), "right-navigation"));
+    let show_mini = ctx.data_mut(|data| {
+        let was_visible = data.get_temp::<bool>(navigation_id).unwrap_or(false);
+        let fits = if was_visible {
+            rect.width() > RIGHT_NAV_HIDE_WIDTH
+        } else {
+            rect.width() >= RIGHT_NAV_SHOW_WIDTH
+        };
+        let visible = !plain && app.show_minimap() && fits;
+        data.insert_temp(navigation_id, visible);
+        visible
+    });
     let show_outline = show_mini && app.settings.code_outline && !app.settings_open();
     let minimap_width = if show_outline {
         app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45)

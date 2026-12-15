@@ -107,7 +107,7 @@ detection is the default, and each tab can select a grammar or Plain Text.
 | Window default size | 1100 × 700 logical points | [axtext defaults](data/Preferences.default.jsonc). The initial reference value was estimated. |
 | Right navigation | Code outline by default (`code_outline = true`, `hide_minimap = false`). Search names/signatures; click to reveal a block and hover for a preview of at most 24 lines and 160 characters per line. Functions/classes use lexical ranges for Rust, Python, JavaScript/TypeScript, C/C++, R and Shell; this is not a semantic parser. | `src/code/blocks.rs` and `src/view/outline.rs` |
 | Outline following and blocks | `outline_follow_editor = true`; changing the editor's active/visible block reveals its directory entry. `outline_show_brackets = false`; enable to include `{}`, `()` and `[]`. The checkboxes save user overrides. | `src/view/outline.rs`, `src/commands.rs` and `data/Preferences.default.jsonc` |
-| Right navigation width | Outline: `outline_width = 240` logical points, clamped to 160–480 and at most 45% of the pane. Minimap: 90 logical points. Hidden when the pane is at most 360 points wide or uses simplified layout. Settings preview keeps the minimap. | `src/view/editor.rs`, `src/prefs.rs` and `MINIMAP_W` in `src/ui.rs` |
+| Right navigation width | Outline: `outline_width = 240` logical points, clamped to 160–480 and at most 45% of the pane. Minimap: 90 logical points. Hides at 360 points of pane width and appears at 384 points. Simplified layout hides right navigation. Settings preview keeps the minimap. | `src/view/editor.rs`, `src/prefs.rs` and `MINIMAP_W` in `src/ui.rs` |
 | Editor scrollbar track | 10 logical points | `scrollbar` in `src/view/editor.rs` |
 
 ## 3. Behaviour

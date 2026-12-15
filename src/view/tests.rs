@@ -1,7 +1,6 @@
 use super::tabs::tab_bar;
 use crate::cmd::Cmd;
 use crate::prefs::Settings;
-#[cfg(target_os = "macos")]
 use crate::theme;
 use crate::ui::{App, Tab};
 use egui::{Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportCommand, ViewportId};
@@ -58,6 +57,51 @@ fn drag_tab(app: &mut App, ctx: &egui::Context, start: Pos2, end: Pos2) {
     ] {
         assert!(!tab_frame(app, ctx, events).window_drag);
     }
+}
+
+#[test]
+fn right_navigation_stays_stable_as_the_window_width_crosses_the_thresholds() {
+    let ctx = egui::Context::default();
+    let settings = Settings {
+        git_enabled: false,
+        side_bar_visible: false,
+        hide_minimap: false,
+        code_outline: false,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let frame = |app: &mut App, pane_width| {
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(pane_width + theme::ACTIVITY_BAR_WIDTH, 500.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                app.measure(&ctx);
+                super::paint(app, ui);
+            },
+        )
+        .drop_without_applying_deltas();
+        app.reg.minimap.is_positive()
+    };
+
+    for (width, visible) in [
+        (370.0, false),
+        (384.0, true),
+        (361.0, true),
+        (375.0, true),
+        (360.0, false),
+        (361.0, false),
+        (383.0, false),
+        (384.0, true),
+    ] {
+        assert_eq!(frame(&mut app, width), visible, "pane width {width}");
+    }
+    app.settings.hide_minimap = true;
+    assert!(!frame(&mut app, 500.0));
 }
 
 #[test]
