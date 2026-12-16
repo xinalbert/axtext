@@ -69,6 +69,7 @@ fn cut_without_a_selection_cuts_each_caret_line_once_and_undo_restores_them() {
         |_| app.process_input(&ctx),
     );
     assert!(output.platform_output.commands.contains(&egui::OutputCommand::CopyText("first\nlast\n".into())));
+    output.drop_without_applying_deltas();
     assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\r\nkeep");
     app.run(Cmd::Undo, &ctx);
     assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
