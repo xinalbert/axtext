@@ -77,7 +77,7 @@
       {"key":"remove_bidi_controls_on_paste","title":["Remove bidirectional controls on paste","粘贴时清理双向文本控制符"],"description":["Remove invisible directional formatting characters from pasted text.","从粘贴内容中移除不可见的文字方向控制符。"]},
       {"key":"hot_exit","title":["Restore unsaved changes","恢复未保存的修改"],"description":["Keep recovery drafts for unsaved documents.","为未保存的文档保留恢复草稿。"]},
       {"key":"log_retention_days","title":["Log retention (days)","日志保留天数"],"description":["Enter a positive whole number. Older events are cleared on restart. Size limits may remove events sooner.","请输入正整数。重启后清理过期日志，达到容量上限时可能提前清理。"]},
-      {"key":"copy_with_empty_selection","title":["Copy current line when unselected","无选区时复制当前行"]},
+      {"key":"copy_with_empty_selection","title":["Copy or cut whole lines when unselected","无选区时复制或剪切整行"]},
       {"key":"find_selected_text","title":["Find selected text","查找时带入选中文本"]},
       {"key":"trim_trailing_white_space_on_save","title":["Trim trailing whitespace on save","保存时去除尾部空白"]},
       {"key":"ensure_newline_at_eof_on_save","title":["Add final newline on save","保存时补齐末尾换行"]},

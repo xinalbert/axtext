@@ -51,6 +51,34 @@ fn paste_removes_bidi_controls_by_default_and_can_be_disabled() {
     );
 }
 
+#[test]
+fn cut_without_a_selection_cuts_each_caret_line_once_and_undo_restores_them() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let original = "a\r\nfirst\nkeep\r\nlast";
+    let carets = vec![
+        Region::caret(Pt::new(1, 1)),
+        Region::caret(Pt::new(1, 3)),
+        Region::caret(Pt::new(3, 2)),
+    ];
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    app.tabs[0].buf.set_regions(carets.clone());
+    app.focus_editor(&ctx);
+    let output = ctx.run_ui(
+        RawInput { events: vec![Event::Cut], ..RawInput::default() },
+        |_| app.process_input(&ctx),
+    );
+    assert!(output.platform_output.commands.contains(&egui::OutputCommand::CopyText("first\nlast\n".into())));
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\r\nkeep");
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    assert_eq!(app.buf().unwrap().regions(), carets);
+
+    app.settings.copy_with_empty_selection = false;
+    app.run(Cmd::Cut, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+}
+
 fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),

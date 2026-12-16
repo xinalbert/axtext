@@ -623,7 +623,7 @@
    "group": "editing",
    "value": "all nonempty selections in document order, separated by LF",
    "source": "src/buffer.rs and src/commands.rs",
-   "notes": "Cut deletes the same selections in one undo transaction."
+   "notes": "Cut deletes the same selections in one undo transaction. When there is no selection, copy_with_empty_selection enables copying the current line or cutting all caret lines, with one LF per cut line in the clipboard."
   },
   {
    "name": "copy with empty selection",

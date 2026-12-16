@@ -8,7 +8,7 @@ mod find;
 mod navigation;
 mod prompts;
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Region};
 use crate::cmd::{Cmd, Intent, OverlayMode, PanelKind};
 use crate::prefs::is_bidi_control;
 use crate::syntax::Lang;
@@ -253,9 +253,22 @@ impl App {
                 self.after_edit(ctx);
             }
             Cut => {
-                self.copy_selection(ctx);
-                if let Some(t) = self.tabs.get_mut(self.cur) {
-                    t.buf.delete_selection(now);
+                let Some(tab) = self.tabs.get_mut(self.cur) else {
+                    return;
+                };
+                if tab.buf.regions().iter().all(Region::is_empty) {
+                    if !self.settings.copy_with_empty_selection {
+                        return;
+                    }
+                    let Some(text) = tab.buf.cut_lines(now) else {
+                        return;
+                    };
+                    ctx.copy_text(text);
+                    self.set_message("status-cut-lines");
+                } else {
+                    ctx.copy_text(tab.buf.selection_text());
+                    tab.buf.delete_selection(now);
+                    self.set_message("status-cut");
                 }
                 self.after_edit(ctx);
             }

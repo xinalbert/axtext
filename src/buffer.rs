@@ -454,6 +454,27 @@ impl Buffer {
         self.replace_ranges(ranges.into_iter().map(|range| (range, "")), now_ms);
     }
 
+    pub(crate) fn cut_lines(&mut self, now_ms: f64) -> Option<String> {
+        if self.lines.len() == 1 && self.lines[0].is_empty() {
+            return None;
+        }
+        let mut lines: Vec<_> = self.regions.iter().map(|region| region.head.line).collect();
+        lines.dedup();
+        let mut text = String::new();
+        for &line in &lines {
+            text.extend(self.lines[line].parts(false));
+            text.push('\n');
+        }
+        self.remove_lines(&lines, now_ms);
+        let last = self.lines.len() - 1;
+        self.set_regions(
+            lines.into_iter().enumerate().map(|(removed, line)| {
+                Region::caret(Pt::new((line - removed).min(last), 0))
+            }).collect(),
+        );
+        Some(text)
+    }
+
     /// Remove bidi formatting controls from the selections, or the whole buffer when none are selected.
     pub fn remove_bidi_controls(&mut self, now_ms: f64) -> usize {
         let selections = merge_ranges(
@@ -1004,17 +1025,19 @@ impl Buffer {
 
     /// `super+shift+k` — delete the lines that hold a caret.
     pub fn delete_lines(&mut self, now_ms: f64) {
+        let lines: std::collections::BTreeSet<_> = self.regions.iter().flat_map(|region| {
+            let range = region.range();
+            range.start.line..=range.end.line
+        }).collect();
+        let lines: Vec<_> = lines.into_iter().collect();
+        self.remove_lines(&lines, now_ms);
+        let keep = lines.last().copied().unwrap_or(0).min(self.lines.len() - 1);
+        self.regions = vec![Region::caret(Pt::new(keep, 0))];
+        self.normalize();
+    }
+
+    fn remove_lines(&mut self, lines: &[usize], now_ms: f64) {
         self.begin_edit(now_ms, true);
-        let mut lines: Vec<usize> = Vec::new();
-        for r in &self.regions {
-            let rng = r.range();
-            for l in rng.start.line..=rng.end.line {
-                if !lines.contains(&l) {
-                    lines.push(l);
-                }
-            }
-        }
-        lines.sort_unstable();
         for &l in lines.iter().rev() {
             if self.lines.len() == 1 {
                 self.set_line(0, Row::from(""));
@@ -1022,9 +1045,6 @@ impl Buffer {
                 self.remove_line(l, l.min(self.lines.len() - 2));
             }
         }
-        let keep = lines.last().map(|l| *l).unwrap_or(0).min(self.lines.len() - 1);
-        self.regions = vec![Region::caret(Pt::new(keep, 0))];
-        self.normalize();
     }
 
     /// `super+shift+d` — duplicate the lines under the carets.

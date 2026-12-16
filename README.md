@@ -188,7 +188,7 @@ Find highlights matches as you type. Enter goes to the next match, Shift+Enter g
 
 Use the search icon or **Edit → Find in Files…** to search all sidebar roots in the background. Enter a query, optionally filter filenames with `*.rs` or relative paths with `src/**/*.rs`, and press Enter or **Find**. Click a result under its filename to select the match. The search respects ignore files, skips hidden entries by default, and reads open files from the current window's buffers, including unsaved changes. It can be cancelled and skips symlinked entries and files over 32 MiB. Search results show up to 2,000 matches. Run the search again after changing a document or its file on disk.
 
-Copy and Cut include all selected ranges in document order, separated by newlines. Cut can be undone in one step.
+Copy and Cut include all selected ranges in document order, separated by newlines. With `copy_with_empty_selection` enabled, Copy copies the current line, and Cut removes every caret line once and copies the lines with newline separators. Cut can be undone in one step.
 
 The right side shows a searchable **Code Outline** by default. It lists functions
 and classes, highlights the block in view, and scrolls the list to follow the editor.
