@@ -711,6 +711,10 @@ fn viewport(editor: &App) -> ViewportBuilder {
     if let Some(position) = editor.geometry.position {
         builder = builder.with_position(position);
     }
+    #[cfg(windows)]
+    {
+        builder = builder.with_decorations(false);
+    }
     #[cfg(target_os = "macos")]
     {
         builder = builder

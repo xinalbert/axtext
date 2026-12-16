@@ -153,8 +153,8 @@
   {
    "name": "menu placement",
    "group": "layout",
-   "value": {"macOS": "system menu bar", "Windows": "window top", "Linux": "window top"},
-   "source": "src/menu/macos.rs and src/view.rs"
+   "value": {"macOS": "system menu bar", "Windows": "title bar above the tabs with window controls and a compact Menu at narrow widths", "Linux": "menu row above the tabs"},
+   "source": "src/menu/macos.rs, src/view.rs and src/view/title_bar.rs"
   },
   {
    "name": "macOS window controls",

@@ -1,4 +1,8 @@
 menu-file = 文件
+menu-main = 菜单
+window-minimize = 最小化
+window-maximize = 最大化
+window-restore = 还原
 menu-edit = 编辑
 menu-view = 视图
 cmd-show-git = 源代码管理（Git）

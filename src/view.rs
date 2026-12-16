@@ -25,6 +25,8 @@ mod sidebar;
 mod status;
 mod tab_drag;
 mod tabs;
+#[cfg(any(windows, test))]
+mod title_bar;
 #[cfg(test)]
 mod tests;
 
@@ -57,6 +59,9 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
             menu_bar(app, ui, &ctx);
         }
     } else {
+        #[cfg(windows)]
+        title_bar::show(app, ui, &ctx);
+        #[cfg(not(windows))]
         menu_bar(app, ui, &ctx);
         tabs::tab_bar(app, ui, &ctx);
     }
@@ -79,10 +84,11 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     app.draw_file_operation(&ctx);
     git::dialogs(app, &ctx);
     about::show(app, &ctx);
+    #[cfg(windows)]
+    title_bar::resize_edges(ui, &ctx);
 }
 
 fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let pal = app.pal;
     egui::Panel::top("axtext.menu")
         .frame(
             Frame::new()
@@ -90,16 +96,35 @@ fn menu_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 .inner_margin(Margin::symmetric(6, 2)),
         )
         .show(ui, |ui| {
-            egui::MenuBar::new()
-                .config(egui::containers::menu::MenuConfig::new().style(pal.menu_style()))
-                .ui(ui, |ui| {
+            menu_items(app, ui, ctx, false);
+        });
+}
+
+fn menu_items(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, compact: bool) -> f32 {
+    let pal = app.pal;
+    let font = app.ui_font.clone();
+    egui::MenuBar::new()
+        .style(pal.menu_style())
+        .config(egui::containers::menu::MenuConfig::new().style(pal.menu_style()))
+        .ui(ui, |ui| {
+            if compact {
+                let label = egui::RichText::new(app.locale.text("menu-main")).font(font.clone());
+                ui.menu_button(label, |ui| {
                     for &(id, commands) in crate::menu::GROUPS {
                         ui.menu_button(app.locale.text(id).into_owned(), |ui| {
                             command_buttons(app, ui, ctx, commands);
                         });
                     }
                 });
-        });
+            } else {
+                for &(id, commands) in crate::menu::GROUPS {
+                    let label = egui::RichText::new(app.locale.text(id)).font(font.clone());
+                    ui.menu_button(label, |ui| command_buttons(app, ui, ctx, commands));
+                }
+            }
+            ui.next_widget_position().x
+        })
+        .inner
 }
 
 fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, commands: &[Cmd]) {

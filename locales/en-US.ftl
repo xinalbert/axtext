@@ -1,4 +1,8 @@
 menu-file = File
+menu-main = Menu
+window-minimize = Minimize
+window-maximize = Maximize
+window-restore = Restore
 menu-edit = Edit
 menu-view = View
 cmd-show-git = Source Control (Git)

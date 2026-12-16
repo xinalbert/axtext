@@ -391,8 +391,9 @@ may remain in browser history. Review and publish the issue on GitHub.
 ## Keyboard shortcuts
 
 On macOS, the system menu bar contains File, Edit, and View. The window buttons
-sit beside the tabs. On Windows and Linux, the menus sit above the tabs inside
-the window.
+sit beside the tabs. On Windows, the menus share the title bar with the window
+buttons and fold into **Menu** in narrow windows. On Linux, the menus sit above
+the tabs inside the window.
 
 | Keys | Action |
 | --- | --- |
