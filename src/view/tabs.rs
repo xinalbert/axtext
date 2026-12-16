@@ -21,24 +21,18 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         0.0
     };
     let pal = app.pal;
-    let diff_tab = app.source_control.diff_open && !app.settings_open();
-    let active = if app.settings_form_open() {
-        app.settings_tab_ids().map(|ids| ids[1])
-    } else if diff_tab && app.source_control.diff_active {
+    let diff_tab = app.source_control.diff_open;
+    let active = if diff_tab && app.source_control.diff_active {
         Some(crate::ui::source_control::DIFF_TAB)
-    } else { app.tabs.get(app.cur).map(|tab| tab.id) };
+    } else { app.active_tab_id() };
     let locale = app.locale;
-    let settings_tabs = app.settings_tab_ids();
     let names: Vec<_> = app
-        .tabs
-        .iter()
-        .filter(|tab| !app.settings_form_open() || Some(tab.id) == active)
-        .filter(|tab| settings_tabs.is_none_or(|ids| ids.contains(&tab.id)))
-        .map(|tab| (tab, app.tab_label(tab)))
+        .visible_tabs()
+        .map(|(index, tab)| (index, tab, app.tab_label(tab)))
         .collect();
     let mut tabs: Vec<_> = names
         .iter()
-        .map(|(tab, name)| TabItem {
+        .map(|(_, tab, name)| TabItem {
             id: tab.id,
             label: name,
             dirty: tab.buf.dirty,
@@ -82,7 +76,6 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 Pos2::new(ui.max_rect().right(), top + height),
             ).expand(12.0);
             let sides = Sides::new().height(height).shrink_left();
-            let settings_open = settings_tabs.is_some();
             let (((event, reorder), tabs_right), drag_right) = sides.show(
                 ui,
                 |ui| {
@@ -101,18 +94,9 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         ui.set_clip_rect(ui.clip_rect().intersect(tab_clip));
                     }
                     let count = names.len();
-                    let reorder = if settings_open {
-                        None
-                    } else {
-                        tab_drag::preview(ui, &mut tabs[..count], detach_bounds, tab_clip)
-                    };
+                    let reorder = tab_drag::preview(ui, &mut tabs[..count], detach_bounds, tab_clip);
                     let font = style.font.clone();
-                    let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected();
-                    let bar = if settings_open {
-                        bar
-                    } else {
-                        bar.detach_outside(detach_bounds)
-                    };
+                    let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected().detach_outside(detach_bounds);
                     let event = bar.show(ui, &tabs, active);
                     if let Some(drag) = &reorder {
                         let right = tab_clip.right() - 28.0 - ui.spacing().item_spacing.x;
@@ -144,30 +128,23 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             (event, reorder)
         });
-    app.reg.tabs = panel.response.rect;
     let (event, reorder) = panel.inner;
-    if let Some(drag) = reorder {
-        if let Some(index) = app.tabs.iter().position(|tab| tab.id == drag.id) {
-            if app.cur != index {
-                app.cur = index;
-                app.sync_split();
-                app.layout_dirty = true;
-                app.focus_editor(ctx);
-            }
+    let reorder = reorder.map(|drag| (names[drag.target].0, drag));
+    app.reg.tabs = panel.response.rect;
+    if let Some((target, drag)) = reorder {
+        if active != Some(drag.id) {
+            app.select_tab(drag.id, ctx);
         }
         if drag.released {
-            app.reorder_tab(drag.id, drag.target);
+            app.reorder_tab(drag.id, target);
         }
     }
     match event {
         Some(TabBarEvent::Select(id)) => {
             if id == crate::ui::source_control::DIFF_TAB {
                 app.activate_git_diff(ctx);
-            } else if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
-                app.cur = index;
-                app.sync_split();
-                app.layout_dirty = true;
-                app.focus_editor(ctx);
+            } else {
+                app.select_tab(id, ctx);
             }
         }
         Some(TabBarEvent::Close(id)) => {
@@ -179,7 +156,6 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         Some(TabBarEvent::Detach(id)) if id != crate::ui::source_control::DIFF_TAB => app.move_to_new_window(id, ctx),
         Some(TabBarEvent::Detach(_)) => {},
-        Some(TabBarEvent::New) if settings_tabs.is_some() => app.new_tab_from_settings(ctx),
         Some(TabBarEvent::New) => app.run(Cmd::New, ctx),
         None => {}
     }

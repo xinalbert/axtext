@@ -119,7 +119,7 @@ impl App {
     }
 
     pub(crate) fn file_action_enabled(&self, action: FileAction) -> bool {
-        if self.settings_open() || self.file_modal_visible() || self.suspended || self.exit_approved
+        if self.settings_active() || self.file_modal_visible() || self.suspended || self.exit_approved
         {
             return false;
         }
@@ -354,7 +354,7 @@ impl App {
             })
             .collect::<Vec<_>>();
         if !affected_tabs.is_empty()
-            && (self.suspended || self.file_dialog().is_some() || self.settings_open())
+            && (self.suspended || self.file_dialog().is_some() || self.settings_active())
         {
             return Err(io::Error::other("file-action-busy"));
         }

@@ -145,6 +145,18 @@ impl App {
             return;
         }
 
+        if self.settings_form_open() {
+            let command = match key {
+                Key::Escape if !m.any() && field.is_none() => Some(Close),
+                Key::W if m.command && m.shift && !m.alt => Some(CloseWindow),
+                _ => Option::None,
+            };
+            if let Some(command) = command {
+                self.intents.push(Intent::Cmd(command));
+                return;
+            }
+        }
+
         if !self.editor_has_input(ctx) && !(m.command || m.ctrl || m.mac_cmd) {
             return;
         }
@@ -238,7 +250,7 @@ impl App {
         let cmd = match (m.command, m.alt, m.shift, key) {
             (true, false, false, Key::PageUp) => PrevFile,
             (true, false, false, Key::PageDown) => NextFile,
-            (true, false, false, Key::Num9) => SelectTab(self.tabs.len().saturating_sub(1)),
+            (true, false, false, Key::Num9) => SelectTab(self.visible_tabs().count().saturating_sub(1)),
             (true, false, false, Key::Num1) => SelectTab(0),
             (true, false, false, Key::Num2) => SelectTab(1),
             (true, false, false, Key::Num3) => SelectTab(2),
@@ -247,7 +259,7 @@ impl App {
             (true, false, false, Key::Num6) => SelectTab(5),
             (true, false, false, Key::Num7) => SelectTab(6),
             (true, false, false, Key::Num8) => SelectTab(7),
-            (false, false, false, egui::Key::Escape) if self.settings_open()
+            (false, false, false, egui::Key::Escape) if self.settings_active()
                 && !self.panel_open && self.focused_field(ctx).is_none() => Close,
             (true, false, false, egui::Key::Comma) => OpenSettings,
             (true, false, _, egui::Key::N) => New,

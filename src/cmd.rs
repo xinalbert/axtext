@@ -125,11 +125,20 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    pub(crate) fn available_in_settings(&self) -> bool {
-        self.edits_document() || matches!(
+    pub(crate) fn available_in_settings_form(&self) -> bool {
+        matches!(
             self,
-            Self::About | Self::OpenSettings | Self::Save | Self::SaveAll | Self::Close | Self::CloseWindow | Self::Quit
-                | Self::Copy | Self::RequestPaste
+            Self::About | Self::OpenSettings | Self::New | Self::Open | Self::OpenPath(_)
+                | Self::OpenFolder(_) | Self::Save | Self::SaveAll | Self::Close | Self::CloseAll
+                | Self::CloseWindow | Self::Quit | Self::NextFile | Self::PrevFile
+                | Self::SelectTab(_) | Self::MoveFileLeft | Self::MoveFileRight | Self::MoveToNewWindow
+        )
+    }
+
+    pub(crate) fn available_in_settings(&self) -> bool {
+        self.available_in_settings_form() || self.edits_document() || matches!(
+            self,
+            Self::Copy | Self::RequestPaste
                 | Self::SelectAll | Self::FocusOtherPane | Self::Find | Self::Replace | Self::IncrementalFind
                 | Self::FindNext | Self::FindPrev | Self::FindAll | Self::ReplaceCurrent | Self::ReplaceAll
                 | Self::ToggleCaseSensitive | Self::ToggleWholeWord | Self::ToggleRegex | Self::TogglePreserveCase

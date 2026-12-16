@@ -455,12 +455,12 @@ fn workspace_restores_document_split_while_settings_is_open() {
     let active = split.active;
     app.root.preferences_path = Some(directory.path().join("Preferences.json"));
     app.root.run(Cmd::OpenSettings, &ctx);
-    assert!(app.root.settings_open());
+    assert!(app.root.settings_active());
     app.commit(None, &BTreeSet::new()).unwrap();
     drop(app);
 
     let restored = workspace(directory.path());
-    assert!(!restored.root.settings_open());
+    assert!(restored.root.settings_page.is_none());
     let split = restored.root.split.as_ref().unwrap();
     assert_eq!(split.direction, crate::ui::split::Direction::Down);
     assert_eq!(split.fraction, 0.6);
@@ -469,6 +469,32 @@ fn workspace_restores_document_split_while_settings_is_open() {
     assert!(restored.root.tabs.iter().all(|tab| {
         tab.buf.path.as_ref().is_none_or(|path| path == &first || path == &second)
     }));
+}
+
+#[test]
+fn moving_settings_to_another_window_preserves_the_draft() {
+    let directory = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let mut app = workspace(directory.path());
+    let preferences = directory.path().join("Preferences.json");
+    fs::write(&preferences, "{}").unwrap();
+    app.root.preferences_path = Some(preferences.clone());
+    let document = app.root.active_tab_id();
+    app.root.run(Cmd::OpenSettings, &ctx);
+    let settings = app.root.active_tab_id();
+    app.root.tabs[app.root.cur].buf.insert(" ", 0.0);
+
+    app.root.run(Cmd::MoveToNewWindow, &ctx);
+    app.dispatch_requests(&ctx);
+    assert_eq!(app.root.active_tab_id(), document);
+    assert!(app.root.settings_page.is_none());
+    let mut editor = app.children[0].editor.lock().unwrap();
+    assert_eq!(editor.active_tab_id(), settings);
+    assert_eq!(editor.visible_tabs().count(), 1);
+    assert!(editor.settings_dirty());
+    editor.run(Cmd::Save, &ctx);
+    assert_eq!(fs::read_to_string(preferences).unwrap(), " {}");
 }
 
 #[test]

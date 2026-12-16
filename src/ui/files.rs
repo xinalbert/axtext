@@ -206,7 +206,7 @@ impl App {
 
     pub(super) fn accepts_external_paths(&self) -> bool {
         !self.suspended
-            && !self.settings_open()
+            && !self.settings_prompt_open()
             && !self.file_modal_visible()
             && self.prompt == Prompt::None
     }
@@ -257,7 +257,7 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        let existing = self.tabs.iter().position(|tab| tab.buf.path.as_deref() == Some(path));
+        let existing = self.tabs.iter().position(|tab| !self.is_settings_tab(tab.id) && tab.buf.path.as_deref() == Some(path));
         if let Some(i) = existing {
             self.cur = i;
             if encoding.is_some()
@@ -438,7 +438,7 @@ impl App {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        if self.settings_tab_ids().is_some_and(|ids| ids.contains(&tab.id)) {
+        if self.is_settings_tab(tab.id) {
             self.close_settings_tab(ctx);
             return;
         }
@@ -498,6 +498,12 @@ impl App {
         if self.is_saving() || self.file_modal_visible() {
             return;
         }
+        if !self.prepare_settings_close(super::settings_page::Close::AllTabs, ctx) {
+            ctx.request_repaint();
+            return;
+        }
+        self.source_control.diff_open = false;
+        self.source_control.diff_active = false;
         self.files.close_request = Some(CloseRequest {
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
             discarded: Vec::new(),
@@ -620,13 +626,17 @@ impl App {
     }
 
     pub(crate) fn save_all(&mut self, ctx: &egui::Context) {
-        let mut pending: Vec<_> = self.tabs.iter().filter(|tab| tab.buf.dirty).collect();
+        if self.settings_dirty() && !self.save_settings(ctx) {
+            return;
+        }
+        let mut pending: Vec<_> = self.tabs.iter().filter(|tab| tab.buf.dirty && !self.is_settings_tab(tab.id)).collect();
         pending.sort_by_key(|tab| tab.buf.path.is_none());
         self.files.save_queue = pending.into_iter().map(|tab| tab.id).collect();
         self.continue_save_all(ctx);
     }
 
     fn save_tab(&mut self, id: u64, ctx: &egui::Context) -> bool {
+        if self.is_settings_tab(id) { return false; }
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return false;
         };

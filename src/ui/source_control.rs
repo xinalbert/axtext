@@ -634,6 +634,7 @@ impl App {
 
     pub(crate) fn activate_git_diff(&mut self, ctx: &egui::Context) {
         self.source_control.diff_active = true;
+        self.sync_settings_panel();
         self.cancel_composition();
         self.dragging = false;
         self.edit_focus = false;

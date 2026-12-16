@@ -18,7 +18,7 @@ const DEFAULT_NAME: &str = "Preferences.default.jsonc";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Close {
     Page,
-    NewTab,
+    AllTabs,
     Window,
     Quit,
 }
@@ -43,8 +43,8 @@ enum Action {
 pub(super) struct SettingsPage {
     pub tabs: [u64; 2],
     pub previous_tab: Option<u64>,
-    pub previous_split: Option<Split>,
-    previous_panel: (bool, PanelKind),
+    split: Split,
+    previous_panel: Option<(bool, PanelKind)>,
     feedback: Option<String>,
     pending: Option<Pending>,
     show_minimap: bool,
@@ -55,7 +55,11 @@ pub(super) struct SettingsPage {
 
 impl App {
     pub(crate) fn open_settings(&mut self, ctx: &Context) {
-        if self.settings_open() || self.is_saving() || self.file_modal_visible() {
+        if self.is_saving() || self.file_modal_visible() || self.settings_prompt_open() {
+            return;
+        }
+        if let Some(index) = self.user_settings_index() {
+            self.select_tab(self.tabs[index].id, ctx);
             return;
         }
         let Some(path) = self.preferences_path.clone() else {
@@ -99,8 +103,8 @@ impl App {
         self.settings_page = Some(SettingsPage {
             tabs: ids,
             previous_tab: self.tabs.get(self.cur).map(|tab| tab.id),
-            previous_split: self.split.take(),
-            previous_panel: (self.panel_open, self.panel.clone()),
+            split: Split::new(Direction::Right, ids, 1),
+            previous_panel: None,
             feedback: None,
             pending: None,
             show_minimap: !self.settings.hide_minimap,
@@ -109,44 +113,104 @@ impl App {
             inherited,
         });
         self.overlay = None;
-        self.cancel_composition();
-        self.dragging = false;
-        self.search.clear();
-        self.panel_open = false;
         self.tabs.extend([defaults, user]);
-        self.cur = self.tabs.len() - 1;
-        self.split = Some(Split::new(Direction::Right, ids, 1));
-        self.apply_pane_geometry(Default::default());
-        self.focus_editor(ctx);
+        self.select_tab(ids[1], ctx);
     }
 
-    fn leave_settings(&mut self) {
-        let Some(page) = self.settings_page.take() else {
-            return;
-        };
-        self.tabs.retain(|tab| !page.tabs.contains(&tab.id));
-        self.cur = self
-            .tabs
-            .iter()
-            .position(|tab| Some(tab.id) == page.previous_tab)
-            .unwrap_or(0);
-        self.split = page.previous_split;
-        self.sync_split();
-        if let Some(split) = &self.split {
-            self.apply_pane_geometry(split.panes[split.active]);
+    fn leave_settings(&mut self, ctx: &Context) {
+        let Some(index) = self.user_settings_index() else { return };
+        let id = self.tabs[index].id;
+        self.take_settings(id, ctx);
+    }
+
+    pub(super) fn take_settings(&mut self, id: u64, ctx: &Context) -> Option<(SettingsPage, [Tab; 2])> {
+        if self.settings_tab_ids().map(|ids| ids[1]) != Some(id) {
+            return None;
         }
-        (self.panel_open, self.panel) = page.previous_panel;
+        let page = self.settings_page.take()?;
+        let current = self.tabs[self.cur].id;
+        let [defaults, user] = page.tabs.map(|id| {
+            let index = self.tabs.iter().position(|tab| tab.id == id).unwrap();
+            self.tabs.remove(index)
+        });
+        self.cur = self.tabs.iter().position(|tab| tab.id == current)
+            .or_else(|| self.tabs.iter().position(|tab| Some(tab.id) == page.previous_tab))
+            .unwrap_or(0);
+        if let Some((open, panel)) = page.previous_panel.clone() {
+            self.panel_open = open;
+            self.panel = panel;
+            self.search.clear();
+        }
+        self.sync_split();
         self.cancel_composition();
         self.dragging = false;
         self.layout_dirty = true;
+        if !self.source_control.diff_active {
+            self.focus_editor(ctx);
+        }
+        Some((page, [defaults, user]))
     }
 
-    pub(crate) fn settings_open(&self) -> bool {
-        self.settings_page.is_some()
+    pub(super) fn receive_settings(&mut self, mut page: SettingsPage, tabs: [Tab; 2]) {
+        page.previous_tab = None;
+        page.previous_panel = None;
+        page.split.panes = Default::default();
+        self.cur = if page.json { page.split.active } else { 1 };
+        self.tabs = Vec::from(tabs);
+        self.settings_page = Some(page);
+        self.sync_split();
+    }
+
+    pub(crate) fn settings_active(&self) -> bool {
+        !self.source_control.diff_active
+            && self.tabs.get(self.cur).is_some_and(|tab| self.is_settings_tab(tab.id))
+    }
+
+    pub(super) fn settings_pane_tab(&self) -> Option<usize> {
+        self.settings_page.as_ref().filter(|page| page.json).map(|page| page.split.active)
     }
 
     pub(crate) fn settings_form_open(&self) -> bool {
-        self.settings_page.as_ref().is_some_and(|page| !page.json)
+        self.settings_active() && self.settings_page.as_ref().is_some_and(|page| !page.json)
+    }
+
+    pub(super) fn sync_settings_panel(&mut self) {
+        let active = self.settings_active();
+        let Some(page) = &mut self.settings_page else { return };
+        let switching = active != page.previous_panel.is_some();
+        if active && page.previous_panel.is_none() {
+            page.previous_panel = Some((self.panel_open, self.panel.clone()));
+            self.panel_open = false;
+            self.search.clear();
+        } else if !active {
+            if let Some((open, panel)) = page.previous_panel.take() {
+                self.panel_open = open;
+                self.panel = panel;
+                self.search.clear();
+            }
+            if let Some(tab) = self.tabs.get(self.cur).filter(|tab| !page.tabs.contains(&tab.id)) {
+                page.previous_tab = Some(tab.id);
+            }
+        }
+        if switching {
+            self.apply_pane_geometry(Default::default());
+        }
+    }
+
+    pub(crate) fn visible_split(&self) -> Option<&Split> {
+        if self.settings_active() {
+            self.settings_page.as_ref().filter(|page| page.json).map(|page| &page.split)
+        } else {
+            self.split.as_ref()
+        }
+    }
+
+    pub(crate) fn visible_split_mut(&mut self) -> Option<&mut Split> {
+        if self.settings_active() {
+            self.settings_page.as_mut().filter(|page| page.json).map(|page| &mut page.split)
+        } else {
+            self.split.as_mut()
+        }
     }
 
     pub(crate) fn draw_settings_form(&mut self, ui: &mut Ui) {
@@ -179,7 +243,7 @@ impl App {
             .is_some_and(|index| self.tabs[index].buf.dirty)
     }
 
-    pub(super) fn prepare_settings_close(&mut self, close: Close) -> bool {
+    pub(super) fn prepare_settings_close(&mut self, close: Close, ctx: &Context) -> bool {
         if self.settings_dirty() {
             let page = self.settings_page.as_mut().expect("settings page");
             if !matches!(page.pending, Some(Pending::Close(Close::Quit))) {
@@ -187,7 +251,7 @@ impl App {
             }
             return false;
         }
-        self.leave_settings();
+        self.leave_settings(ctx);
         true
     }
 
@@ -195,26 +259,19 @@ impl App {
         self.settings_action(Action::Back, ctx);
     }
 
-    pub(crate) fn new_tab_from_settings(&mut self, ctx: &Context) {
-        if self.prepare_settings_close(Close::NewTab) {
-            self.run(Cmd::New, ctx);
-        }
-        ctx.request_repaint();
-    }
-
     pub(crate) fn run_settings_command(&mut self, cmd: &Cmd, ctx: &Context) -> bool {
-        if !self.settings_open() {
+        if self.settings_prompt_open() {
+            return !matches!(cmd, Cmd::Quit | Cmd::CloseWindow);
+        }
+        if !self.settings_active() {
             return false;
         }
-        if self.settings_prompt_open() {
-            return true;
-        }
         match cmd {
-            Cmd::Save | Cmd::SaveAll => self.settings_action(Action::Save, ctx),
+            Cmd::Save => self.settings_action(Action::Save, ctx),
             Cmd::Close => self.close_settings_tab(ctx),
-            Cmd::CloseWindow | Cmd::Quit | Cmd::About => return false,
-            _ if self.settings_form_open() => {}
-            _ => return !cmd.available_in_settings(),
+            _ if cmd.available_in_settings_form() => return false,
+            _ if !self.settings_form_open() && cmd.available_in_settings() => return false,
+            _ => {}
         }
         true
     }
@@ -223,25 +280,33 @@ impl App {
         self.settings_page.as_ref().map(|page| page.tabs)
     }
 
+    pub(crate) fn is_settings_tab(&self, id: u64) -> bool {
+        self.settings_tab_ids().is_some_and(|ids| ids.contains(&id))
+    }
+
     pub(crate) fn tab_label(&self, tab: &Tab) -> String {
-        if let Some(page) = &self.settings_page {
-            let label = if tab.id == page.tabs[0] {
-                "settings-default"
-            } else if page.json {
-                "settings-user"
-            } else {
-                "settings-form"
-            };
-            self.locale.text(label).into_owned()
+        if self.is_settings_tab(tab.id) {
+            self.locale.text("settings-form").into_owned()
         } else {
             tab.display_name(self.locale)
         }
     }
 
     pub(crate) fn show_minimap(&self) -> bool {
-        self.settings_page
-            .as_ref()
-            .map_or(!self.settings.hide_minimap, |page| page.show_minimap)
+        if self.settings_active() {
+            return self.settings_page.as_ref().unwrap().show_minimap;
+        }
+        !self.settings.hide_minimap
+    }
+
+    pub(super) fn save_settings(&mut self, ctx: &Context) -> bool {
+        let Some(index) = self.user_settings_index() else { return true };
+        let error = save(&mut self.tabs[index]).err().map(|error| error_message(self.locale, error));
+        let page = self.settings_page.as_mut().unwrap();
+        page.feedback = None;
+        page.pending = error.map(Pending::SaveError);
+        ctx.request_repaint();
+        page.pending.is_none()
     }
 
     pub(crate) fn draw_settings_toolbar(&mut self, ui: &mut Ui) {
@@ -249,28 +314,56 @@ impl App {
             .is_some_and(|index| !self.tabs[index].is_read_only());
         let Some(page) = &mut self.settings_page else { return };
         let locale = self.locale;
+        let view = if page.json { "settings-view-form" } else { "settings-view-json" };
+        let [save, toggle_view, about] =
+            ["cmd-save", view, "native-about"].map(|key| locale.text(key));
+        let button = |label| egui::Button::new(label).wrap_mode(egui::TextWrapMode::Extend);
+        let window_bottom = ui.clip_rect().bottom();
         let panel = egui::Panel::top("axtext.settings.actions").show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
             let mut action = None;
             ui.horizontal_wrapped(|ui| {
                 if !page.json {
-                    page.form.search(ui, locale, self.pal);
+                    let mut measure = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("settings-action-width")
+                            .layout(egui::Layout::left_to_right(egui::Align::Min))
+                            .sizing_pass()
+                            .invisible(),
+                    );
+                    for label in [&save, &toggle_view, &about] {
+                        measure.add(button(label.as_ref()));
+                    }
+                    let width = ui.available_width();
+                    let actions_width = measure.min_size().x;
+                    let search_width = width - actions_width - ui.spacing().item_spacing.x;
+                    let wrap_actions = search_width < 180.0;
+                    let search_width = if wrap_actions { width } else { search_width };
+                    page.form.search(ui, locale, self.pal, search_width);
+                    if wrap_actions {
+                        ui.end_row();
+                        ui.add_space((width - actions_width).max(0.0));
+                    }
                 }
-                if ui.add_enabled(editable, egui::Button::new(locale.text("cmd-save"))).clicked() {
+                if ui.add_enabled(editable, button(save.as_ref())).clicked() {
                     action = Some(Action::Save);
                 }
-                let view = if page.json { "settings-view-form" } else { "settings-view-json" };
-                if ui.button(locale.text(view)).clicked() {
+                if ui.add(button(toggle_view.as_ref())).clicked() {
                     action = Some(Action::ToggleView);
                 }
                 if page.json {
                     ui.checkbox(&mut page.show_minimap, locale.text("settings-minimap"));
                 }
-                if ui.button(locale.text("native-about")).clicked() {
+                if ui.add(button(about.as_ref())).clicked() {
                     action = Some(Action::About);
                 }
             });
             if let Some(message) = &page.feedback {
                 ui.label(RichText::new(message).color(self.pal.invalid));
+            }
+            let clip_bottom = ui.clip_rect().bottom();
+            if clip_bottom < window_bottom && ui.min_rect().bottom() > clip_bottom {
+                ui.ctx().request_discard("Settings toolbar grew beyond the previous panel height");
             }
             action
         });
@@ -339,23 +432,20 @@ impl App {
         let result: io::Result<()> = match action {
             Action::About => return self.run(Cmd::About, ctx),
             Action::Back => {
-                if self.prepare_settings_close(Close::Page) {
-                    self.focus_editor(ctx);
-                }
+                self.prepare_settings_close(Close::Page, ctx);
                 Ok(())
             }
             Action::ToggleView => {
                 let page = self.settings_page.as_mut().expect("settings page");
                 page.json = !page.json;
+                let pane = if page.json { page.split.active } else { 1 };
+                self.cur = self.tabs.iter().position(|tab| tab.id == page.tabs[pane]).unwrap();
                 self.apply_pane_geometry(Default::default());
                 self.focus_editor(ctx);
                 Ok(())
             }
             Action::Save => {
-                let result = save(&mut self.tabs[index]).map_err(|error| error_message(locale, error));
-                let page = self.settings_page.as_mut().expect("settings page");
-                page.feedback = None;
-                page.pending = result.err().map(Pending::SaveError);
+                self.save_settings(ctx);
                 Ok(())
             }
             Action::SaveAndClose => save(&mut self.tabs[index]).map(|()| {
@@ -391,11 +481,10 @@ impl App {
             .settings_page
             .as_mut()
             .and_then(|page| page.pending.take());
-        self.leave_settings();
-        self.focus_editor(ctx);
+        self.leave_settings(ctx);
         match pending {
             Some(Pending::Close(Close::Window)) => self.request_close_window(ctx),
-            Some(Pending::Close(Close::NewTab)) => self.run(Cmd::New, ctx),
+            Some(Pending::Close(Close::AllTabs)) => self.close_all_tabs(ctx),
             _ => {}
         }
         ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -453,6 +542,62 @@ mod tests {
     use crate::buffer::Pt;
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
     use std::fs;
+
+    #[test]
+    fn settings_search_fills_the_toolbar_and_wraps_actions_in_narrow_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        for locale in [Locale::English, Locale::SimplifiedChinese] {
+            let ctx = Context::default();
+            let mut app = App::new(Settings::default(), &[], None, None);
+            app.locale = locale;
+            app.preferences_path = Some(dir.path().join("Preferences.json"));
+            app.run(Cmd::OpenSettings, &ctx);
+
+            for (width, wrapped) in [(1000.0, false), (320.0, true), (1000.0, false)] {
+                let output = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 700.0))),
+                        ..Default::default()
+                    },
+                    |ui| app.draw_settings_toolbar(ui),
+                );
+                let control_rect = |key| {
+                    let label = locale.text(key);
+                    let pos = output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.text() == label => {
+                                Some(text.visual_bounding_rect().center())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {label} at {width} points ({locale:?})"));
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Rect(rect) if rect.rect.contains(pos) => Some(rect.rect),
+                            _ => None,
+                        })
+                        .min_by(|a, b| a.area().total_cmp(&b.area()))
+                        .unwrap()
+                };
+                let search = control_rect("settings-search");
+                let save = control_rect("cmd-save");
+                let about = control_rect("native-about");
+                if wrapped {
+                    assert!(search.bottom() < save.top(), "{locale:?}");
+                    assert!(search.right() >= width - 12.0, "{locale:?}");
+                } else {
+                    assert!(search.right() < save.left(), "{locale:?}");
+                    assert!(search.intersects(save.expand(12.0)), "{locale:?}");
+                }
+                assert!((width - 12.0..=width).contains(&about.right()), "{locale:?}");
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
 
     #[test]
     fn form_search_and_checkbox_edit_the_same_draft_as_json() {
@@ -571,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_tabs_focus_panes_and_minimap_preview_leaves_preferences_intact() {
+    fn settings_json_focuses_panes_and_minimap_preview_leaves_preferences_intact() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Preferences.json");
         fs::write(&path, "{}").unwrap();
@@ -605,13 +750,19 @@ mod tests {
             })
             .expect("minimap checkbox");
         output.drop_without_applying_deltas();
-        let default_tab = ctx
-            .read_response(Id::unique("axtext.tabs").with(("tab", defaults)))
-            .expect("default settings tab")
-            .interact_rect
-            .center();
-        for pos in [default_tab, minimap] {
-            for pressed in [true, false] {
+        app.run(Cmd::FocusOtherPane, &ctx);
+        let mut frame = |events| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::view::paint(&mut app, ui),
+            )
+        };
+        let pos = minimap;
+        for pressed in [true, false] {
                 frame(vec![
                     Event::PointerMoved(pos),
                     Event::PointerButton {
@@ -622,13 +773,11 @@ mod tests {
                     },
                 ])
                 .drop_without_applying_deltas();
-            }
         }
 
         assert_eq!(app.tabs[app.cur].id, defaults);
         assert!(app
-            .split
-            .as_ref()
+            .visible_split()
             .unwrap()
             .panes
             .iter()
@@ -648,7 +797,8 @@ mod tests {
         app.run(Cmd::SplitDown, &ctx);
         let original = app.split.as_ref().unwrap().tabs;
         app.run(Cmd::OpenSettings, &ctx);
-        let settings = app.split.as_ref().unwrap();
+        app.settings_action(Action::ToggleView, &ctx);
+        let settings = app.visible_split().unwrap();
         assert_eq!(settings.direction, Direction::Right);
         let defaults = app
             .tabs
@@ -667,7 +817,7 @@ mod tests {
         app.run(Cmd::Close, &ctx);
         assert!(app.settings_prompt_open());
         app.settings_action(Action::SaveAndClose, &ctx);
-        assert!(!app.settings_open());
+        assert!(app.settings_page.is_none());
         let restored = app.split.as_ref().unwrap();
         assert_eq!(restored.direction, Direction::Down);
         assert_eq!(restored.tabs, original);
@@ -706,7 +856,7 @@ mod tests {
         app.preferences_path = Some(path.clone());
         let original_tab = app.tabs[app.cur].id;
         app.run(Cmd::OpenSettings, &ctx);
-        let [defaults, user] = app.settings_tab_ids().unwrap();
+        let [_, user] = app.settings_tab_ids().unwrap();
         let pass = |app: &mut App, events| {
             ctx.run_ui(
                 RawInput {
@@ -740,11 +890,96 @@ mod tests {
         app.settings_action(Action::Cancel, &ctx);
         assert!(app.settings_dirty());
         app.settings_action(Action::ToggleView, &ctx);
-        close_tab(&mut app, defaults);
+        close_tab(&mut app, user);
         assert!(matches!(app.settings_page.as_ref().unwrap().pending, Some(Pending::Close(Close::Page))));
         app.settings_action(Action::Discard, &ctx);
-        assert!(!app.settings_open());
+        assert!(app.settings_page.is_none());
         assert_eq!(app.tabs[app.cur].id, original_tab);
+        assert_eq!(fs::read_to_string(path).unwrap(), "{}");
+    }
+
+    #[test]
+    fn settings_shares_the_tab_bar_and_keeps_the_draft_when_switching() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        fs::write(&path, "{}").unwrap();
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::SplitDown, &ctx);
+        let [first, second] = app.split.as_ref().unwrap().tabs;
+        app.run(Cmd::OpenSettings, &ctx);
+        let [defaults, settings] = app.settings_tab_ids().unwrap();
+        let frame = |app: &mut App, events| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.process_input(&ctx);
+                    crate::view::paint(app, ui);
+                },
+            ).drop_without_applying_deltas();
+        };
+        let tab_rect = |id| {
+            ctx.read_response(Id::unique("axtext.tabs").with(("tab", id)))
+                .map(|response| response.interact_rect)
+        };
+
+        frame(&mut app, vec![]);
+        assert!(tab_rect(first).unwrap().right() <= tab_rect(second).unwrap().left());
+        assert!(tab_rect(second).unwrap().right() <= tab_rect(settings).unwrap().left());
+        assert!(tab_rect(defaults).is_none());
+
+        app.tabs[app.cur].buf.insert(" ", 0.0);
+        let pos = tab_rect(first).unwrap().center();
+        for pressed in [true, false] {
+            frame(&mut app, vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        assert_eq!(app.active_tab_id(), Some(first));
+        assert_eq!(app.visible_split().unwrap().tabs, [first, second]);
+        assert!(app.settings_dirty());
+
+        app.run(Cmd::OpenSettings, &ctx);
+        assert_eq!(app.active_tab_id(), Some(settings));
+        assert_eq!(app.visible_tabs().count(), 3);
+        frame(&mut app, vec![Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
+        }]);
+        assert_eq!(app.active_tab_id(), Some(first));
+
+        app.run(Cmd::OpenSettings, &ctx);
+        app.run(Cmd::New, &ctx);
+        let new = app.active_tab_id().unwrap();
+        assert_ne!(new, settings);
+        assert!(!app.settings_prompt_open());
+        app.run(Cmd::PrevFile, &ctx);
+        assert_eq!(app.active_tab_id(), Some(settings));
+        app.run(Cmd::MoveFileLeft, &ctx);
+        assert_eq!(
+            app.visible_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
+            [first, settings, second, new]
+        );
+
+        app.run(Cmd::SelectTab(0), &ctx);
+        let index = app.user_settings_index().unwrap();
+        app.close_tab(index, &ctx);
+        assert!(app.settings_prompt_open());
+        assert_eq!(app.active_tab_id(), Some(first));
+        app.settings_action(Action::Discard, &ctx);
+        assert_eq!(app.active_tab_id(), Some(first));
+        assert_eq!(app.visible_split().unwrap().direction, Direction::Down);
         assert_eq!(fs::read_to_string(path).unwrap(), "{}");
     }
 
@@ -785,7 +1020,7 @@ mod tests {
                 crate::view::paint(app, ui);
             }).drop_without_applying_deltas();
             assert!(!app.settings_prompt_open());
-            assert!(app.settings_open());
+            assert!(app.settings_active());
         };
 
         check_modal(&mut app, "Could not save settings");

@@ -278,7 +278,7 @@ impl Workspace {
                 }
                 WindowRequest::Close => {
                     let accepted = self.with_editor(id, |editor| {
-                        editor.prepare_settings_close(SettingsClose::Window)
+                        editor.prepare_settings_close(SettingsClose::Window, ctx)
                             .then(|| editor.begin_window_close(CloseKind::Window, ctx))
                     });
                     if accepted == Some(Some(false)) {
@@ -320,7 +320,7 @@ impl Workspace {
         }
         let Some(Some(mut target)) = self.with_editor(window, |source| {
             let index = source.tabs.iter().position(|tab| tab.id == id)?;
-            if source.file_modal_visible()
+            if source.file_modal_visible() || source.settings_prompt_open()
                 || source.tabs[index].is_saving()
                 || source.tab_is_loading(id)
             {
@@ -333,10 +333,14 @@ impl Workspace {
             let mut target = source.fork();
             target.folders = source.folders.clone();
             target.side_open_dirs = source.side_open_dirs.clone();
-            target.tabs = vec![source.tabs.remove(index)];
-            target.cur = 0;
+            if let Some((page, tabs)) = source.take_settings(id, ctx) {
+                target.receive_settings(page, tabs);
+            } else {
+                target.tabs = vec![source.tabs.remove(index)];
+                target.cur = 0;
+                source.finish_tab_removal(index, ctx);
+            }
             target.refresh_side();
-            source.finish_tab_removal(index, ctx);
             source.refresh_side();
             source.layout_dirty = true;
             Some(target)
@@ -432,7 +436,7 @@ impl Workspace {
             self.for_editors(|id, editor| {
                 if dirty_settings.is_none() && editor.settings_dirty() {
                     dirty_settings = Some(id);
-                    editor.prepare_settings_close(SettingsClose::Quit);
+                    editor.prepare_settings_close(SettingsClose::Quit, ctx);
                 }
             });
             if let Some(id) = dirty_settings {
@@ -445,7 +449,7 @@ impl Workspace {
                 return;
             }
             self.for_editors(|_, editor| {
-                editor.prepare_settings_close(SettingsClose::Quit);
+                editor.prepare_settings_close(SettingsClose::Quit, ctx);
             });
             if self.root.settings.hot_exit && self.store.is_some() {
                 self.for_editors(|_, editor| {
@@ -665,7 +669,7 @@ impl eframe::App for Workspace {
                     editor.tabs.get(editor.cur).is_some_and(Tab::is_read_only),
                     !editor.tabs.is_empty(),
                     editor.native_field_focused,
-                    editor.settings_open(),
+                    editor.settings_active(),
                     editor.file_action_mask(),
                 )
             });

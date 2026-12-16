@@ -346,16 +346,13 @@ impl App {
             .filter(|tab| settings.is_none_or(|page| !page.tabs.contains(&tab.id)))
             .map(|tab| tab.snapshot(discarded.contains(&tab.id)))
             .collect();
-        let active_tab = if let Some(page) = settings {
-            page.previous_tab
-        } else {
-            self.tabs.get(self.cur).map(|tab| tab.id)
-        };
-        let split = if let Some(page) = settings {
-            page.previous_split.as_ref()
-        } else {
-            self.split.as_ref()
-        };
+        let active_tab = self.tabs.get(self.cur)
+            .filter(|tab| !self.is_settings_tab(tab.id))
+            .map(|tab| tab.id)
+            .or_else(|| settings.and_then(|page| page.previous_tab))
+            .filter(|id| tabs.iter().any(|tab| tab.id == *id))
+            .or_else(|| tabs.first().map(|tab| tab.id));
+        let split = self.split.as_ref();
         SavedWindow {
             id,
             position: self.geometry.position,

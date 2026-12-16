@@ -19,8 +19,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub(crate) fn search(&mut self, ui: &mut Ui, locale: Locale, palette: Palette) {
-        let width = (ui.available_width() - 320.0).max(90.0);
+    pub(crate) fn search(&mut self, ui: &mut Ui, locale: Locale, palette: Palette, width: f32) {
         self.search_changed = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .hint_text(locale.text("settings-search"))

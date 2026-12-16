@@ -125,14 +125,10 @@ impl App {
     }
 
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
-        if matches!(cmd, Cmd::SelectTab(index) if index >= self.tabs.len()) {
+        if matches!(cmd, Cmd::SelectTab(index) if index >= self.visible_tabs().count()) {
             return;
         }
         if let Some(tab) = self.tabs.get_mut(self.cur) { tab.sync_editing_language(&self.grammars); }
-        if matches!(cmd, Cmd::CloseAll) {
-            self.source_control.diff_open = false;
-            self.source_control.diff_active = false;
-        }
         if self.source_control.diff_active {
             if matches!(cmd, Cmd::Close) {
                 self.close_git_diff(ctx);
@@ -521,24 +517,25 @@ impl App {
                 self.focus(ctx, crate::ui::console_id());
             }
             NextFile | PrevFile | SelectTab(_) => {
-                let count = self.tabs.len();
-                self.cur = match cmd {
+                let tabs: Vec<_> = self.visible_tabs().map(|(_, tab)| tab.id).collect();
+                let count = tabs.len();
+                let current = tabs.iter().position(|id| Some(*id) == self.active_tab_id()).unwrap_or(0);
+                let index = match cmd {
                     SelectTab(index) => index,
-                    PrevFile => (self.cur + count - 1) % count,
-                    _ => (self.cur + 1) % count,
+                    PrevFile => (current + count - 1) % count,
+                    _ => (current + 1) % count,
                 };
-                self.layout_dirty = true;
-                self.focus_editor(ctx);
+                self.select_tab(tabs[index], ctx);
             }
             MoveFileLeft => self.move_tab(-1),
             MoveToNewWindow => {
-                self.move_to_new_window(self.tabs[self.cur].id, ctx);
+                self.move_to_new_window(self.active_tab_id().unwrap(), ctx);
             }
             CloseWindow => self.request_close_window(ctx),
             SplitRight => self.split_editor(crate::ui::split::Direction::Right, ctx),
             SplitDown => self.split_editor(crate::ui::split::Direction::Down, ctx),
             FocusOtherPane => {
-                if let Some(split) = &self.split {
+                if let Some(split) = self.visible_split() {
                     self.activate_split_pane(1 - split.active, ctx);
                 }
             }

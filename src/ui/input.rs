@@ -59,6 +59,7 @@ impl App {
 
     pub fn focus_editor(&mut self, ctx: &egui::Context) {
         self.source_control.diff_active = false;
+        self.sync_settings_panel();
         self.focus(ctx, edit_id());
     }
 
@@ -98,7 +99,7 @@ impl App {
 
     fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
         use egui::accesskit::{Action, ActionData};
-        if self.source_control.diff_active || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
+        if self.settings_form_open() || self.source_control.diff_active || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
             return;
         }
         match (request.action, request.data) {
@@ -155,25 +156,6 @@ impl App {
             self.dragging = false;
             return;
         }
-        if self.settings_form_open() {
-            for event in events {
-                let egui::Event::Key { key, modifiers, pressed: true, repeat: false, .. } = event else {
-                    continue;
-                };
-                let command = match key {
-                    egui::Key::S if modifiers.command => Cmd::Save,
-                    egui::Key::W if modifiers.command && modifiers.shift => Cmd::CloseWindow,
-                    egui::Key::W if modifiers.command => Cmd::Close,
-                    egui::Key::Q if modifiers.command => Cmd::Quit,
-                    egui::Key::Escape if !modifiers.any() && self.focused_field(ctx).is_none() => Cmd::Close,
-                    _ => continue,
-                };
-                self.run(command, ctx);
-                break;
-            }
-            return;
-        }
-
         // The caret fades over about a second, then returns (caret_style "smooth").
         let phase = (time % BLINK_PERIOD) / BLINK_PERIOD;
         self.caret_on = phase < 0.62;

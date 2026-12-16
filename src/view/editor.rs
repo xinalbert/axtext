@@ -73,7 +73,7 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
             return;
         }
-        let Some(split) = &mut app.split else {
+        let Some(split) = app.visible_split_mut() else {
             let geometry = editor_pane(app, ui, ctx, rect, app.cur, true);
             app.apply_pane_geometry(geometry);
             return;
@@ -116,11 +116,17 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut panes = [Pane::default(); 2];
         for pane in 0..2 {
             let Some(index) = app.tabs.iter().position(|tab| tab.id == tabs[pane]) else { continue };
-            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("editor-pane", pane)).max_rect(bounds[pane]));
-            child.set_clip_rect(ui.clip_rect().intersect(bounds[pane]));
-            panes[pane] = editor_pane(app, &mut child, ctx, bounds[pane], index, pane == active);
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("editor-pane", pane, app.settings_active())).max_rect(bounds[pane]));
+            let mut bounds = bounds[pane];
+            if app.settings_active() {
+                let label = if pane == 0 { "settings-default" } else { "settings-user" };
+                child.label(RichText::new(app.locale.text(label)).color(app.pal.text_dim));
+                bounds.min.y = child.cursor().top().min(bounds.bottom());
+            }
+            child.set_clip_rect(ui.clip_rect().intersect(bounds));
+            panes[pane] = editor_pane(app, &mut child, ctx, bounds, index, pane == active);
         }
-        if let Some(split) = &mut app.split {
+        if let Some(split) = app.visible_split_mut() {
             split.panes = panes;
         }
         app.apply_pane_geometry(panes[active]);
@@ -153,7 +159,7 @@ fn editor_pane(
         data.insert_temp(navigation_id, visible);
         visible
     });
-    let show_outline = show_mini && app.settings.code_outline && !app.settings_open();
+    let show_outline = show_mini && app.settings.code_outline && !app.settings_active();
     let minimap_width = if show_outline {
         app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45)
     } else if show_mini { MINIMAP_W } else { 0.0 };

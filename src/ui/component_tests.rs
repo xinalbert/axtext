@@ -673,10 +673,10 @@ fn closing_the_last_file_leaves_an_empty_window_that_can_create_open_and_configu
     assert!(app.file_dialog().is_none());
 
     app.run(Cmd::OpenSettings, &ctx);
-    assert!(app.settings_open());
+    assert!(app.settings_active());
     assert_eq!(app.tabs.len(), 2);
     app.run(Cmd::Close, &ctx);
-    assert!(!app.settings_open());
+    assert!(app.settings_page.is_none());
     assert!(app.tabs.is_empty());
     frame(
         &mut app,
@@ -1208,7 +1208,7 @@ fn about_blocks_editor_input_and_can_open_from_settings() {
     app.preferences_path = Some(dir.path().join("Preferences.json"));
     app.run(Cmd::OpenSettings, &ctx);
     app.run(Cmd::About, &ctx);
-    assert!(app.settings_open() && app.about.is_some());
+    assert!(app.settings_active() && app.about.is_some());
 }
 
 #[test]

@@ -90,7 +90,7 @@ impl App {
                 .tabs
                 .iter()
                 .rev()
-                .find(|tab| tab.id != first)
+                .find(|tab| tab.id != first && !self.is_settings_tab(tab.id))
                 .map(|tab| tab.id);
             let second = other.unwrap_or_else(|| {
                 let tab = Tab::new(Buffer::untitled(&self.settings));
@@ -106,6 +106,19 @@ impl App {
     }
 
     pub(crate) fn sync_split(&mut self) {
+        self.sync_settings_panel();
+        if let Some(tab) = self.tabs.get(self.cur).filter(|tab| self.is_settings_tab(tab.id)) {
+            let current = tab.id;
+            if self.split.as_ref().is_some_and(|split| {
+                !split.tabs.iter().all(|id| self.tabs.iter().any(|tab| tab.id == *id))
+            }) {
+                self.split = None;
+            }
+            if let Some(split) = self.visible_split_mut() {
+                split.active = usize::from(current == split.tabs[1]);
+            }
+            return;
+        }
         if self.tabs.is_empty() {
             self.split = None;
             self.apply_pane_geometry(Default::default());
@@ -132,7 +145,7 @@ impl App {
     }
 
     pub(crate) fn activate_split_pane(&mut self, pane: usize, ctx: &Context) {
-        let Some(split) = &mut self.split else { return };
+        let Some(split) = self.visible_split() else { return };
         let Some(index) = self.tabs.iter().position(|tab| tab.id == split.tabs[pane]) else {
             return;
         };
@@ -142,7 +155,7 @@ impl App {
             self.click_count = 0;
             self.cancel_composition();
         }
-        let split = self.split.as_mut().expect("active split");
+        let split = self.visible_split_mut().expect("active split");
         split.active = pane;
         let geometry = split.panes[pane];
         self.apply_pane_geometry(geometry);
@@ -151,7 +164,7 @@ impl App {
     }
 
     pub(super) fn activate_pane_at(&mut self, pos: Pos2, ctx: &Context) {
-        if let Some(split) = &self.split {
+        if let Some(split) = self.visible_split() {
             if let Some(pane) = split
                 .panes
                 .iter()
@@ -170,18 +183,19 @@ impl App {
         delta: egui::Vec2,
         unit: egui::MouseWheelUnit,
     ) -> bool {
-        let Some(split) = &self.split else {
+        let Some(split) = self.visible_split() else {
             return false;
         };
         let inactive = 1 - split.active;
         let pane = split.panes[inactive];
+        let id = split.tabs[inactive];
         if !pane.text.contains(pos) && !pane.minimap.contains(pos) {
             return false;
         }
         let Some(tab) = self
             .tabs
             .iter_mut()
-            .find(|tab| tab.id == split.tabs[inactive])
+            .find(|tab| tab.id == id)
         else {
             return false;
         };

@@ -360,19 +360,38 @@ impl Tab {
 }
 
 impl App {
+    pub(crate) fn visible_tabs(&self) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
+        let defaults = self.settings_tab_ids().map(|ids| ids[0]);
+        self.tabs.iter().enumerate().filter(move |(_, tab)| Some(tab.id) != defaults)
+    }
+
+    pub(crate) fn active_tab_id(&self) -> Option<u64> {
+        let id = self.tabs.get(self.cur)?.id;
+        Some(self.settings_tab_ids().filter(|ids| ids.contains(&id)).map_or(id, |ids| ids[1]))
+    }
+
+    pub(crate) fn select_tab(&mut self, id: u64, ctx: &egui::Context) {
+        let id = self.settings_tab_ids().filter(|ids| ids[1] == id)
+            .and_then(|ids| self.settings_pane_tab().map(|pane| ids[pane]))
+            .unwrap_or(id);
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else { return };
+        self.cur = index;
+        self.focus_editor(ctx);
+        self.sync_split();
+        self.layout_dirty = true;
+    }
+
     pub(crate) fn move_tab(&mut self, dir: i32) {
-        let n = self.tabs.len();
-        if n < 2 {
-            return;
-        }
-        let from = self.cur;
+        let Some(id) = self.active_tab_id() else { return };
+        let indices: Vec<_> = self.visible_tabs().collect();
+        let Some(from) = indices.iter().position(|(_, tab)| tab.id == id) else { return };
         let to = if dir < 0 {
             from.saturating_sub(1)
         } else {
-            (from + 1).min(n - 1)
+            (from + 1).min(indices.len() - 1)
         };
         if to != from {
-            self.reorder_tab(self.tabs[from].id, to);
+            self.reorder_tab(id, indices[to].0);
         }
     }
 
@@ -380,12 +399,13 @@ impl App {
         let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
+        let current = self.tabs[self.cur].id;
         let target = target.min(self.tabs.len() - 1);
         if from != target {
             let tab = self.tabs.remove(from);
             self.tabs.insert(target, tab);
         }
-        self.cur = target;
+        self.cur = self.tabs.iter().position(|tab| tab.id == current).unwrap();
         self.sync_split();
         self.layout_dirty = true;
     }

@@ -49,7 +49,9 @@ See the [macOS packaging and version guide](packaging/macos/README.md).
 ## Preferences
 
 Open **axtext → Settings…** on macOS or **File → Settings…** on Windows and
-Linux. Browse categories or search by label or JSON key. **Reset** removes a
+Linux. Settings opens at the end of the document tabs. Switch tabs to resume
+editing and return to the same settings draft. Browse categories or search by
+label or JSON key. **Reset** removes a
 user override and displays the inherited value. **Compare JSON** shows the
 read-only defaults beside the editable user draft. Paste JSON or JSONC into
 the user pane or copy it out directly. Both views share the same draft.
@@ -131,7 +133,7 @@ one window. Click a pane or use **Focus Other Pane** to switch. Selecting or
 opening a tab updates the focused pane, and you can drag the divider to
 resize the panes. **Close Split** returns to one pane and keeps the tabs open.
 The top tab bar identifies the focused document in both split directions.
-Settings opens the same editor with a left and right pane.
+The Settings tab has its own left and right panes in JSON view.
 
 ## Files and recovery
 

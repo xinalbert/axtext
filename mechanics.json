@@ -424,9 +424,9 @@
   {
    "name": "settings editor",
    "group": "behavior",
-   "value": {"initial_view": "form", "views": ["form", "json"], "save": "explicit, with a modal result", "close": "confirm unsaved changes"},
+   "value": {"initial_view": "form", "placement": "one tab appended after the document tabs", "views": ["form", "json"], "save": "explicit, with a modal result", "close": "confirm unsaved changes"},
    "source": "data/Preferences.ui.json, src/prefs/form.rs and src/ui/settings_page.rs",
-   "notes": "Categories, labels and dropdown choices come from the UI rules. By default control types follow the bundled preferences. The form and JSON view share a user draft. Reset removes its override and displays the inherited value."
+   "notes": "Categories, labels and dropdown choices come from the UI rules. By default control types follow the bundled preferences. The form and JSON view share a user draft. Switching tabs preserves the draft and the document split. Reset removes its override and displays the inherited value."
   },
   {
    "name": "highlight line color",

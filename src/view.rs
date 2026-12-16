@@ -60,15 +60,18 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
         menu_bar(app, ui, &ctx);
         tabs::tab_bar(app, ui, &ctx);
     }
-    if app.settings_open() {
+    app.sync_split();
+    if app.settings_active() {
         app.draw_settings_toolbar(ui);
     } else {
         status::status_bar(app, ui, &ctx);
         activity::show(app, ui, &ctx);
         sidebar::show(app, ui, &ctx);
     }
-    panels::bottom_panel(app, ui, &ctx);
-    panels::prompt_line(app, ui, &ctx);
+    if !app.settings_form_open() {
+        panels::bottom_panel(app, ui, &ctx);
+        panels::prompt_line(app, ui, &ctx);
+    }
     editor::editor(app, ui, &ctx);
     palette::overlay(app, &ctx);
     file_dialog::file_dialog(app, &ctx);
@@ -106,8 +109,9 @@ fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, comman
         }
         let enabled = if let Cmd::FileAction(action) = cmd {
             app.file_action_enabled(*action)
-        } else if app.settings_open() {
-            cmd.available_in_settings()
+        } else if app.settings_active() {
+            cmd.available_in_settings_form()
+                || (!app.settings_form_open() && cmd.available_in_settings())
         } else {
             (!cmd.requires_document() || !app.tabs.is_empty())
                 && (!cmd.edits_document() || !app.tabs.get(app.cur).is_some_and(Tab::is_read_only))
