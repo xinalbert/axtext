@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "axtext"
-version = "2026.12.8"
+version = "2026.12.16"
 dependencies = [
  "axeguiponent",
  "editorconfig-core",
