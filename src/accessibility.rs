@@ -1,4 +1,4 @@
-use crate::buffer::{byte_at_col, DocumentVersion, Pt, Region};
+use crate::buffer::{DocumentVersion, Pt, Region};
 use crate::ui::{edit_id, Tab};
 use egui::accesskit::{Action, NodeId, Role, TextDirection, TextPosition, TextSelection};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -42,13 +42,11 @@ impl DocumentText {
                 continue;
             };
             let visible = tab.doc.visible_columns(line);
-            let text = tab.buf.line_text(line);
+            let (_, text) = tab.buf.lines()[line].slice(visible.start, visible.len());
             let origin = origin + Vec2::new(visible.start as f32 * advance, tab.doc.y_of(line));
             let mut rendered = 0;
             let mut column = visible.start;
-            let start_byte = byte_at_col(text, visible.start);
-            let end_byte = start_byte + byte_at_col(&text[start_byte..], visible.len());
-            let mut graphemes = text[start_byte..end_byte]
+            let mut graphemes = text
                 .graphemes(true)
                 .flat_map(|grapheme| {
                     // The platform length array stores bytes per character in u8.

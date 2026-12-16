@@ -99,7 +99,7 @@ impl Tab {
     }
 
     pub fn grammar_scope<'a>(&'a self, catalog: &'a crate::grammars::Catalog) -> Option<&'a str> {
-        catalog.scope(&self.syntax, self.buf.path.as_deref(), self.buf.line_text(0))
+        catalog.scope(&self.syntax, self.buf.path.as_deref(), &self.buf.first_line_probe())
     }
 
     pub(crate) fn sync_editing_language(&mut self, catalog: &crate::grammars::Catalog) {

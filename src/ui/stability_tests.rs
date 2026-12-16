@@ -373,3 +373,52 @@ fn open_error_dialog_keeps_the_current_panel_and_retries_the_failed_path() {
     assert!(!startup.file_modal_visible());
     assert!(startup.buf().unwrap().is_empty_file());
 }
+
+#[test]
+fn wide_row_view_and_edits_keep_chunks() {
+    exercise_wide_row(1, 3);
+}
+
+#[test]
+#[ignore = "release layout and input timing for very wide rows"]
+fn wide_row_performance() {
+    for size in [16, 100] {
+        exercise_wide_row(size, 40);
+    }
+}
+
+fn exercise_wide_row(mib: usize, count: usize) {
+    let ctx = egui::Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::from_text(&"x".repeat(mib << 20), &app.settings));
+    for mode in ["static", "scroll", "insert"] {
+        let mut times = Vec::new();
+        for i in 0..count {
+            let start = Instant::now();
+            match mode {
+                "scroll" => app.tabs[0].buf.scroll_x = i as f32 * 120.0,
+                "insert" => app.apply_intents(&[Intent::Insert("a".into())]),
+                _ => {}
+            }
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    if mode == "static" && i == 0 {
+                        app.measure(&ctx);
+                    }
+                    app.process_input(&ctx);
+                    view::paint(&mut app, ui);
+                },
+            )
+            .drop_without_applying_deltas();
+            times.push(start.elapsed());
+            assert!(app.tabs[0].buf.lines()[0].is_chunked_without_copy(), "{mode}");
+        }
+        times.sort_unstable();
+        eprintln!("{mib} MiB {mode} median {:?}", times[count / 2]);
+    }
+    assert_eq!(app.tabs[0].buf.line_len(0), (mib << 20) + count);
+}

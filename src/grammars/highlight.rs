@@ -14,7 +14,7 @@ pub struct Span {
 }
 
 struct LineState {
-    text: Weak<str>,
+    text: Option<Weak<str>>,
     end: StateStack,
 }
 
@@ -39,7 +39,11 @@ impl Highlight {
             .states
             .iter()
             .zip(buffer.lines())
-            .take_while(|(cached, text)| std::ptr::addr_eq(cached.text.as_ptr(), Arc::as_ptr(text)))
+            .take_while(|(cached, text)| {
+                cached.text.as_ref().zip(text.flat()).is_some_and(|(old, row)| {
+                    std::ptr::eq(old.as_ptr(), Arc::as_ptr(row))
+                })
+            })
             .count();
         self.states.truncate(unchanged);
     }
@@ -94,10 +98,19 @@ impl Highlight {
             &self.states[line - 1].end
         };
         let text = &buffer.lines()[line];
-        let result = self.session.tokenize_line(text, before, line == 0, options);
+        // One byte past the limit is enough to trigger the tokenizer's
+        // overlong-line handling, even for an offscreen chunked row.
+        let probe;
+        let source = if let Some(limit) = options.max_line_length.filter(|&n| text.len() > n) {
+            probe = text.slice(0, limit + 1).1;
+            probe.as_ref()
+        } else {
+            &**text
+        };
+        let result = self.session.tokenize_line(source, before, line == 0, options);
         if line == self.states.len() {
             self.states.push(LineState {
-                text: Arc::downgrade(text),
+                text: text.flat().map(Arc::downgrade),
                 end: result.state,
             });
         }

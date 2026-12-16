@@ -118,7 +118,13 @@ pub(super) fn show(
 ) {
     let columns = tab.doc.visible_columns(line);
     for marker in markers(
-        tab.buf.line_text(line),
+        if settings.draw_white_space == WhitespaceMode::None
+            && !settings.invisible_character_visibility.shows_whitespace()
+        {
+            ""
+        } else {
+            tab.buf.line_text(line)
+        },
         columns.clone(),
         line,
         &geo.regions,

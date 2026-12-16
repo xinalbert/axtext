@@ -1,10 +1,9 @@
 //! Bridge between buffer state, file formats, and disk I/O.
 
-use super::{Buffer, Lines};
+use super::{Buffer, Lines, Row};
 use crate::file_io::{self, Encoding, FileStamp, Format, LineEnding};
 use crate::prefs::Settings;
 use crate::syntax::Lang;
-use std::sync::Arc;
 
 const BACKGROUND_SAVE_BYTES: usize = 8 << 20;
 const BACKGROUND_SAVE_LINES: usize = 100_000;
@@ -46,17 +45,30 @@ impl Buffer {
         requested: Option<Encoding>,
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> std::io::Result<Self> {
-        let (bytes, stamp, read_only) = if let Some(cancel) = cancel {
-            file_io::read_file_cancellable(path, cancel)?
-        } else {
-            file_io::read_file(path)?
-        };
         let rules = crate::editorconfig::Rules::for_path(path);
         let fallback = rules
             .encoding
             .unwrap_or_else(|| Encoding::from_setting(&settings.fallback_encoding));
-        let (text, encoding, bom) = file_io::decode(&bytes, requested, fallback)?;
-        let mut b = Buffer::from_text(&text, settings);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = cancel.unwrap_or(&stop);
+        let streamed = if requested.is_none() {
+            let mut rows = super::ParsedRows::default();
+            file_io::read_utf8_blocks(path, stop, super::FAST_LAYOUT_BYTES as u64, |text, last| {
+                rows.push_block(text, last);
+            })?
+            .map(|(stamp, read_only, size)| {
+                (Self::from_rows(rows, size, settings), Encoding::Utf8, false, stamp, read_only)
+            })
+        } else {
+            None
+        };
+        let (mut b, encoding, bom, stamp, read_only) = if let Some(result) = streamed {
+            result
+        } else {
+            let (bytes, stamp, read_only) = file_io::read_file_cancellable(path, stop)?;
+            let (text, encoding, bom) = file_io::decode(&bytes, requested, fallback)?;
+            (Self::from_text(&text, settings), encoding, bom, stamp, read_only)
+        };
         if let Some(cancel) = cancel {
             file_io::check_cancel(cancel)?;
         }
@@ -251,14 +263,14 @@ impl Buffer {
                 if trimmed.len() != line.len() {
                     changed
                         .get_or_insert_with(|| self.lines.clone())
-                        .set(index, Arc::from(trimmed));
+                        .set(index, Row::from(trimmed));
                 }
             }
         }
         if options.append_newline(&self.lines) {
             changed
                 .get_or_insert_with(|| self.lines.clone())
-                .push_back(Arc::from(""));
+                .push_back(Row::from(""));
             if let Some(endings) = &mut format.mixed_endings {
                 endings.push_back(format.ending);
             }
@@ -359,7 +371,7 @@ impl TextOptions {
             && (lines.len() == 1
                 || lines
                     .back()
-                    .is_some_and(|line| !self.trimmed(line).is_empty()))
+                    .is_some_and(|line| if self.trim { !self.trimmed(line).is_empty() } else { !line.is_empty() }))
     }
 }
 
@@ -384,7 +396,7 @@ fn text_parts<'a>(
                     .map_or(format.ending, |endings| endings[index - 1])
                     .text()
             };
-            [separator, options.trimmed(line)]
+            std::iter::once(separator).chain(line.parts(options.trim))
         })
         .chain(final_ending)
 }

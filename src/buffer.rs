@@ -13,13 +13,15 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod line_anchors;
 mod persistence;
+mod row;
+pub use row::Row;
 #[cfg(test)]
 mod tests;
 mod typing;
 
 pub use persistence::SaveResult;
 
-pub type Lines = imbl::Vector<Arc<str>>;
+pub type Lines = imbl::Vector<Row>;
 
 pub const TRANSACTION_GROUP_MS: f64 = 350.0; // estimated: the original groups undo by an idle timeout
 pub const UNDO_LIMIT: usize = 500;
@@ -159,7 +161,7 @@ impl Buffer {
     }
 
     pub fn untitled(settings: &Settings) -> Self {
-        let mut b = Self::with_lines(std::iter::once(Arc::from("")).collect());
+        let mut b = Self::with_lines(std::iter::once(Row::from("")).collect());
         b.apply_settings(settings);
         b.format.ending = LineEnding::from_setting(&settings.default_line_ending);
         b.format.encoding = Encoding::from_setting(&settings.fallback_encoding);
@@ -168,7 +170,13 @@ impl Buffer {
     }
 
     pub fn from_text(text: &str, settings: &Settings) -> Self {
-        let (lines, endings) = split_lines(text);
+        let mut rows = ParsedRows::default();
+        rows.push_block(text, true);
+        Self::from_rows(rows, text.len(), settings)
+    }
+
+    fn from_rows(rows: ParsedRows, bytes: usize, settings: &Settings) -> Self {
+        let ParsedRows { lines, endings, .. } = rows;
         let first = endings
             .first()
             .copied()
@@ -177,12 +185,12 @@ impl Buffer {
             .iter()
             .any(|end| *end != first)
             .then(|| endings.into_iter().collect());
-        let fast_layout = text.len() >= FAST_LAYOUT_BYTES
+        let fast_layout = bytes >= FAST_LAYOUT_BYTES
             || lines.len() > FAST_LAYOUT_LINES
             || lines.iter().any(|line| line.len() > FAST_LAYOUT_LINE_BYTES);
         let mut b = Self::with_lines(lines);
         b.fast_layout = fast_layout;
-        b.estimated_bytes = text.len();
+        b.estimated_bytes = bytes;
         b.format.ending = first;
         b.format.mixed_endings = mixed_endings;
         b.apply_settings(settings);
@@ -200,8 +208,8 @@ impl Buffer {
     pub fn detect_indent(&mut self) {
         let mut best: std::collections::BTreeMap<usize, usize> = Default::default(); // width -> count
         for l in self.lines.iter().take(200) {
-            let w = l.len() - l.trim_start_matches(' ').len();
-            if l.trim_start_matches(' ').starts_with('\t') {
+            let (w, tab) = l.indentation();
+            if tab {
                 self.translate_tabs_to_spaces = false;
                 self.tab_size = 4;
                 self.indent_size = 4;
@@ -225,7 +233,7 @@ impl Buffer {
     // ---------------------------------------------------------------- text ---
 
     pub fn line_text(&self, line: usize) -> &str {
-        self.lines.get(line).map_or("", Arc::as_ref)
+        self.lines.get(line).map_or("", |row| &**row)
     }
 
     /// All lines of the buffer.
@@ -256,7 +264,12 @@ impl Buffer {
     }
 
     pub fn line_len(&self, line: usize) -> usize {
-        self.line_text(line).chars().count()
+        self.lines.get(line).map_or(0, Row::char_count)
+    }
+
+    // The grammar registry probes at most the first 1024 bytes.
+    pub fn first_line_probe(&self) -> std::borrow::Cow<'_, str> {
+        self.lines[0].slice(0, 1024).1
     }
 
     pub fn clamp(&self, p: Pt) -> Pt {
@@ -265,8 +278,7 @@ impl Buffer {
     }
 
     pub fn char_at(&self, p: Pt) -> Option<char> {
-        let line = self.line_text(p.line);
-        line.chars().nth(p.col)
+        self.lines.get(p.line)?.slice(p.col, 1).1.chars().next()
     }
 
     pub fn word_at(&self, point: Pt) -> Option<Range<Pt>> {
@@ -312,20 +324,14 @@ impl Buffer {
     }
 
     fn append_range(&self, range: Range<Pt>, text: &mut String) {
-        let first = self.line_text(range.start.line);
-        let start = byte_at_col(first, range.start.col);
-        if range.start.line == range.end.line {
-            text.push_str(&first[start..byte_at_col(first, range.end.col)]);
-            return;
+        for line in range.start.line..=range.end.line {
+            if line != range.start.line {
+                text.push('\n');
+            }
+            let start = if line == range.start.line { range.start.col } else { 0 };
+            let end = if line == range.end.line { range.end.col } else { usize::MAX };
+            self.lines[line].append_to(start..end, text);
         }
-        text.push_str(&first[start..]);
-        text.push('\n');
-        for line in range.start.line + 1..range.end.line {
-            text.push_str(&self.lines[line]);
-            text.push('\n');
-        }
-        let last = self.line_text(range.end.line);
-        text.push_str(&last[..byte_at_col(last, range.end.col)]);
     }
 
     fn text_in(&self, range: Range<Pt>) -> String {
@@ -335,16 +341,16 @@ impl Buffer {
     }
 
     fn range_bytes(&self, range: Range<Pt>) -> usize {
-        let first = self.line_text(range.start.line);
-        let start = byte_at_col(first, range.start.col);
+        let first = &self.lines[range.start.line];
+        let start = first.byte_at(range.start.col);
         if range.start.line == range.end.line {
-            return byte_at_col(first, range.end.col) - start;
+            return first.byte_at(range.end.col) - start;
         }
         let middle: usize = (range.start.line + 1..range.end.line)
             .map(|line| self.lines[line].len())
             .sum();
         first.len() - start + range.end.line - range.start.line + middle
-            + byte_at_col(self.line_text(range.end.line), range.end.col)
+            + self.lines[range.end.line].byte_at(range.end.col)
     }
 
     /// Count selected Unicode scalar values, including one character per line break.
@@ -587,7 +593,7 @@ impl Buffer {
         }
     }
 
-    fn remove_line(&mut self, line: usize, separator: usize) -> Arc<str> {
+    fn remove_line(&mut self, line: usize, separator: usize) -> Row {
         if let Some(endings) = &mut self.format.mixed_endings {
             endings.remove(separator);
         }
@@ -597,7 +603,7 @@ impl Buffer {
         removed
     }
 
-    fn set_line(&mut self, index: usize, text: Arc<str>) {
+    fn set_line(&mut self, index: usize, text: Row) {
         let len = text.len();
         let old = self.lines.set(index, text);
         self.update_size(old.len(), len, len);
@@ -612,7 +618,7 @@ impl Buffer {
         self.fast_layout |= self.large_document() || longest_added > FAST_LAYOUT_LINE_BYTES;
     }
 
-    fn splice_lines(&mut self, range: Range<usize>, lines: impl IntoIterator<Item = Arc<str>>) {
+    fn splice_lines(&mut self, range: Range<usize>, lines: impl IntoIterator<Item = Row>) {
         let tail = self.lines.split_off(range.end);
         let removed = self.lines.split_off(range.start);
         let removed_bytes = removed.iter().map(|line| line.len() + 1).sum();
@@ -634,30 +640,30 @@ impl Buffer {
         if pieces.len() - 1 != r.end.line - r.start.line {
             self.splice_endings(r.start.line..r.end.line, pieces.len() - 1);
         }
-        let start = self.line_text(r.start.line);
-        let end = self.line_text(r.end.line);
-        let head = &start[..byte_at_col(start, r.start.col)];
-        let tail = &end[byte_at_col(end, r.end.col)..];
-        if pieces.len() == 1 {
-            let mut line = String::with_capacity(head.len() + pieces[0].len() + tail.len());
-            line.push_str(head);
-            line.push_str(pieces[0]);
-            line.push_str(tail);
-            if r.start.line == r.end.line {
-                self.set_line(r.start.line, Arc::from(line));
-            } else {
-                self.splice_lines(r.start.line..r.end.line + 1, [Arc::from(line)]);
+        if pieces.len() == 1 && r.start.line == r.end.line {
+            if let Some(row) = self.lines[r.start.line].edit(r.start.col..r.end.col, with) {
+                self.set_line(r.start.line, row);
+                return Pt::new(r.start.line, r.start.col + with.chars().count());
             }
-            Pt::new(r.start.line, r.start.col + with.chars().count())
+        }
+        let head = Some((&self.lines[r.start.line], r.start.col));
+        let tail = Some((&self.lines[r.end.line], r.end.col));
+        if pieces.len() == 1 {
+            let inserted = with.chars().count();
+            let line = Row::join(head, with, tail);
+            if r.start.line == r.end.line {
+                self.set_line(r.start.line, line);
+            } else {
+                self.splice_lines(r.start.line..r.end.line + 1, [line]);
+            }
+            Pt::new(r.start.line, r.start.col + inserted)
         } else {
             let mut new_lines = Vec::with_capacity(pieces.len());
-            let first = format!("{head}{}", pieces[0]);
-            new_lines.push(Arc::from(first));
+            new_lines.push(Row::join(head, pieces[0], None));
             for p in &pieces[1..pieces.len() - 1] {
-                new_lines.push(Arc::from(*p));
+                new_lines.push(Row::from(*p));
             }
-            let last = format!("{}{tail}", pieces[pieces.len() - 1]);
-            new_lines.push(Arc::from(last));
+            new_lines.push(Row::join(None, pieces[pieces.len() - 1], tail));
             self.splice_lines(r.start.line..r.end.line + 1, new_lines);
             Pt::new(
                 r.start.line + pieces.len() - 1,
@@ -735,7 +741,7 @@ impl Buffer {
         self.version = s.version;
         self.dirty = self.version != self.saved_version;
         if self.lines.is_empty() {
-            self.lines.push_back(Arc::from(""));
+            self.lines.push_back(Row::from(""));
         }
         let clamped: Vec<(Pt, Pt)> = self
             .regions
@@ -892,7 +898,6 @@ impl Buffer {
     }
 
     pub fn step_grapheme(&self, point: Pt, forward: bool) -> Pt {
-        let text = self.line_text(point.line);
         if forward && point.col == self.line_len(point.line) {
             return if point.line + 1 < self.lines.len() {
                 Pt::new(point.line + 1, 0)
@@ -907,7 +912,7 @@ impl Buffer {
                 point
             };
         }
-        if text.is_ascii() {
+        if self.lines[point.line].len() == self.line_len(point.line) {
             return Pt::new(
                 point.line,
                 if forward {
@@ -917,6 +922,11 @@ impl Buffer {
                 },
             );
         }
+        if self.lines[point.line].flat().is_none() {
+            let col = self.lines[point.line].grapheme(point.col, forward, false);
+            return Pt::new(point.line, col);
+        }
+        let text = self.line_text(point.line);
         let byte = byte_at_col(text, point.col);
         let mut cursor = unicode_segmentation::GraphemeCursor::new(byte, text.len(), true);
         let boundary = if forward {
@@ -934,10 +944,15 @@ impl Buffer {
 
     pub fn snap_grapheme(&self, point: Pt) -> Pt {
         let point = self.clamp(point);
-        let text = self.line_text(point.line);
-        if text.is_ascii() || point.col == 0 || point.col == self.line_len(point.line) {
+        let len = self.line_len(point.line);
+        if point.col == 0 || point.col == len || len == self.lines[point.line].len() {
             return point;
         }
+        if self.lines[point.line].flat().is_none() {
+            let col = self.lines[point.line].grapheme(point.col, false, true);
+            return Pt::new(point.line, col);
+        }
+        let text = self.line_text(point.line);
         let byte = byte_at_col(text, point.col);
         let mut cursor = unicode_segmentation::GraphemeCursor::new(byte, text.len(), true);
         if cursor.is_boundary(text, 0).ok() == Some(false) {
@@ -997,7 +1012,7 @@ impl Buffer {
         lines.sort_unstable();
         for &l in lines.iter().rev() {
             if self.lines.len() == 1 {
-                self.set_line(0, Arc::from(""));
+                self.set_line(0, Row::from(""));
             } else {
                 self.remove_line(l, l.min(self.lines.len() - 2));
             }
@@ -1059,7 +1074,7 @@ impl Buffer {
                 && !self.line_text(l).ends_with(' ')
                 && !self.line_text(l).chars().last().map(|c| matches!(c, '-' | '(' | ',' | '[')).unwrap_or(true);
             let sep = if need_space { " " } else { "" };
-            self.set_line(l, Arc::from(format!("{}{sep}{add}", self.lines[l])));
+            self.set_line(l, Row::from(format!("{}{sep}{add}", self.lines[l])));
             moved.push((l, -1));
             let _ = cur_len;
         }
@@ -1208,7 +1223,7 @@ impl Buffer {
                     .unwrap_or(t);
                 self.set_line(
                     l,
-                    Arc::from(format!("{}{rest}", &text[..text.len() - t.len()])),
+                    Row::from(format!("{}{rest}", &text[..text.len() - t.len()])),
                 );
             } else if t_is_blank(&text) {
                 // leave blank lines alone
@@ -1216,7 +1231,7 @@ impl Buffer {
                 let indent_len = text.len() - text.trim_start().len();
                 self.set_line(
                     l,
-                    Arc::from(format!(
+                    Row::from(format!(
                         "{}{} {}",
                         &text[..indent_len],
                         marker,
@@ -1442,30 +1457,47 @@ pub(crate) fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(normalized)
 }
 
-fn split_lines<'a>(text: &'a str) -> (Lines, Vec<LineEnding>) {
-    let mut lines = Lines::new();
-    let mut endings = Vec::new();
-    // Reuse common short rows such as braces, blank lines and repeated data
-    // markers. Bound the table so unique source lines cannot grow it indefinitely.
-    let mut shared = std::collections::HashMap::<&str, Arc<str>>::new();
-    let mut line_text = |text: &'a str| -> Arc<str> {
-        if text.len() <= 64 {
-            if let Some(line) = shared.get(text) {
-                return line.clone();
+#[derive(Default)]
+struct ParsedRows {
+    partial: Option<ropey::RopeBuilder>,
+    lines: Lines,
+    endings: Vec<LineEnding>,
+    shared: std::collections::HashSet<Arc<str>>,
+}
+
+impl ParsedRows {
+    // A row spanning blocks is built directly in persistent chunks.
+    fn push_block(&mut self, text: &str, last: bool) {
+        for (line, ending) in line_parts(text) {
+            if let Some(ending) = ending {
+                self.endings.push(ending);
+            } else if !last {
+                if !line.is_empty() {
+                    self.partial.get_or_insert_with(ropey::RopeBuilder::new).append(line);
+                }
+                break;
             }
-            if shared.len() < 512 {
-                let line: Arc<str> = Arc::from(text);
-                shared.insert(text, line.clone());
-                return line;
-            }
-        }
-        Arc::from(text)
-    };
-    for (line, ending) in line_parts(text) {
-        lines.push_back(line_text(line));
-        if let Some(ending) = ending {
-            endings.push(ending);
+            let row = if let Some(mut builder) = self.partial.take() {
+                builder.append(line);
+                Row::from_edit(builder.finish())
+            } else if line.len() <= 64 {
+                if let Some(row) = self.shared.get(line) {
+                    Row::Flat(row.clone())
+                } else {
+                    let row: Arc<str> = Arc::from(line);
+                    if self.shared.len() < 512 {
+                        self.shared.insert(row.clone());
+                    }
+                    Row::Flat(row)
+                }
+            } else {
+                // Share runs without hashing arbitrary large lines.
+                match self.lines.back() {
+                    Some(prev) if prev.matches(line) => prev.clone(),
+                    _ => Row::from(line),
+                }
+            };
+            self.lines.push_back(row);
         }
     }
-    (lines, endings)
 }

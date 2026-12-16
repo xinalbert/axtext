@@ -274,7 +274,7 @@ impl Doc {
                 old.revision = revision;
                 if self.key.as_ref() == Some(&old) {
                     self.extra_rows.retain(|line, height| {
-                        buf.lines().get(*line).is_some_and(|text| {
+                        buf.lines().get(*line).and_then(|row| row.flat()).is_some_and(|text| {
                             std::ptr::addr_eq(height.text.as_ptr(), Arc::as_ptr(text))
                                 && height.text.strong_count() > 0
                         })
@@ -301,7 +301,7 @@ impl Doc {
         }
         let highlight_started = Instant::now();
         for line in visible {
-            let text = buf.line_text(line);
+            let text = &buf.lines()[line];
             let long = text.len() > MAX_GLYPHS;
             let clip = long && !wrap;
             let column = if clip {
@@ -318,12 +318,8 @@ impl Doc {
             {
                 continue;
             }
-            let bytes = if long {
-                line_slice_bytes(text, column, MAX_GLYPHS)
-            } else {
-                0..text.len()
-            };
-            let display = &text[bytes.clone()];
+            let (bytes, slice) = text.slice(column, MAX_GLYPHS);
+            let display = slice.as_ref();
             let len = display.chars().count();
             let spans = self.highlight
                 .as_mut()
@@ -353,7 +349,7 @@ impl Doc {
             }
             let extra = galley.rows.len().saturating_sub(1);
             if extra > 0 {
-                let text = Arc::downgrade(&buf.lines()[line]);
+                let text = Arc::downgrade(text.flat().expect("only short lines wrap"));
                 let previous = self
                     .extra_rows
                     .insert(line, WrapHeight { rows: extra, text });
@@ -421,19 +417,6 @@ impl Doc {
         };
         cell.buffer_column(rendered)
     }
-}
-
-fn line_slice_bytes(text: &str, start: usize, count: usize) -> Range<usize> {
-    let end = start.saturating_add(count).min(text.len());
-    if text.as_bytes()[..end].is_ascii() {
-        return start.min(end)..end;
-    }
-    let mut indices = text.char_indices();
-    let first = indices.nth(start).map_or(text.len(), |(byte, _)| byte);
-    let last = indices
-        .nth(count.saturating_sub(1))
-        .map_or(text.len(), |(byte, _)| byte);
-    first..last
 }
 
 /// Monospace advance width at this font size.

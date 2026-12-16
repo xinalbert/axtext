@@ -238,7 +238,7 @@ fn editor_pane(
     let grammar_scope = app.grammars.scope(
         &tab.syntax,
         tab.buf.path.as_deref(),
-        tab.buf.line_text(0),
+        &tab.buf.first_line_probe(),
     );
     let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
     let gutter = gutter_width(glyph_w, tab.buf.lines().len());

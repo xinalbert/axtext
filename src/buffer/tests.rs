@@ -50,12 +50,12 @@ fn remove_bidi_controls_respects_nonempty_selections() {
 #[test]
 fn shared_rows_remain_independent_during_edit_and_undo() {
     let mut buffer = buf("{\n}\n{\n}\n");
-    assert!(Arc::ptr_eq(&buffer.lines[0], &buffer.lines[2]));
+    assert!(super::Row::ptr_eq(&buffer.lines[0], &buffer.lines[2]));
     buffer.insert("x", 1.0);
     assert_eq!(buffer.line_text(0), "x{");
     assert_eq!(buffer.line_text(2), "{");
     buffer.undo(2.0);
-    assert!(Arc::ptr_eq(&buffer.lines[0], &buffer.lines[2]));
+    assert!(super::Row::ptr_eq(&buffer.lines[0], &buffer.lines[2]));
 }
 
 #[test]
@@ -319,7 +319,7 @@ fn streaming_save_keeps_mixed_endings_and_updates_only_changed_rows() {
     let before = buffer.as_text(&Settings::default());
     buffer.set_encoding(Encoding::Gb18030, 0.0);
     buffer.write_to(&path, &settings, None, 1.0).unwrap();
-    assert!(Arc::ptr_eq(&original, &buffer.lines()[0]));
+    assert!(super::Row::ptr_eq(&original, &buffer.lines()[0]));
     let reloaded = Buffer::open(&path, &settings, Some(Encoding::Gb18030)).unwrap();
     assert_eq!(buffer.lines(), reloaded.lines());
     assert_eq!(
@@ -496,4 +496,104 @@ fn wrap_positions_monotonic() {
     assert_eq!(b.line_len(0), 2000);
     let _ = paint::new_doc();
     let _ = theme::TAB_BAR_H;
+}
+
+#[test]
+fn shared_wide_rows_track_unicode_lengths_across_edits_and_history() {
+    let row = "x".repeat(FAST_LAYOUT_LINE_BYTES + 10);
+    let mut b = buf(&format!("{row}\n{row}"));
+    assert!(super::Row::ptr_eq(&b.lines[0], &b.lines[1]));
+    let n = row.len();
+    assert_eq!(b.line_len(0), n);
+    b.set_regions(vec![Region::sel(Pt::new(0, n - 2), Pt::new(0, n))]);
+    b.insert_transaction("🙂", 1.0);
+    assert_eq!(b.line_len(0), n - 1);
+    assert!(b.line_text(0).ends_with("x🙂"));
+    assert_eq!(b.line_text(1), row);
+    b.insert_transaction("界\nz", 2.0);
+    assert_eq!(b.line_len(0), n);
+    assert!(b.line_text(0).ends_with("🙂界"));
+    assert_eq!(b.line_text(1), "z");
+    b.undo(3.0);
+    assert_eq!(b.line_len(0), n - 1);
+    b.undo(4.0);
+    assert_eq!(b.line_len(0), n);
+    b.redo(5.0);
+    assert_eq!(b.line_len(0), n - 1);
+}
+
+#[test]
+fn streaming_open_preserves_split_unicode_mixed_endings_and_final_row() {
+    let path = tempfile::NamedTempFile::new().unwrap();
+    let settings = Settings::default();
+    let block = 1 << 20;
+    let mut text = "a\n".repeat(block / 2 - 1);
+    text.push_str("🙂\r\n");
+    text.push_str(&"x".repeat(2 * block - text.len() - 1));
+    text.push_str("\r\n");
+    text.push_str(&("界".repeat(800) + "\n").repeat(3000));
+    assert!(text.len() >= FAST_LAYOUT_BYTES);
+    std::fs::write(path.path(), &text).unwrap();
+    let loaded = Buffer::from_file(path.path(), &settings).unwrap();
+    let expected = Buffer::from_text(&text, &settings);
+    assert_eq!(loaded.lines(), expected.lines());
+    assert_eq!(loaded.format, expected.format);
+    assert_eq!(loaded.estimated_bytes, text.len());
+    assert!(loaded.lines().back().unwrap().is_empty());
+}
+
+#[test]
+fn streaming_keeps_a_huge_line_after_a_short_row() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let text = format!("{}\n{}", "a".repeat(123), "x".repeat(FAST_LAYOUT_BYTES));
+    std::fs::write(file.path(), &text).unwrap();
+    let loaded = Buffer::from_file(file.path(), &Settings::default()).unwrap();
+    assert_eq!(loaded.lines().len(), 2);
+    assert_eq!(loaded.line_len(1), FAST_LAYOUT_BYTES);
+}
+
+#[test]
+fn chunked_unicode_split_join_copy_save_and_undo() {
+    let prefix = "中文🙂".repeat(24_000);
+    let n = prefix.chars().count();
+    let original = prefix.repeat(2);
+    let mut b = buf(&original);
+    b.set_single_caret(Pt::new(0, n));
+    b.insert_transaction("!\n?", 1.0);
+    assert!(b.lines().iter().all(Row::is_chunked_without_copy));
+    assert_eq!(b.lines()[0].slice(n - 1, 2).1, "🙂!");
+    assert_eq!(b.lines()[1].slice(0, 3).1, "?中文");
+    b.set_regions(vec![Region::sel(Pt::new(0, n), Pt::new(1, 1))]);
+    assert_eq!(b.selection_text(), "!\n?");
+    b.insert_transaction("界", 2.0);
+    assert_eq!(b.line_len(0), 2 * n + 1);
+    assert!(b.lines()[0].is_chunked_without_copy());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.txt");
+    b.write_to(&path, &Settings::default(), None, 3.0).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), format!("{prefix}界{prefix}"));
+    b.undo(4.0);
+    b.undo(5.0);
+    assert!(b.lines()[0].is_chunked_without_copy());
+    assert_eq!(b.line_text(0), original);
+    b.redo(6.0);
+    assert_eq!(b.lines().len(), 2);
+}
+
+#[test]
+fn wide_row_grapheme_navigation_and_enter_do_not_flatten() {
+    let mut b = buf(&format!("  {}z", "e\u{301}".repeat(50_000)));
+    for i in (2..5000).step_by(2) {
+        let start = Pt::new(0, i);
+        let end = Pt::new(0, i + 2);
+        assert_eq!(b.step_grapheme(start, true), end);
+        assert_eq!(b.step_grapheme(end, false), start);
+        assert_eq!(b.snap_grapheme(Pt::new(0, i + 1)), start);
+    }
+    let original = b.lines()[0].clone();
+    b.set_single_caret(Pt::new(0, 50_002));
+    b.insert_newline(1.0, false);
+    assert!(original.is_chunked_without_copy());
+    assert_eq!(b.head(), Pt::new(1, 2));
+    assert!(b.lines().iter().all(Row::is_chunked_without_copy));
 }

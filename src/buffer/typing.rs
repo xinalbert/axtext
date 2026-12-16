@@ -390,12 +390,21 @@ impl Buffer {
         for region in self.regions.clone().into_iter().rev() {
             let range = region.range();
             let point = range.start;
-            let line = self.line_text(point.line);
-            let prefix = &line[..byte_at_col(line, point.col)];
-            let indentation = if self.typing.indent {
-                leading(if above { line } else { prefix })
-            } else {
+            let row = &self.lines[point.line];
+            let prefix = if self.fast_layout {
                 ""
+            } else {
+                &row[..row.byte_at(point.col)]
+            };
+            let indentation = if self.typing.indent {
+                let limit = if above { usize::MAX } else { point.col };
+                row.parts(false)
+                    .flat_map(str::chars)
+                    .take(limit)
+                    .take_while(|ch| matches!(ch, ' ' | '\t'))
+                    .collect::<String>()
+            } else {
+                String::new()
             };
             let tokens = if self.typing.indent && !self.fast_layout && self.lang != Lang::Plain {
                 code::line_tokens(self, point.line)
@@ -433,8 +442,11 @@ impl Buffer {
             } else {
                 String::new()
             };
-            let suffix = &self.line_text(range.end.line)
-                [byte_at_col(self.line_text(range.end.line), range.end.col)..];
+            let suffix = if smart && range.is_empty() {
+                &row[row.byte_at(range.end.col)..]
+            } else {
+                ""
+            };
             let close = ends.chars().last().and_then(code::closing);
             let expand = smart
                 && code::cursor_context(self, point) == CursorContext::Code

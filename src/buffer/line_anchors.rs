@@ -1,7 +1,7 @@
 //! Sparse positions for view state that follows logical lines through edits.
 
 use super::{Lines, Pt};
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Anchor {
@@ -49,14 +49,14 @@ impl Anchors {
             };
             if after
                 .get(anchor.line)
-                .is_some_and(|row| Arc::ptr_eq(row, text))
+                .is_some_and(|row| super::Row::ptr_eq(row, text))
             {
                 return true;
             }
             let mut matches = after
                 .iter()
                 .enumerate()
-                .filter(|(_, row)| Arc::ptr_eq(row, text));
+                .filter(|(_, row)| super::Row::ptr_eq(row, text));
             if let (Some((line, _)), None) = (matches.next(), matches.next()) {
                 anchor.line = line;
                 return true;

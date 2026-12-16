@@ -339,15 +339,74 @@ impl FileStamp {
     }
 }
 
-pub fn read_file(path: &Path) -> io::Result<(Vec<u8>, FileStamp, bool)> {
-    read_file_cancellable(path, &AtomicBool::new(false))
-}
-
 pub fn read_file_cancellable(
     path: &Path,
     cancel: &AtomicBool,
 ) -> io::Result<(Vec<u8>, FileStamp, bool)> {
     read_file_up_to(path, cancel, u64::MAX)
+}
+
+/// Feed UTF-8 blocks to a provisional buffer. On None the caller
+/// discards all blocks and retries with the general encoding-aware reader.
+pub(crate) fn read_utf8_blocks(
+    path: &Path,
+    cancel: &AtomicBool,
+    min_bytes: u64,
+    mut consume: impl FnMut(&str, bool),
+) -> io::Result<Option<(FileStamp, bool, usize)>> {
+    check_cancel(cancel)?;
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() < min_bytes {
+        return Ok(None);
+    }
+    let mut file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let stamp = FileStamp::from_metadata(&metadata);
+    let size = usize::try_from(metadata.len()).map_err(io::Error::other)?;
+    let mut block = vec![0; 1 << 20];
+    let mut remaining = size;
+    let mut carry = 0;
+    loop {
+        check_cancel(cancel)?;
+        let read = remaining.min(block.len() - carry);
+        let filled = carry + read;
+        file.read_exact(&mut block[carry..filled])?;
+        if remaining == size && detect_bom(&block[..filled]).is_some() {
+            return Ok(None);
+        }
+        remaining -= read;
+        let end = if remaining == 0 {
+            filled
+        } else if let Some(lf) = block[..filled].iter().rposition(|&b| b == b'\n') {
+            lf + 1
+        } else {
+            // Continue a very wide row without splitting a scalar or CRLF.
+            let mut end = filled;
+            if let Err(err) = std::str::from_utf8(&block[..filled]) {
+                if err.error_len().is_some() {
+                    return Ok(None);
+                }
+                end = err.valid_up_to();
+            }
+            end - usize::from(block[..end].ends_with(b"\r"))
+        };
+        let Ok(text) = std::str::from_utf8(&block[..end]) else {
+            return Ok(None);
+        };
+        consume(text, remaining == 0);
+        if remaining == 0 {
+            break;
+        }
+        block.copy_within(end..filled, 0);
+        carry = filled - end;
+    }
+    if FileStamp::at(path)?.as_ref() != Some(&stamp) {
+        return Err(io::Error::other("file changed while it was being read"));
+    }
+    Ok(Some((stamp, metadata.permissions().readonly(), size)))
 }
 
 pub(crate) fn read_file_up_to(

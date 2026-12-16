@@ -386,7 +386,7 @@ mod tests {
             generation: 2,
             revision: 3,
         };
-        let lines = [Arc::from("unsaved target")].into_iter().collect();
+        let lines = [crate::buffer::Row::from("unsaved target")].into_iter().collect();
         let open = vec![(dirty, version, lines)];
         let regex = Query {
             text: "target".into(),
