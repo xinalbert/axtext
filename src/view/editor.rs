@@ -15,7 +15,7 @@ use egui::{
     StrokeKind, Vec2,
 };
 
-/// A find hit as the two columns it covers on one line.
+/// A document range matched by Find and whether it is the current hit.
 type Hit = (std::ops::Range<Pt>, bool);
 
 const RIGHT_NAV_HIDE_WIDTH: f32 = 360.0;
@@ -590,23 +590,15 @@ fn paint_text(
                 continue;
             }
             let color = if *current { pal.find_staged } else { pal.find_match };
-            let first = if line == range.start.line {
-                range.start.col
+            if range.is_empty() {
+                let column = range.start.col;
+                if (columns.start..=columns.end).contains(&column) {
+                    let marker = paint::caret_rect(galley, bound(column), g.row_h)
+                        .expand2(Vec2::new(1.0, 0.0));
+                    painter.rect_filled(marker.translate(coords), 0.0, color);
+                }
             } else {
-                columns.start
-            };
-            let last = if line == range.end.line {
-                range.end.col
-            } else {
-                columns.end
-            };
-            if range.is_empty() && (columns.start..=columns.end).contains(&first)
-            {
-                let marker =
-                    paint::caret_rect(galley, bound(first), g.row_h).expand2(Vec2::new(1.0, 0.0));
-                painter.rect_filled(marker.translate(coords), 0.0, color);
-            } else {
-                for rect in paint::range_rects(galley, bound(first), bound(last)) {
+                for rect in tab.doc.range_rects_on_line(line, range, g.glyph_w) {
                     painter.rect_filled(rect.translate(coords), 0.0, color);
                 }
             }

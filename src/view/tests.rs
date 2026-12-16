@@ -151,6 +151,54 @@ fn editor_outlines_literal_selection_matches_until_the_selection_clears() {
 }
 
 #[test]
+fn editor_highlights_regex_line_endings_including_empty_lines() {
+    use crate::buffer::Buffer;
+    use crate::cmd::PanelKind;
+    use egui::epaint::Shape;
+
+    let ctx = egui::Context::default();
+    let settings = Settings {
+        show_line_endings: false,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings.clone(), &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::from_text("word\r\n\r\nlast", &settings));
+    app.panel_open = true;
+    app.panel = PanelKind::Find;
+    app.find_regex = true;
+    app.find_text = r"\n".into();
+    app.run_find(&ctx);
+
+    let output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 500.0))),
+            ..Default::default()
+        },
+        |ui| {
+            app.measure(&ctx);
+            super::paint(&mut app, ui);
+        },
+    );
+    let highlights: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Rect(rect) if rect.fill == app.pal.find_match => {
+                Some(rect.rect.intersect(shape.clip_rect))
+            }
+            _ => None,
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    let [line_end, empty_line_end] = highlights.as_slice() else {
+        panic!("expected two visible newline highlights, got {highlights:?}");
+    };
+    assert!(line_end.is_positive() && empty_line_end.is_positive());
+    assert!(line_end.left() > empty_line_end.left());
+    assert!(line_end.top() < empty_line_end.top());
+}
+
+#[test]
 fn held_tab_previews_order_and_scrolls_before_release() {
     let ctx = egui::Context::default();
     let mut app = App::new(Settings::default(), &[], None, None);

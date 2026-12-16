@@ -48,7 +48,8 @@ axtext resolves highlighting scopes from external `.tmLanguage.json` files.
 
 Each text range outlines its adjoining visual rows as one shape. A selected
 line ending adds one glyph advance, including on an empty line. Detached
-regions have separate outlines. Search highlights still use their own fill.
+regions have separate outlines. Search highlights use their own fill and also
+cover one glyph advance for each matched line ending.
 The active theme maps those scopes to the palette above. Automatic syntax
 detection is the default. It checks exact filename, filename pattern, longest
 matching extension, and first line in that order. Each tab can select a grammar

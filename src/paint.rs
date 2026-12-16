@@ -398,8 +398,26 @@ impl Doc {
         self.cells.get(&line).map_or(0..0, |cell| cell.bytes.clone())
     }
 
-    pub fn reaches_line_end(&self, line: usize) -> bool {
-        self.cells.get(&line).is_some_and(|cell| cell.reaches_line_end)
+    /// Visible rectangles for a document range on one logical line.
+    pub fn range_rects_on_line(&self, line: usize, range: &Range<Pt>, glyph_w: f32) -> Vec<Rect> {
+        let Some(cell) = self.cells.get(&line) else {
+            return Vec::new();
+        };
+        let columns = self.visible_columns(line);
+        let first = if line == range.start.line { range.start.col } else { columns.start };
+        let last = if line == range.end.line { range.end.col } else { columns.end };
+        let last = self.galley_column(line, last);
+        let mut rects = range_rects(&cell.galley, self.galley_column(line, first), last);
+        if line < range.end.line && cell.reaches_line_end {
+            let end = caret_rect(&cell.galley, last, 0.0);
+            let right = end.left() + glyph_w;
+            if let Some(rect) = rects.last_mut() {
+                rect.set_right(rect.right().max(right));
+            } else {
+                rects.push(end.with_max_x(right));
+            }
+        }
+        rects
     }
 
     pub fn galley_column(&self, line: usize, column: usize) -> usize {

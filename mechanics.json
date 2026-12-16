@@ -438,7 +438,8 @@
    "name": "find highlight color",
    "group": "colors",
    "value": "#fad67a",
-   "source": "Mariana rule 'Uncovered Find Highlight' var yellow2"
+   "source": "Mariana rule 'Uncovered Find Highlight' var yellow2",
+   "notes": "Each matched line ending fills one glyph advance, including on empty lines. Geometry is shared with selection in src/paint.rs."
   },
   {
    "name": "staged find color",

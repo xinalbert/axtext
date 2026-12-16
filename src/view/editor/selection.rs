@@ -2,7 +2,6 @@
 
 use super::Geo;
 use crate::buffer::{byte_at_col, Buffer};
-use crate::paint;
 use crate::theme::{self, Palette};
 use crate::ui::Tab;
 use egui::epaint::Mesh;
@@ -107,36 +106,13 @@ pub(super) fn show(
         let start = lines.partition_point(|&line| line < range.start.line);
         let end = lines.partition_point(|&line| line <= range.end.line);
         for &line in &lines[start..end] {
-            let Some(galley) = tab.doc.galley(line) else {
-                draw_and_clear(&mut rows);
-                continue;
-            };
-            let columns = tab.doc.visible_columns(line);
-            let bound = |column| tab.doc.galley_column(line, column);
-            let first = if line == range.start.line {
-                range.start.col
-            } else {
-                columns.start
-            };
-            let last = if line == range.end.line {
-                range.end.col
-            } else {
-                columns.end
-            };
-            let mut rects = paint::range_rects(galley, bound(first), bound(last));
-            if line < range.end.line && tab.doc.reaches_line_end(line) {
-                let end = paint::caret_rect(galley, bound(columns.end), 0.0);
-                let right = end.left() + geo.glyph_w;
-                if let Some(rect) = rects.last_mut() {
-                    rect.set_right(rect.right().max(right));
-                } else {
-                    rects.push(Rect::from_min_max(end.min, pos2(right, end.bottom())));
-                }
-            }
-            let offset = Vec2::new(left + columns.start as f32 * geo.glyph_w, top_for(line));
+            let rects = tab.doc.range_rects_on_line(line, &range, geo.glyph_w);
             if rects.is_empty() {
                 draw_and_clear(&mut rows);
+                continue;
             }
+            let column = tab.doc.column_offset(line);
+            let offset = Vec2::new(left + column as f32 * geo.glyph_w, top_for(line));
             for rect in rects {
                 let row = rect.translate(offset);
                 if rows.last().is_some_and(|&upper| !connected(upper, row)) {
