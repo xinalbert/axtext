@@ -145,21 +145,8 @@ impl App {
         let count = hits.len();
         let zero_width = hits[0].region.is_empty();
         let preserve_case = self.preserve_case && !self.find_case;
-        let source = preserve_case.then(|| tab.buf.lines().clone());
-        let replacements = hits.iter().rev().map(|hit| {
-            (
-                hit.region.range(),
-                results.replacement(
-                    hit,
-                    &self.replace_text,
-                    self.find_regex,
-                    preserve_case,
-                    source
-                        .as_ref()
-                        .map_or("", |lines| &lines[hit.region.range().start.line]),
-                ),
-            )
-        });
+        let source = tab.buf.lines().clone();
+        let replacements = results.replacements(hits, &source, &self.replace_text, preserve_case);
         let end = tab
             .buf
             .replace_ranges(replacements, self.time * 1000.0)

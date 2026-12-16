@@ -131,7 +131,7 @@ impl Row {
         matches!(&*self.storage, Storage::Wide(w) if w.flat.get().is_none())
     }
 
-    pub(super) fn parts(&self, trim: bool) -> impl Iterator<Item = &str> + Clone {
+    pub(crate) fn parts(&self, trim: bool) -> impl Iterator<Item = &str> + Clone {
         let (single, chunks) = match self.storage.as_ref() {
             Storage::Wide(w) if !trim => (None, Some(w.rope.chunks())),
             _ if trim => (Some(self.trim_end_matches([' ', '\t'])), None),
@@ -149,6 +149,33 @@ impl Row {
 
     pub(crate) fn is_chunked(&self) -> bool {
         matches!(&*self.storage, Storage::Wide(_))
+    }
+
+    pub(crate) fn contiguous<'a>(&'a self, scratch: &'a mut String) -> &'a str {
+        match self.storage.as_ref() {
+            Storage::Wide(w) => {
+                if let Some(text) = w.flat.get() {
+                    return text;
+                }
+                scratch.clear();
+                scratch.reserve(w.rope.len_bytes());
+                scratch.extend(w.rope.chunks());
+                scratch
+            }
+            _ => self,
+        }
+    }
+
+    pub(crate) fn followed_by(&self, next: &Self) -> bool {
+        next.bytes.start == self.bytes.end + 1 && Arc::ptr_eq(&self.storage, &next.storage)
+    }
+
+    pub(crate) fn text_through(&self, last: &Self) -> &str {
+        debug_assert!(Arc::ptr_eq(&self.storage, &last.storage));
+        let Storage::Text(text) = self.storage.as_ref() else {
+            unreachable!("only packed rows can form a contiguous run");
+        };
+        &text[self.bytes.start as usize..last.bytes.end as usize]
     }
 
     // Supply Unicode segmentation with neighbouring chunks only on demand.

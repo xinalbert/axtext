@@ -1,5 +1,6 @@
-use crate::buffer::{DocumentVersion, Pt, Region};
+use crate::buffer::{DocumentVersion, Lines, Pt, Region, Row};
 use regex::{Regex, RegexBuilder};
+use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use std::ops::Range;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -8,6 +9,15 @@ use std::sync::{
 };
 
 const MATCH_LIMIT: usize = 100_000;
+const SEARCH_BLOCK_BYTES: usize = 1 << 20;
+const MAX_OVERLAP_LINES: usize = 8;
+
+#[derive(Clone, Copy)]
+enum Scope {
+    Line,
+    Bounded(usize),
+    Document,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Query {
@@ -18,8 +28,33 @@ pub struct Query {
 }
 
 impl Query {
-    pub(crate) fn by_line(&self) -> bool {
-        !self.regex && !self.text.is_empty() && !self.text.contains('\n')
+    pub(crate) fn by_line(&self, regex: &Regex) -> bool {
+        matches!(self.scope(regex), Scope::Line)
+    }
+
+    fn scope(&self, regex: &Regex) -> Scope {
+        if !self.regex {
+            return scope_for_newlines(Some(newlines(&self.text)));
+        }
+        // A row boundary behaves like LF for line anchors and word boundaries.
+        let Ok(hir) = regex_syntax::ParserBuilder::new()
+            .case_insensitive(!self.case)
+            .multi_line(true)
+            .build()
+            .parse(regex.as_str())
+        else {
+            return Scope::Document;
+        };
+        let assertions = hir.properties().look_set();
+        if assertions.contains(Look::Start) || assertions.contains(Look::End) {
+            return Scope::Document;
+        }
+        let scope = scope_for_newlines(max_newlines(&hir));
+        if matches!(scope, Scope::Bounded(_)) && hir.properties().minimum_len() == Some(0) {
+            // Empty matches need the regex iterator's adjacent-match handling.
+            return Scope::Document;
+        }
+        scope
     }
 
     pub fn compile(&self) -> Result<Regex, regex::Error> {
@@ -38,6 +73,47 @@ impl Query {
     }
 }
 
+fn newlines(text: &str) -> usize {
+    text.matches('\n').count()
+}
+
+fn scope_for_newlines(count: Option<usize>) -> Scope {
+    match count {
+        Some(0) => Scope::Line,
+        Some(count @ 1..=MAX_OVERLAP_LINES) => Scope::Bounded(count),
+        _ => Scope::Document,
+    }
+}
+
+fn max_newlines(hir: &Hir) -> Option<usize> {
+    match hir.kind() {
+        HirKind::Literal(text) => Some(text.0.iter().filter(|&&byte| byte == b'\n').count()),
+        HirKind::Class(Class::Unicode(class)) => Some(usize::from(
+            class
+                .ranges()
+                .iter()
+                .any(|range| (range.start()..=range.end()).contains(&'\n')),
+        )),
+        HirKind::Class(Class::Bytes(class)) => Some(usize::from(
+            class
+                .ranges()
+                .iter()
+                .any(|range| (range.start()..=range.end()).contains(&b'\n')),
+        )),
+        HirKind::Repetition(repetition) => match max_newlines(&repetition.sub)? {
+            0 => Some(0),
+            count => count.checked_mul(repetition.max? as usize),
+        },
+        HirKind::Alternation(branches) => branches
+            .iter()
+            .try_fold(0, |max, branch| Some(max.max(max_newlines(branch)?))),
+        kind => kind
+            .subs()
+            .iter()
+            .try_fold(0usize, |sum, part| sum.checked_add(max_newlines(part)?)),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Key {
     pub document: DocumentVersion,
@@ -52,7 +128,8 @@ pub struct Match {
 pub struct Matches {
     pub items: Vec<Match>,
     pub limited: bool,
-    text: Option<String>,
+    by_line: bool,
+    is_regex: bool,
     regex: Regex,
 }
 
@@ -97,30 +174,53 @@ impl Matches {
         Some(index % len)
     }
 
-    pub fn replacement(
-        &self,
-        hit: &Match,
-        pattern: &str,
-        regex: bool,
+    pub fn replacements<'a>(
+        &'a self,
+        hits: &'a [Match],
+        lines: &'a Lines,
+        pattern: &'a str,
         preserve_case: bool,
-        source_line: &str,
-    ) -> String {
-        if regex {
-            let mut output = String::new();
-            if let Some(captures) = self
-                .text
-                .as_ref()
-                .and_then(|text| self.regex.captures_at(text, hit.bytes.start))
-            {
-                captures.expand(pattern, &mut output);
-            }
-            output
-        } else if preserve_case {
-            let text = self.text.as_deref().unwrap_or(source_line);
-            match_case(&text[hit.bytes.clone()], pattern)
+    ) -> impl Iterator<Item = (Range<Pt>, String)> + 'a {
+        let needs_source = if self.is_regex {
+            pattern.contains('$')
         } else {
-            pattern.to_owned()
-        }
+            preserve_case
+        };
+        let document = (needs_source && !self.by_line)
+            .then(|| document_text(lines, &AtomicBool::new(false)).unwrap());
+        let (mut cached_line, mut scratch) = (None, String::new());
+        hits.iter().rev().map(move |hit| {
+            let range = hit.region.range();
+            if !needs_source {
+                return (range, pattern.to_owned());
+            }
+            let source = if let Some(text) = &document {
+                text
+            } else {
+                let line = &lines[range.start.line];
+                if line.is_chunked() {
+                    if cached_line != Some(range.start.line) {
+                        scratch.clear();
+                        scratch.reserve(line.len());
+                        scratch.extend(line.parts(false));
+                        cached_line = Some(range.start.line);
+                    }
+                    scratch.as_str()
+                } else {
+                    line
+                }
+            };
+            let replacement = if self.is_regex {
+                let mut output = String::new();
+                if let Some(captures) = self.regex.captures_at(source, hit.bytes.start) {
+                    captures.expand(pattern, &mut output);
+                }
+                output
+            } else {
+                match_case(&source[hit.bytes.clone()], pattern)
+            };
+            (range, replacement)
+        })
     }
 }
 
@@ -131,12 +231,14 @@ fn match_case(source: &str, replacement: &str) -> String {
     let Some(first) = letters.next() else {
         return replacement.to_owned();
     };
-    let tail: Vec<_> = letters.collect();
-    if first.is_uppercase() && tail.iter().all(|c| c.is_uppercase()) {
+    let (all_upper, all_lower) = letters.fold((true, true), |(upper, lower), c| {
+        (upper && c.is_uppercase(), lower && c.is_lowercase())
+    });
+    if first.is_uppercase() && all_upper {
         replacement.to_uppercase()
-    } else if first.is_lowercase() && tail.iter().all(|c| c.is_lowercase()) {
+    } else if first.is_lowercase() && all_lower {
         replacement.to_lowercase()
-    } else if first.is_uppercase() && tail.iter().all(|c| c.is_lowercase()) {
+    } else if first.is_uppercase() && all_lower {
         let mut chars = replacement.chars();
         chars
             .next()
@@ -165,95 +267,248 @@ pub(crate) fn line_matches<'a>(
     })
 }
 
-fn matches<I>(lines: I, query: &Query, cancel: &AtomicBool) -> Result<Option<Matches>, regex::Error>
-where
-    I: IntoIterator,
-    I::Item: AsRef<str>,
-    I::IntoIter: Clone,
-{
-    let regex = query.compile()?;
-    let lines = lines.into_iter();
-    if query.by_line() {
-        let mut items = Vec::new();
-        let mut limited = false;
-        'lines: for (row, line) in lines.enumerate() {
+struct TextPositions<'a> {
+    text: &'a str,
+    previous: usize,
+    point: Pt,
+}
+
+impl<'a> TextPositions<'a> {
+    fn new(text: &'a str, start: usize, row: usize) -> Self {
+        Self {
+            text,
+            previous: start,
+            point: Pt::new(row, 0),
+        }
+    }
+
+    fn advance(&mut self, byte: usize) -> Pt {
+        let span = &self.text[self.previous..byte];
+        if let Some((earlier, tail)) = span.rsplit_once('\n') {
+            self.point.line += 1 + newlines(earlier);
+            self.point.col = tail.chars().count();
+        } else {
+            self.point.col += span.chars().count();
+        }
+        self.previous = byte;
+        self.point
+    }
+}
+
+fn row_runs(lines: &Lines) -> impl Iterator<Item = (usize, &Row, &Row)> {
+    let mut rows = lines.iter().enumerate().peekable();
+    std::iter::from_fn(move || {
+        let (index, first) = rows.next()?;
+        let mut last = first;
+        while rows.peek().is_some_and(|(_, next)| last.followed_by(next)) {
+            last = rows.next().unwrap().1;
+        }
+        Some((index, first, last))
+    })
+}
+
+fn append_run(text: &mut String, first: &Row, last: &Row, cancel: &AtomicBool) -> bool {
+    if std::ptr::eq(first, last) {
+        for part in first.parts(false) {
             if cancel.load(Ordering::Relaxed) {
-                return Ok(None);
+                return false;
             }
-            for (bytes, region) in line_matches(&regex, line.as_ref(), row) {
-                if cancel.load(Ordering::Relaxed) {
-                    return Ok(None);
+            text.push_str(part);
+        }
+    } else {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        text.push_str(first.text_through(last));
+    }
+    true
+}
+
+fn scan_rows(
+    lines: &Lines,
+    regex: &Regex,
+    cancel: &AtomicBool,
+    mut record: impl FnMut(Range<usize>, Region) -> bool,
+) {
+    let mut scratch = String::new();
+    let mut last_miss: Option<&Row> = None;
+    for (row, first, last) in row_runs(lines) {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if std::ptr::eq(first, last) {
+            if last_miss.is_some_and(|miss| first.ptr_eq(miss)) {
+                continue;
+            }
+            let mut hits = line_matches(regex, first.contiguous(&mut scratch), row).peekable();
+            if hits.peek().is_none() {
+                last_miss = Some(first);
+            }
+            for (bytes, region) in hits {
+                if !record(bytes, region) {
+                    return;
                 }
-                if items.len() == MATCH_LIMIT {
-                    limited = true;
-                    break 'lines;
+            }
+            continue;
+        }
+        let text = first.text_through(last);
+        // Pre-filter entire runs. On matching runs, short haystacks keep the
+        // regex engine's per-match work low even when every row has a hit.
+        if regex.is_match(text) {
+            for (index, line) in text.split('\n').enumerate() {
+                for (bytes, region) in line_matches(regex, line, row + index) {
+                    if !record(bytes, region) {
+                        return;
+                    }
                 }
-                items.push(Match { region, bytes });
             }
         }
-        return Ok(Some(Matches {
-            items,
-            limited,
-            text: None,
-            regex,
-        }));
     }
-    let mut bytes = 0usize;
-    for line in lines.clone() {
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        bytes += line.as_ref().len() + 1;
-    }
-    let mut text = String::with_capacity(bytes.saturating_sub(1));
-    let mut starts = Vec::with_capacity(lines.size_hint().0);
-    for line in lines {
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        if !starts.is_empty() {
+}
+
+fn scan_overlapping_blocks(
+    lines: &Lines,
+    regex: &Regex,
+    overlap: usize,
+    cancel: &AtomicBool,
+    mut record: impl FnMut(Range<usize>, Region) -> bool,
+) {
+    let mut runs = row_runs(lines).peekable();
+    let mut text = String::new();
+    let (mut next_byte, mut previous_end) = (0usize, 0usize);
+    while let Some(&(first_row, _, _)) = runs.peek() {
+        text.clear();
+        // Preserve left context for line anchors and word boundaries.
+        if first_row != 0 {
             text.push('\n');
         }
-        starts.push(text.len());
-        text.push_str(line.as_ref());
+        let start = text.len();
+        let base = next_byte - start;
+        while let Some((_, first, last)) = runs.next() {
+            if !append_run(&mut text, first, last, cancel) {
+                return;
+            }
+            if runs.peek().is_none() {
+                break;
+            }
+            text.push('\n');
+            if text.len() >= SEARCH_BLOCK_BYTES {
+                break;
+            }
+        }
+        let owned_end = text.len();
+        next_byte = base + owned_end;
+        // Starts belong to the owned rows. Extra rows let their matches finish.
+        if let Some(&(next_row, _, _)) = runs.peek() {
+            let end = lines.len().min(next_row + overlap);
+            for index in next_row..end {
+                if index != next_row {
+                    text.push('\n');
+                }
+                let row = &lines[index];
+                if !append_run(&mut text, row, row, cancel) {
+                    return;
+                }
+            }
+        }
+
+        let mut positions = TextPositions::new(&text, start, first_row);
+        let mut offset = start.max(previous_end.saturating_sub(base));
+        while offset < owned_end {
+            let Some(hit) = regex.find_at(&text, offset) else {
+                break;
+            };
+            if hit.start() >= owned_end {
+                break;
+            }
+            offset = hit.end();
+            previous_end = base + offset;
+            let region = Region::sel(positions.advance(hit.start()), positions.advance(hit.end()));
+            if !record(base + hit.start()..previous_end, region) {
+                return;
+            }
+        }
     }
+}
+
+fn matches(
+    lines: &Lines,
+    query: &Query,
+    cancel: &AtomicBool,
+) -> Result<Option<Matches>, regex::Error> {
+    let regex = query.compile()?;
+    let scope = query.scope(&regex);
     let mut items = Vec::new();
-    let mut previous = (0, Pt::default());
-    let mut position = |byte: usize| {
-        let line = starts
-            .partition_point(|start| *start <= byte)
-            .saturating_sub(1);
-        let col = if line == previous.1.line {
-            previous.1.col + text[previous.0..byte].chars().count()
-        } else {
-            text[starts[line]..byte].chars().count()
-        };
-        let point = Pt::new(line, col);
-        previous = (byte, point);
-        point
-    };
     let mut limited = false;
-    for hit in regex.find_iter(&text) {
+    let mut record = |bytes, region| {
         if cancel.load(Ordering::Relaxed) {
-            return Ok(None);
+            return false;
         }
         if items.len() == MATCH_LIMIT {
             limited = true;
-            break;
+            return false;
         }
-        let region = Region::sel(position(hit.start()), position(hit.end()));
-        items.push(Match {
-            region,
-            bytes: hit.range(),
-        });
+        items.push(Match { region, bytes });
+        true
+    };
+    match scope {
+        Scope::Line => scan_rows(lines, &regex, cancel, record),
+        Scope::Bounded(overlap) => scan_overlapping_blocks(lines, &regex, overlap, cancel, record),
+        Scope::Document => {
+            let Some(text) = document_text(lines, cancel) else {
+                return Ok(None);
+            };
+            let mut rows = lines.iter();
+            let mut line_end = rows.next().map_or(0, crate::buffer::Row::len);
+            let (mut previous, mut point) = (0, Pt::default());
+            let mut position = |byte: usize| {
+                while byte > line_end {
+                    previous = line_end + 1;
+                    point = Pt::new(point.line + 1, 0);
+                    line_end = previous + rows.next().unwrap().len();
+                }
+                point.col += text[previous..byte].chars().count();
+                previous = byte;
+                point
+            };
+            for hit in regex.find_iter(&text) {
+                let region = Region::sel(position(hit.start()), position(hit.end()));
+                if !record(hit.range(), region) {
+                    break;
+                }
+            }
+        }
     }
-    let text = (!items.is_empty()).then_some(text);
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     Ok(Some(Matches {
         items,
         limited,
-        text,
+        by_line: matches!(scope, Scope::Line),
+        is_regex: query.regex,
         regex,
     }))
+}
+
+pub(crate) fn document_text(lines: &Lines, cancel: &AtomicBool) -> Option<String> {
+    let mut bytes = lines.len().saturating_sub(1);
+    for row in lines {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        bytes += row.len();
+    }
+    let mut text = String::with_capacity(bytes);
+    for (index, first, last) in row_runs(lines) {
+        if index != 0 {
+            text.push('\n');
+        }
+        if !append_run(&mut text, first, last, cancel) {
+            return None;
+        }
+    }
+    Some(text)
 }
 
 type Outcome = Result<Option<Matches>, regex::Error>;
@@ -315,7 +570,7 @@ impl Search {
         }
         if buffer.lines().len() < 4096 && buffer.lines().iter().all(|line| line.len() < 1024) {
             self.store(matches(
-                buffer.lines().iter(),
+                buffer.lines(),
                 &key.query,
                 &AtomicBool::new(false),
             ));
@@ -340,7 +595,7 @@ impl Search {
         let token = Arc::clone(&stop);
         let (send, result) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let result = matches(request.lines.iter(), &request.query, &token);
+            let result = matches(&request.lines, &request.query, &token);
             let _ = send.send(result);
             request.ctx.request_repaint();
         });
@@ -420,13 +675,8 @@ impl Drop for Search {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_zero_match_search_releases_its_text() {
-        let query = Query { text: "absent".into(), regex: false, case: true, word: false };
-        let results = matches(["first line", "second line"], &query, &AtomicBool::new(false))
-            .unwrap().unwrap();
-        assert!(results.items.is_empty());
-        assert!(results.text.is_none());
+    fn rows<'a>(lines: impl IntoIterator<Item = &'a str>) -> Lines {
+        lines.into_iter().map(crate::buffer::Row::from).collect()
     }
 
     #[test]
@@ -436,7 +686,7 @@ mod tests {
         let (sender, result) = mpsc::sync_channel(1);
         let mut search = Search::default();
         search.worker = Some(Worker { stop: stop.clone(), result });
-        sender.send(matches(["x"], &query, &stop)).unwrap();
+        sender.send(matches(&rows(["x"]), &query, &stop)).unwrap();
         search.clear();
         search.poll();
         assert!(search.worker.is_none());
@@ -451,18 +701,13 @@ mod tests {
             case: true,
             word: false,
         };
-        let results = matches(
-            ["键:", "value", "键:", "other"],
-            &query,
-            &AtomicBool::new(false),
-        )
-        .unwrap()
-        .unwrap();
+        let source = rows(["键:", "value", "键:", "other"]);
+        let results = matches(&source, &query, &AtomicBool::new(false)).unwrap().unwrap();
         assert_eq!(results.items.len(), 2);
         let first = &results.items[0];
         assert_eq!(first.region.range(), Pt::new(0, 0)..Pt::new(1, 5));
         assert_eq!(
-            results.replacement(first, "$key=$2", true, false, ""),
+            results.replacements(&results.items[..1], &source, "$key=$2", false).next().unwrap().1,
             "键=value"
         );
 
@@ -470,7 +715,7 @@ mod tests {
             text: "$".into(),
             ..query
         };
-        let results = matches(["e\u{301}", "👩‍🔬"], &query, &AtomicBool::new(false))
+        let results = matches(&rows(["e\u{301}", "👩‍🔬"]), &query, &AtomicBool::new(false))
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -491,12 +736,12 @@ mod tests {
             case: true,
             word: false,
         };
-        assert!(matches(["line"], &query, &AtomicBool::new(false)).is_err());
+        assert!(matches(&rows(["line"]), &query, &AtomicBool::new(false)).is_err());
         let query = Query {
             text: "line".into(),
             ..query
         };
-        assert!(matches(["line"], &query, &AtomicBool::new(true))
+        assert!(matches(&rows(["line"]), &query, &AtomicBool::new(true))
             .unwrap()
             .is_none());
     }
@@ -510,7 +755,7 @@ mod tests {
             case: true,
             word: false,
         };
-        let count = |lines| matches(lines, &query, &token).unwrap().unwrap().items.len();
+        let count = |lines| matches(&rows(lines), &query, &token).unwrap().unwrap().items.len();
         assert_eq!(count(["x ax bx cx", "x"]), 5);
         assert_eq!(count(["first", "x"]), 1);
     }
@@ -523,19 +768,135 @@ mod tests {
             case: false,
             word: true,
         };
-        let source = "中文 TARGET targeted";
-        let results = matches([source], &query, &AtomicBool::new(false))
+        let source = rows(["中文 TARGET targeted"]);
+        let results = matches(&source, &query, &AtomicBool::new(false))
             .unwrap()
             .unwrap();
-        assert!(results.text.is_none());
+        assert!(results.by_line);
         assert_eq!(results.items.len(), 1);
         assert_eq!(
             results.items[0].region.range(),
             Pt::new(0, 3)..Pt::new(0, 9)
         );
         assert_eq!(
-            results.replacement(&results.items[0], "result", false, true, source),
+            results.replacements(&results.items, &source, "result", true).next().unwrap().1,
             "RESULT"
         );
+    }
+
+    #[test]
+    fn regex_row_search_agrees_with_document_search_at_boundaries() {
+        let text = "é foo\n\n中文\nFoo\nfoo!\n";
+        let source = rows(text.split('\n'));
+        let point = |byte| Pt::new(
+            text[..byte].bytes().filter(|&b| b == b'\n').count(),
+            text[..byte].rsplit('\n').next().unwrap().chars().count(),
+        );
+        for (pattern, by_line) in [
+            (r"^$|(?P<word>\bfoo\b)$", true),
+            (r"[\p{L}\t]+|$", true),
+            (r"(?Rm)^|$", true),
+            (r"\B|\b{start-half}", true),
+            (r"\Aé|\z", false),
+            (r"(?-m:^foo$)", false),
+            (r"(?s:foo.*中文)", false),
+            (r"\s+|中文", false),
+            (r"\x0A|foo", false),
+        ] {
+            let query = Query { text: pattern.into(), regex: true, case: false, word: false };
+            let results = matches(&source, &query, &AtomicBool::new(false)).unwrap().unwrap();
+            assert_eq!(results.by_line, by_line, "{pattern}");
+            let regex = query.compile().unwrap();
+            let mut expected = regex.captures_iter(text).map(|captures| {
+                let hit = captures.get(0).unwrap();
+                let mut replacement = String::new();
+                captures.expand("<$0|$word|$$>", &mut replacement);
+                (point(hit.start())..point(hit.end()), replacement)
+            }).collect::<Vec<_>>();
+            expected.reverse();
+            let actual: Vec<_> = results
+                .replacements(&results.items, &source, "<$0|$word|$$>", false)
+                .collect();
+            assert_eq!(actual, expected, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn searching_wide_rows_leaves_their_contiguous_cache_empty() {
+        let wide = "界".repeat(30_000) + "标记";
+        let source = rows([&wide, "锚点"]);
+        for pattern in [r"标记$", r"标记\n锚点"] {
+            let query = Query { text: pattern.into(), regex: true, case: true, word: false };
+            let results = matches(&source, &query, &AtomicBool::new(false)).unwrap().unwrap();
+            assert_eq!(results.items.len(), 1);
+            assert_eq!(results.items[0].region.range().start, Pt::new(0, 30_000));
+            assert!(results.replacements(&results.items, &source, "$0", false)
+                .next().unwrap().1.starts_with("标记"));
+            assert!(source[0].is_chunked_without_copy());
+        }
+    }
+
+    #[test]
+    fn packed_row_matches_keep_row_relative_bytes_for_capture_replacement() {
+        let padding = "α".repeat(70);
+        let text = format!("{padding} first\r\n{padding} second\r\n{padding} third");
+        let buffer = crate::buffer::Buffer::from_text(&text, &crate::prefs::Settings::default());
+        let lines = buffer.lines();
+        assert!(lines[0].followed_by(&lines[1]));
+        let query = Query {
+            text: "(first|second|third)$".into(),
+            regex: true,
+            case: true,
+            word: false,
+        };
+        let results = matches(lines, &query, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        let replacements = results
+            .replacements(&results.items, lines, "<$1>", false)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            replacements,
+            [
+                (Pt::new(2, 71)..Pt::new(2, 76), "<third>".into()),
+                (Pt::new(1, 71)..Pt::new(1, 77), "<second>".into()),
+                (Pt::new(0, 71)..Pt::new(0, 76), "<first>".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn bounded_search_preserves_greediness_and_offsets_across_blocks() {
+        let padding = "a".repeat(1023) + "\n";
+        let edge = "b".repeat(1021) + "α\n";
+        let text = padding.repeat(SEARCH_BLOCK_BYTES / 1024 - 1) + &edge + "α\nα\nα\n";
+        let buffer = crate::buffer::Buffer::from_text(&text, &crate::prefs::Settings::default());
+        let lines = buffer.lines();
+        for pattern in [r"α\nα", r"α(?:\nα){1,2}", r"^α\nα$", r"α\n^$"] {
+            let query = Query {
+                text: pattern.into(),
+                regex: true,
+                case: true,
+                word: false,
+            };
+            let regex = query.compile().unwrap();
+            assert!(matches!(query.scope(&regex), Scope::Bounded(_)));
+            let results = matches(lines, &query, &AtomicBool::new(false))
+                .unwrap()
+                .unwrap();
+            let actual: Vec<_> = results.items.iter().map(|hit| hit.bytes.clone()).collect();
+            let expected: Vec<_> = regex.find_iter(&text).map(|hit| hit.range()).collect();
+            assert_eq!(actual, expected, "{pattern}");
+            let replacements = results
+                .replacements(&results.items, lines, "<$0>", false)
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>();
+            let expected = expected
+                .into_iter()
+                .rev()
+                .map(|range| format!("<{}>", &text[range]))
+                .collect::<Vec<_>>();
+            assert_eq!(replacements, expected, "{pattern}");
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::buffer::{DocumentVersion, Lines, Pt, Region};
 use crate::file_io::{self, Encoding, FileStamp};
-use crate::search::{line_matches, Query};
+use crate::search::{document_text, line_matches, Query};
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::WalkBuilder;
 use std::collections::{HashMap, HashSet};
@@ -110,7 +110,7 @@ impl Search {
             let results = scan(
                 &roots,
                 open,
-                (&regex, query.by_line()),
+                (&regex, query.by_line(&regex)),
                 filter.as_ref(),
                 fallback,
                 &stop,
@@ -201,18 +201,10 @@ fn scan(
                     }
                 }
                 let hits = if by_line {
-                    collect_line_hits(lines.iter().map(AsRef::as_ref), regex, &mut results, cancel)?
+                    let rows = lines.iter().map(|row| row.slice(0, usize::MAX).1);
+                    collect_line_hits(rows, regex, &mut results, cancel)?
                 } else {
-                    let mut text = String::with_capacity(bytes);
-                    for (index, line) in lines.iter().enumerate() {
-                        if cancel.load(Ordering::Relaxed) {
-                            return None;
-                        }
-                        if index != 0 {
-                            text.push('\n');
-                        }
-                        text.push_str(line);
-                    }
+                    let text = document_text(&lines, cancel)?;
                     collect_hits(&text, regex, &mut results, cancel)?
                 };
                 (Source::Open(version), hits)
@@ -273,8 +265,8 @@ fn scan(
     (!cancel.load(Ordering::Relaxed)).then_some(results)
 }
 
-fn collect_line_hits<'a>(
-    lines: impl IntoIterator<Item = &'a str>,
+fn collect_line_hits(
+    lines: impl IntoIterator<Item = impl AsRef<str>>,
     regex: &regex::Regex,
     results: &mut Results,
     cancel: &AtomicBool,
@@ -284,6 +276,7 @@ fn collect_line_hits<'a>(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
+        let line = line.as_ref();
         for (bytes, region) in line_matches(regex, line, row) {
             if cancel.load(Ordering::Relaxed) {
                 return None;

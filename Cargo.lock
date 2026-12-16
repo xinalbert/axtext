@@ -490,6 +490,7 @@ dependencies = [
  "percent-encoding",
  "raw-window-handle",
  "regex",
+ "regex-syntax",
  "rfd",
  "ropey",
  "serde",

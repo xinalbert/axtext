@@ -36,7 +36,9 @@ fn report_memory(label: &str) {
 fn editor_memory_samples() {
     const CASE: &str = "AXTEXT_MEMORY_CASE";
     let Ok(case) = std::env::var(CASE) else {
-        for case in ["short-lines", "source-lines", "large-file", "mixed-undo"] {
+        for case in [
+            "short-lines", "source-lines", "large-file", "regex-search", "mixed-undo",
+        ] {
             let output = std::process::Command::new("/usr/bin/time")
                 .args(["-l"])
                 .arg(std::env::current_exe().unwrap())
@@ -131,6 +133,36 @@ fn editor_memory_samples() {
             report_memory("zero-match search retained");
             app.search.clear();
             report_memory("search cleared");
+            black_box(&app);
+        }
+        "regex-search" => {
+            use std::io::Write;
+
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            let fill = "x".repeat(1015);
+            for index in 0..102_400 {
+                writeln!(file, "{index:08}{fill}").unwrap();
+            }
+            let buffer = Buffer::from_file(file.path(), &settings).unwrap();
+            let mut app = App::new(settings, &[], None, None);
+            app.tabs[0] = Tab::new(buffer);
+            app.find_regex = true;
+            report_memory("100 MiB unique rows open");
+            for (pattern, label) in [
+                (r"^00001234x+", "line-local regex results retained"),
+                (r"x\n00001234x+", "cross-line regex results retained"),
+            ] {
+                app.find_text = pattern.into();
+                app.run_find(&egui::Context::default());
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while app.search.is_running() {
+                    app.search.poll();
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+                assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 1);
+                report_memory(label);
+            }
             black_box(&app);
         }
         "mixed-undo" => {
