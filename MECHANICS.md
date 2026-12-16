@@ -191,8 +191,12 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `super+shift+up/down` select_line (up/down variants) · `primary+shift+d` duplicate_line (linux-style).
 
 The [platform shortcut table](README.md#document-navigation-and-editing) lists
-the document editor bindings. Tab and Shift+Tab indent and outdent while keeping
-focus in the editor. In the Replace panel, they move between the two input fields.
+the document editor bindings. Tab inserts a tab or the configured indentation
+spaces at each caret. In space indentation mode, Tab and Backspace move to the
+next or previous indentation stop by adding or deleting leading spaces.
+When text is selected, Tab indents the affected lines.
+Shift+Tab outdents the current or selected lines. Both keys keep focus in the
+editor and move between the two input fields in the Replace panel.
 macOS Control+K cuts the selection or the rest of
 the logical line. At the end of a line it cuts the newline. Control+Y pastes the
 most recent such cut from an application-local clipboard. Control+O inserts a

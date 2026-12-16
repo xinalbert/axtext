@@ -110,6 +110,20 @@ impl Row {
         self.len() == 0
     }
 
+    pub(super) fn has_space_prefix(&self, mut count: usize) -> bool {
+        for part in self.parts(false) {
+            let prefix = count.min(part.len());
+            if part.as_bytes()[..prefix].iter().any(|&byte| byte != b' ') {
+                return false;
+            }
+            count -= prefix;
+            if count == 0 {
+                return true;
+            }
+        }
+        count == 0
+    }
+
     pub fn char_count(&self) -> usize {
         match self.storage.as_ref() {
             Storage::Wide(w) => w.rope.len_chars(),

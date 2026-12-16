@@ -188,6 +188,33 @@ fn insert_and_backspace() {
 }
 
 #[test]
+fn tab_inserts_at_each_caret_and_undo_restores_their_positions() {
+    let settings = Settings { translate_tabs_to_spaces: false, ..Settings::default() };
+    let mut buffer = Buffer::from_text("行ab", &settings);
+    let carets = [Region::caret(Pt::new(0, 1)), Region::caret(Pt::new(0, 3))];
+    buffer.set_regions(carets.to_vec());
+    buffer.insert_tab(1.0);
+    assert_eq!(buffer.line_text(0), "行\tab\t");
+    assert_eq!(
+        buffer.regions(),
+        [Region::caret(Pt::new(0, 2)), Region::caret(Pt::new(0, 5))]
+    );
+    buffer.undo(2.0);
+    assert_eq!(buffer.line_text(0), "行ab");
+    assert_eq!(buffer.regions(), carets);
+}
+
+#[test]
+fn tab_indents_selected_lines() {
+    let settings = Settings { translate_tabs_to_spaces: false, ..Settings::default() };
+    let mut buffer = Buffer::from_text("one\ntwo\nthree", &settings);
+    buffer.set_regions(vec![Region::sel(Pt::new(0, 1), Pt::new(2, 0))]);
+    buffer.insert_tab(1.0);
+    assert_eq!(buffer.as_text(&settings), "\tone\n\ttwo\nthree");
+    assert_eq!(buffer.regions(), [Region::sel(Pt::new(0, 2), Pt::new(2, 0))]);
+}
+
+#[test]
 fn undo_restores_text_and_caret() {
     let mut b = buf("hello");
     b.set_single_caret(Pt::new(0, 5));
@@ -366,6 +393,34 @@ fn indent_and_delete_respect_styles_and_graphemes() {
     assert_eq!(buffer.line_text(0), "e\u{301}");
     buffer.backspace(20.0);
     assert_eq!(buffer.line_text(0), "");
+}
+
+#[test]
+fn tab_and_backspace_use_stops_only_in_the_space_indent() {
+    let settings = Settings {
+        translate_tabs_to_spaces: true,
+        tab_size: 4,
+        ..Settings::default()
+    };
+    let mut buffer = Buffer::from_text("  first\n      second\nthird  value\n\tlast", &settings);
+    buffer.set_regions(vec![
+        Region::caret(Pt::new(0, 2)),
+        Region::caret(Pt::new(1, 6)),
+    ]);
+    buffer.insert_tab(1.0);
+    assert_eq!(buffer.line_text(0), "    first");
+    assert_eq!(buffer.line_text(1), "        second");
+    buffer.backspace(2.0);
+    assert_eq!(buffer.line_text(0), "first");
+    assert_eq!(buffer.line_text(1), "    second");
+
+    buffer.set_regions(vec![
+        Region::caret(Pt::new(2, 7)),
+        Region::caret(Pt::new(3, 1)),
+    ]);
+    buffer.backspace(3.0);
+    assert_eq!(buffer.line_text(2), "third value");
+    assert_eq!(buffer.line_text(3), "last");
 }
 
 #[test]

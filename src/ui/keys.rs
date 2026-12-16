@@ -340,7 +340,11 @@ impl App {
                 ctx.request_repaint();
                 return;
             }
-            (false, false, false, egui::Key::Tab) => Indent,
+            (false, false, false, egui::Key::Tab) => {
+                self.intents.push(Intent::InsertTab);
+                ctx.request_repaint();
+                return;
+            }
             (false, false, true, egui::Key::Tab) => Outdent,
             _ => {
                 if field.is_some() {

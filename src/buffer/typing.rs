@@ -490,7 +490,25 @@ impl Buffer {
         self.last_edit_ms = f64::NEG_INFINITY;
     }
 
-    fn indent_unit(&self) -> String {
+    pub fn insert_tab(&mut self, now_ms: f64) {
+        if self.regions.iter().any(|region| !region.is_empty()) {
+            self.indent(now_ms, true);
+            return;
+        }
+        let unit = self.indent_unit();
+        let edits = self.regions.iter().rev().map(|region| {
+            let point = region.head;
+            let text = if self.in_space_indent(point) {
+                &unit[..self.indent_size - point.col % self.indent_size]
+            } else {
+                &unit
+            };
+            (point..point, text)
+        }).collect::<Vec<_>>();
+        self.replace_ranges(edits, now_ms);
+    }
+
+    pub(super) fn indent_unit(&self) -> String {
         if self.translate_tabs_to_spaces {
             " ".repeat(self.indent_size)
         } else {

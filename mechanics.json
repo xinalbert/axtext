@@ -201,8 +201,8 @@
   {
    "name": "editor Tab focus",
    "group": "behavior",
-   "value": "Tab indents and Shift+Tab outdents while keeping focus in the editor. In the Replace panel they move between the input fields.",
-   "source": "src/ui/keys.rs and src/view/panels.rs"
+   "value": "Tab inserts a tab or the configured indentation spaces at each caret. In space indentation mode, Tab and Backspace move to the next or previous indentation stop by adding or deleting leading spaces. When text is selected, Tab indents the affected lines. Shift+Tab outdents the current or selected lines. Tab and Shift+Tab keep focus in the editor and move between the input fields in the Replace panel.",
+   "source": "src/ui/keys.rs, src/buffer/typing.rs and src/view/panels.rs"
   },
   {
    "name": "close files",

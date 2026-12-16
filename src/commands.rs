@@ -50,6 +50,7 @@ impl App {
             let edits_document = matches!(
                 it,
                 Intent::Insert(_)
+                    | Intent::InsertTab
                     | Intent::CommitIme(_)
                     | Intent::DeleteIme { .. }
                     | Intent::Backspace
@@ -70,6 +71,7 @@ impl App {
             match it {
                 Intent::Cmd(_) => unreachable!("command routed through process_input"),
                 Intent::Insert(s) => t.buf.type_text(s, now),
+                Intent::InsertTab => t.buf.insert_tab(now),
                 Intent::CommitIme(s) => t.buf.insert_transaction(s, now),
                 Intent::DeleteIme { before, after } => t.buf.delete_ime(*before, *after, now),
                 Intent::Backspace => t.buf.backspace(now),

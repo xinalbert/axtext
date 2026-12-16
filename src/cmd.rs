@@ -343,6 +343,7 @@ impl Cmd {
 pub enum Intent {
     Cmd(Cmd),
     Insert(String),
+    InsertTab,
     CommitIme(String),
     DeleteIme {
         before: usize,

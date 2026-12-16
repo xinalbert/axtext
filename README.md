@@ -401,7 +401,9 @@ the window.
 | ⌘P / ⌘⇧P / Ctrl G | Go to file, open the command palette or go to line |
 | ⌘K ⌘B | Toggle the sidebar |
 | Ctrl + backtick | Open the command console |
-| Tab / Shift + Tab | Indent or outdent in the focused editor |
+| Tab | Insert a tab or spaces at the caret. Advance to the next stop within leading spaces in space indentation mode. Indent lines when text is selected. |
+| Shift + Tab | Outdent the current or selected lines |
+| Backspace | Delete the previous character or the selection. Return to the previous stop within leading spaces in space indentation mode. |
 | Ctrl + Tab / Ctrl + Shift + Tab | Switch tabs on macOS, Windows, and Linux |
 | ⌘PageUp / ⌘PageDown (Ctrl on Windows/Linux) | Previous or next document tab |
 | ⌘1 through ⌘8 / ⌘9 (Ctrl on Windows/Linux) | Select a document tab by position or jump to the last tab |

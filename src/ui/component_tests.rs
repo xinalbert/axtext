@@ -119,7 +119,7 @@ fn arrows_keep_editor_focus_and_move_or_extend_the_caret() {
 }
 
 #[test]
-fn tab_indents_without_moving_focus_out_of_the_editor() {
+fn tab_inserts_at_the_caret_without_moving_editor_focus() {
     let ctx = Context::default();
     let settings = Settings {
         git_enabled: false,
@@ -146,6 +146,10 @@ fn tab_indents_without_moving_focus_out_of_the_editor() {
     }
     frame(&mut app, &ctx, vec![Event::Text("!".into())]);
     assert_eq!(app.buf().unwrap().line_text(0), "!text");
+    frame(&mut app, &ctx, tap_tab(Modifiers::NONE));
+    assert_eq!(app.buf().unwrap().line_text(0), "!    text");
+    assert_eq!(app.buf().unwrap().head(), Pt::new(0, 5));
+    assert!(app.editor_has_input(&ctx));
     assert!(app.find_text.is_empty() && app.replace_text.is_empty());
 }
 

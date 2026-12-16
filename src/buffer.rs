@@ -879,6 +879,11 @@ impl Buffer {
                 if region.is_empty() {
                     if !forward {
                         if let Some(pair) = self.empty_pair(region.head) { return pair; }
+                        let head = region.head;
+                        if head.col > 0 && self.in_space_indent(head) {
+                            let previous_stop = (head.col - 1) / self.indent_size * self.indent_size;
+                            return Pt::new(head.line, previous_stop)..head;
+                        }
                     }
                     let other = self.step_grapheme(region.head, forward);
                     other.min(region.head)..other.max(region.head)
@@ -1169,11 +1174,7 @@ impl Buffer {
                 range.start.line..=end
             })
             .collect();
-        let unit = if self.translate_tabs_to_spaces {
-            " ".repeat(self.indent_size)
-        } else {
-            "\t".into()
-        };
+        let unit = self.indent_unit();
         let edits: Vec<_> = lines
             .into_iter()
             .rev()
@@ -1196,6 +1197,11 @@ impl Buffer {
             })
             .collect();
         self.replace_ranges(edits, now_ms);
+    }
+
+    fn in_space_indent(&self, point: Pt) -> bool {
+        self.translate_tabs_to_spaces
+            && self.lines[point.line].has_space_prefix(point.col)
     }
 
     /// `super+/` — toggle a `//` or `#` comment on the caret's lines.
