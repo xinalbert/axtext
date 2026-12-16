@@ -168,6 +168,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out verified release history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Download release archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -208,8 +215,22 @@ jobs:
               exit 0
             fi
           else
+            notes="$RUNNER_TEMP/axtext-release-highlights.md"
+            previous_tag=$(
+              gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                --jq '.[] | select(.published_at and (.draft | not) and (.prerelease | not)) | [.published_at, .tag_name] | @tsv' \
+                | LC_ALL=C sort -r | cut -f2 \
+                | python3 ../scripts/generate_release_highlights.py --tag "$RELEASE_TAG" \
+                  --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --output "$notes"
+            )
+            notes_args=()
+            if [[ -n "$previous_tag" ]]; then
+              notes_args+=(--notes-start-tag "$previous_tag")
+            fi
+            cat "$notes" >> "$GITHUB_STEP_SUMMARY"
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "axtext $RELEASE_TAG" --generate-notes
+              --draft --verify-tag --title "axtext $RELEASE_TAG" \
+              --notes-file "$notes" --generate-notes "${notes_args[@]}"
           fi
           gh release upload "$RELEASE_TAG" "${assets[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false

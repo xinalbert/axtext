@@ -42,7 +42,11 @@ git push github "refs/tags/$release_tag"
 The tagged commit must include the [Release workflow](../../.github/workflows/release.yml).
 The workflow verifies the tag and version metadata, then builds and tests x86_64
 and ARM64 on Windows, macOS, and Linux. When all six builds succeed, it publishes
-a GitHub Release with generated notes and `SHA256SUMS`.
+a GitHub Release with `SHA256SUMS`. The release notes open with **Highlights**,
+a full changelog link, and changes grouped by topic with links to individual
+commits. The workflow starts the highlights after the most recently published
+release in the tagged commit's history, or uses that history for the first
+release. GitHub's generated notes follow the highlights.
 
 | Platform | Files in the release |
 | --- | --- |
