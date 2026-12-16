@@ -1,0 +1,37 @@
+{
+  "name": "objective-c",
+  "contributes": {
+    "languages": [
+      {
+        "id": "objective-c",
+        "aliases": [
+          "Objective-C"
+        ],
+        "extensions": [
+          ".m"
+        ]
+      },
+      {
+        "id": "objective-cpp",
+        "aliases": [
+          "Objective-C++"
+        ],
+        "extensions": [
+          ".mm"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "objective-c",
+        "scopeName": "source.objc",
+        "path": "./syntaxes/objective-c.tmLanguage.json"
+      },
+      {
+        "language": "objective-cpp",
+        "scopeName": "source.objcpp",
+        "path": "./syntaxes/objective-c++.tmLanguage.json"
+      }
+    ]
+  }
+}

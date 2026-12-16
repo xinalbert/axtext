@@ -1,0 +1,28 @@
+{
+  "name": "fsharp",
+  "contributes": {
+    "languages": [
+      {
+        "id": "fsharp",
+        "aliases": [
+          "F#",
+          "FSharp",
+          "fsharp"
+        ],
+        "extensions": [
+          ".fs",
+          ".fsi",
+          ".fsx",
+          ".fsscript"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "fsharp",
+        "scopeName": "source.fsharp",
+        "path": "./syntaxes/fsharp.tmLanguage.json"
+      }
+    ]
+  }
+}

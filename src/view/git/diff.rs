@@ -8,19 +8,11 @@ use crate::git::diff::{Document, Kind};
 use egui::{Align, Layout, UiBuilder};
 
 pub(in crate::view) fn added(pal: Palette) -> Color32 {
-    theme::hex(if pal.appearance == crate::theme::Scheme::Dark {
-        0xa6da95
-    } else {
-        0x247234
-    })
+    pal.diff_added()
 }
 
 pub(in crate::view) fn removed(pal: Palette) -> Color32 {
-    theme::hex(if pal.appearance == crate::theme::Scheme::Dark {
-        0xf38ba8
-    } else {
-        0xad2336
-    })
+    pal.diff_removed()
 }
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {

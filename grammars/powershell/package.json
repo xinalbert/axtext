@@ -1,0 +1,32 @@
+{
+  "name": "powershell",
+  "contributes": {
+    "languages": [
+      {
+        "id": "powershell",
+        "aliases": [
+          "PowerShell",
+          "powershell",
+          "ps",
+          "ps1",
+          "pwsh"
+        ],
+        "extensions": [
+          ".ps1",
+          ".psm1",
+          ".psd1",
+          ".pssc",
+          ".psrc"
+        ],
+        "firstLine": "^#!\\s*/.*\\bpwsh\\b"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "powershell",
+        "scopeName": "source.powershell",
+        "path": "./syntaxes/powershell.tmLanguage.json"
+      }
+    ]
+  }
+}

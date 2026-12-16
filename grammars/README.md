@@ -1,13 +1,15 @@
 # axtext TextMate grammars
 
 axtext reads `.tmLanguage.json` from disk at startup. It selects a grammar by
-exact filename, longest matching extension, or the grammar's `firstLineMatch`,
+exact filename, filename pattern, longest matching extension, or first line,
 in that order. The current tab's language button and **Set Syntax…** let you
 override detection or switch to **Plain Text**.
 
-The repository provides R, Rust, Python, JavaScript, TypeScript, C, C++,
-Shell, JSON, HTML, Markdown, YAML, CSS and XML grammars, with supporting
-grammars and selected injections.
+The bundled grammars cover C, C++, C#, Clojure, Dart, F#, Go, Groovy, Java,
+JavaScript, Julia, Lua, Objective-C, Objective-C++, Perl, PHP, Python, R,
+Raku, Ruby, Rust, SQL, Swift, TypeScript, PowerShell, Shell and Windows Batch.
+They also cover CSS, Less, SCSS, HTML, XML, JSON, YAML, TOML, Markdown,
+TeX, LaTeX, BibTeX, Dockerfiles, Makefiles, dotenv, diffs and Git files.
 
 ## Add a grammar
 
@@ -18,8 +20,11 @@ selection for `sample.xyz`. Restart axtext after changing the files.
 
 To reuse a VS Code grammar package, put its directory directly under
 `grammars/` with the `package.json` and its relative grammar paths intact.
-axtext reads `contributes.languages` for aliases, extensions and exact
-filenames, and `contributes.grammars` for paths, scopes and `injectTo`.
+axtext reads `contributes.languages` for aliases, extensions, `filenames`,
+`filenamePatterns` and `firstLine`, and `contributes.grammars` for paths,
+scopes and `injectTo`. Patterns without `/` match the filename. Patterns
+with `/` match the path. A grammar's `firstLineMatch` takes precedence over
+the package's `firstLine` for that grammar.
 Copy grammars referenced by an `include` into the catalog as well.
 Loose injection files can declare an `injectTo` array alongside their
 `injectionSelector`. VS Code extension code is never needed for grammar
@@ -40,10 +45,14 @@ text palette. Large-file mode uses plain text layout to keep scrolling responsiv
 
 ## Sources and licenses
 
-These assets come from the VS Code extensions at commit
+Most assets come from the VS Code extensions at commit
 `397ab50eab36d78e1ccf8786e80a198dbf2839f2`. The `package.json` files retain
 the language and grammar fields axtext uses, with a few existing axtext file
 associations carried over. The JavaScript regex grammar was
 converted from its original plist to JSON. The VS Code license and applicable
 upstream notices are included with these files.
 [VS Code extensions](https://github.com/microsoft/vscode/tree/397ab50eab36d78e1ccf8786e80a198dbf2839f2/extensions) · [License](LICENSE.txt) · [Third-party notices](ThirdPartyNotices.txt)
+
+The TOML grammars come from Taplo at commit
+`08f343be02ce1b20296470396a42f0fa47820449`.
+[Taplo grammar sources](https://github.com/tamasfe/taplo/tree/08f343be02ce1b20296470396a42f0fa47820449/editors/vscode) · [Taplo license](toml/LICENSE)

@@ -1,0 +1,35 @@
+{
+  "name": "groovy",
+  "contributes": {
+    "languages": [
+      {
+        "id": "groovy",
+        "aliases": [
+          "Groovy",
+          "groovy"
+        ],
+        "extensions": [
+          ".groovy",
+          ".gvy",
+          ".gradle",
+          ".jenkinsfile",
+          ".nf"
+        ],
+        "filenames": [
+          "Jenkinsfile"
+        ],
+        "filenamePatterns": [
+          "Jenkinsfile*"
+        ],
+        "firstLine": "^#!.*\\bgroovy\\b"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "groovy",
+        "scopeName": "source.groovy",
+        "path": "./syntaxes/groovy.tmLanguage.json"
+      }
+    ]
+  }
+}

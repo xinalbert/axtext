@@ -1,0 +1,23 @@
+{
+  "name": "dart",
+  "contributes": {
+    "languages": [
+      {
+        "id": "dart",
+        "aliases": [
+          "Dart"
+        ],
+        "extensions": [
+          ".dart"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "dart",
+        "scopeName": "source.dart",
+        "path": "./syntaxes/dart.tmLanguage.json"
+      }
+    ]
+  }
+}

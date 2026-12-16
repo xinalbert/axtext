@@ -50,7 +50,9 @@ Each text range outlines its adjoining visual rows as one shape. A selected
 line ending adds one glyph advance, including on an empty line. Detached
 regions have separate outlines. Search highlights still use their own fill.
 The active theme maps those scopes to the palette above. Automatic syntax
-detection is the default, and each tab can select a grammar or Plain Text.
+detection is the default. It checks exact filename, filename pattern, longest
+matching extension, and first line in that order. Each tab can select a grammar
+or Plain Text.
 
 **Chrome (UI) colours** — `Theme - Default/Default.sublime-theme` "variables" block
 (`base_hue = hsl(215, 10%, 50%)`; light appearance is `l(+30%)`, dark `l(-28%)`):

@@ -1,0 +1,62 @@
+{
+  "name": "ruby",
+  "contributes": {
+    "languages": [
+      {
+        "id": "ruby",
+        "aliases": [
+          "Ruby",
+          "rb"
+        ],
+        "extensions": [
+          ".rb",
+          ".rbx",
+          ".rjs",
+          ".gemspec",
+          ".rake",
+          ".ru",
+          ".erb",
+          ".podspec",
+          ".rbi"
+        ],
+        "filenames": [
+          "rakefile",
+          "gemfile",
+          "guardfile",
+          "podfile",
+          "capfile",
+          "cheffile",
+          "hobofile",
+          "vagrantfile",
+          "appraisals",
+          "rantfile",
+          "berksfile",
+          "berksfile.lock",
+          "thorfile",
+          "puppetfile",
+          "dangerfile",
+          "brewfile",
+          "fastfile",
+          "appfile",
+          "deliverfile",
+          "matchfile",
+          "scanfile",
+          "snapfile",
+          "gymfile",
+          "Gemfile",
+          "Rakefile",
+          "Podfile",
+          "Vagrantfile"
+        ],
+        "firstLine": "^#!\\s*/.*\\bruby\\b"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "ruby",
+        "scopeName": "source.ruby",
+        "path": "./syntaxes/ruby.tmLanguage.json"
+      }
+    ]
+  }
+}

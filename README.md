@@ -345,7 +345,8 @@ out after 45 seconds. Git writes are serialized across axtext windows.
 
 ## Syntax highlighting
 
-Open an R, Rust, Python, or other supported file to use its TextMate grammar.
+Open a supported file to use its TextMate grammar. Built-in grammars include
+Rust, Python, Go, Java, C#, Swift, SQL, TOML, Dockerfiles and Makefiles.
 Click the language in the status bar or run **Set Syntax…** in the command
 palette to choose a grammar, **Automatic**, or **Plain Text** for the current
 tab. The editor reads `.tmLanguage.json` files at startup. See the

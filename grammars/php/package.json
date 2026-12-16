@@ -1,0 +1,33 @@
+{
+  "name": "php",
+  "contributes": {
+    "languages": [
+      {
+        "id": "php",
+        "aliases": [
+          "PHP",
+          "php"
+        ],
+        "extensions": [
+          ".php",
+          ".php4",
+          ".php5",
+          ".phtml",
+          ".ctp"
+        ],
+        "firstLine": "^#!\\s*/.*\\bphp\\b"
+      }
+    ],
+    "grammars": [
+      {
+        "scopeName": "source.php",
+        "path": "./syntaxes/php.tmLanguage.json"
+      },
+      {
+        "language": "php",
+        "scopeName": "text.html.php",
+        "path": "./syntaxes/html.tmLanguage.json"
+      }
+    ]
+  }
+}

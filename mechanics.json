@@ -455,7 +455,7 @@
   {
    "name": "syntax highlighting",
    "group": "colors",
-   "value": "External TextMate .tmLanguage.json files with automatic detection and a per-tab syntax choice",
+   "value": "External TextMate .tmLanguage.json files with detection by exact filename, filename pattern, longest extension, or first line in that order, and a per-tab syntax choice",
    "source": "src/grammars.rs and src/grammars/highlight.rs"
   },
   {

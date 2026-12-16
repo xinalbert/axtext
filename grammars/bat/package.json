@@ -1,0 +1,25 @@
+{
+  "name": "bat",
+  "contributes": {
+    "languages": [
+      {
+        "id": "bat",
+        "aliases": [
+          "Batch",
+          "bat"
+        ],
+        "extensions": [
+          ".bat",
+          ".cmd"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "bat",
+        "scopeName": "source.batchfile",
+        "path": "./syntaxes/batchfile.tmLanguage.json"
+      }
+    ]
+  }
+}

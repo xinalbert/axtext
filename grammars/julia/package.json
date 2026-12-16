@@ -1,0 +1,25 @@
+{
+  "name": "julia",
+  "contributes": {
+    "languages": [
+      {
+        "id": "julia",
+        "aliases": [
+          "Julia",
+          "julia"
+        ],
+        "extensions": [
+          ".jl"
+        ],
+        "firstLine": "^#!\\s*/.*\\bjulia[0-9.-]*\\b"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "julia",
+        "scopeName": "source.julia",
+        "path": "./syntaxes/julia.tmLanguage.json"
+      }
+    ]
+  }
+}

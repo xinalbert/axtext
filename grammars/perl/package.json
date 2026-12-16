@@ -1,0 +1,54 @@
+{
+  "name": "perl",
+  "contributes": {
+    "languages": [
+      {
+        "id": "perl",
+        "aliases": [
+          "Perl",
+          "perl"
+        ],
+        "extensions": [
+          ".pl",
+          ".pm",
+          ".pod",
+          ".t",
+          ".PL",
+          ".psgi"
+        ],
+        "firstLine": "^#!.*\\bperl\\b"
+      },
+      {
+        "id": "raku",
+        "aliases": [
+          "Raku",
+          "Perl6",
+          "perl6"
+        ],
+        "extensions": [
+          ".raku",
+          ".rakumod",
+          ".rakutest",
+          ".rakudoc",
+          ".nqp",
+          ".p6",
+          ".pl6",
+          ".pm6"
+        ],
+        "firstLine": "^#!.*\\b(?:raku|perl6)\\b"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "perl",
+        "scopeName": "source.perl",
+        "path": "./syntaxes/perl.tmLanguage.json"
+      },
+      {
+        "language": "raku",
+        "scopeName": "source.perl.6",
+        "path": "./syntaxes/perl6.tmLanguage.json"
+      }
+    ]
+  }
+}

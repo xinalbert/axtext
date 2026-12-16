@@ -17,6 +17,9 @@ pub enum Scope {
     Punct,
     Tag,
     Invalid,
+    Added,
+    Removed,
+    Changed,
 }
 
 #[derive(Clone, Copy, Debug)]

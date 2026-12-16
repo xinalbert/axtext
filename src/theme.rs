@@ -323,8 +323,27 @@ impl Palette {
             Support | Variable => self.support,
             Entity => self.entity,
             Invalid => self.invalid,
+            Added => self.diff_added(),
+            Removed => self.diff_removed(),
+            Changed => self.number,
             Operator | Punct | Text => self.foreground,
         }
+    }
+
+    pub fn diff_added(&self) -> Color32 {
+        hex(if self.appearance == Scheme::Dark {
+            0xa6da95
+        } else {
+            0x247234
+        })
+    }
+
+    pub fn diff_removed(&self) -> Color32 {
+        hex(if self.appearance == Scheme::Dark {
+            0xf38ba8
+        } else {
+            0xad2336
+        })
     }
 
     /// Overview strip: the gutter colour, since the studied editor draws the

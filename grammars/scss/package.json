@@ -1,0 +1,28 @@
+{
+  "name": "scss",
+  "contributes": {
+    "languages": [
+      {
+        "id": "scss",
+        "aliases": [
+          "SCSS",
+          "scss"
+        ],
+        "extensions": [
+          ".scss"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "scss",
+        "scopeName": "source.css.scss",
+        "path": "./syntaxes/scss.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.sassdoc",
+        "path": "./syntaxes/sassdoc.tmLanguage.json"
+      }
+    ]
+  }
+}

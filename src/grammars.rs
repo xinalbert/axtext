@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use globset::{GlobBuilder, GlobMatcher};
 use irosashi::{Highlighter, HighlighterBuilder, Session};
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,6 +27,13 @@ pub struct Catalog {
     names: BTreeMap<String, String>,
     extensions: BTreeMap<String, String>,
     filenames: BTreeMap<String, String>,
+    filename_patterns: Vec<FilenamePattern>,
+}
+
+struct FilenamePattern {
+    matcher: GlobMatcher,
+    whole_path: bool,
+    scope: String,
 }
 
 impl Catalog {
@@ -76,9 +84,7 @@ impl Catalog {
     ) -> Option<&'a str> {
         match selection {
             Selection::Auto => path
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                .and_then(|name| self.scope_for_name(name))
+                .and_then(|path| self.scope_for_path(path))
                 .or_else(|| {
                     let registry = self.highlighter.as_ref()?.registry();
                     self.names
@@ -90,12 +96,29 @@ impl Catalog {
         }
     }
 
-    fn scope_for_name(&self, name: &str) -> Option<(&String, &String)> {
-        let scope = self.filenames.get(name).or_else(|| {
-            let name = name.to_ascii_lowercase();
-            name.match_indices('.')
-                .find_map(|(dot, _)| self.extensions.get(&name[dot + 1..]))
-        })?;
+    fn scope_for_path(&self, path: &Path) -> Option<(&String, &String)> {
+        let name = path.file_name()?.to_str()?;
+        let scope = self
+            .filenames
+            .get(name)
+            .or_else(|| {
+                self.filename_patterns.iter().rev().find_map(|pattern| {
+                    let candidate = if pattern.whole_path {
+                        path
+                    } else {
+                        Path::new(name)
+                    };
+                    pattern
+                        .matcher
+                        .is_match(candidate)
+                        .then_some(&pattern.scope)
+                })
+            })
+            .or_else(|| {
+                let name = name.to_ascii_lowercase();
+                name.match_indices('.')
+                    .find_map(|(dot, _)| self.extensions.get(&name[dot + 1..]))
+            })?;
         self.names.get_key_value(scope)
     }
 
@@ -128,6 +151,7 @@ struct Assets {
     names: BTreeMap<String, String>,
     extensions: BTreeMap<String, String>,
     filenames: BTreeMap<String, String>,
+    filename_patterns: Vec<FilenamePattern>,
 }
 
 impl Assets {
@@ -213,14 +237,24 @@ impl Assets {
             .into_iter()
             .flat_map(|lang| lang.extensions.iter().cloned());
         let package_entry = expected_scope.is_some();
-        if let Some(lang) = language {
-            for filename in &lang.filenames {
-                self.filenames.insert(filename.clone(), scope.clone());
-            }
-        }
         if injections.is_empty()
             && (!package_entry || language.is_some() || !fields.file_types.is_empty())
         {
+            if let Some(lang) = language {
+                for filename in &lang.filenames {
+                    self.filenames.insert(filename.clone(), scope.clone());
+                }
+                for pattern in &lang.filename_patterns {
+                    match GlobBuilder::new(pattern).literal_separator(true).build() {
+                        Ok(glob) => self.filename_patterns.push(FilenamePattern {
+                            matcher: glob.compile_matcher(),
+                            whole_path: pattern.contains('/'),
+                            scope: scope.clone(),
+                        }),
+                        Err(error) => eprintln!("TextMate filename pattern {pattern}: {error}"),
+                    }
+                }
+            }
             for ext in fields.file_types.into_iter().chain(extensions) {
                 self.extensions.insert(
                     ext.trim_start_matches('.').to_ascii_lowercase(),
@@ -230,7 +264,11 @@ impl Assets {
             self.names.insert(scope.clone(), name);
         }
         grammar["injectTo"] = serde_json::json!(injections);
-        grammar["firstLineMatch"] = serde_json::json!(fields.first_line_match);
+        let first_line = fields
+            .first_line_match
+            .as_deref()
+            .or_else(|| language.and_then(|lang| lang.first_line.as_deref()));
+        grammar["firstLineMatch"] = serde_json::json!(first_line);
         self.grammars.insert(scope, grammar);
     }
 
@@ -252,6 +290,7 @@ impl Assets {
                 names: self.names,
                 extensions: self.extensions,
                 filenames: self.filenames,
+                filename_patterns: self.filename_patterns,
             },
             Err(error) => {
                 eprintln!("TextMate catalog: {error}");
@@ -298,6 +337,7 @@ struct Contributions {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Language {
     id: String,
     #[serde(default)]
@@ -306,6 +346,9 @@ struct Language {
     extensions: Vec<String>,
     #[serde(default)]
     filenames: Vec<String>,
+    #[serde(default)]
+    filename_patterns: Vec<String>,
+    first_line: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -334,6 +377,95 @@ struct GrammarFields {
 mod tests {
     use super::*;
     use irosashi::TokenizeOptions;
+
+    #[test]
+    fn added_syntaxes_are_detected_and_produce_highlighting() {
+        use crate::{buffer::Buffer, prefs::Settings, syntax::Scope};
+        use std::time::Instant;
+
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        let settings = Settings::default();
+        let mut uncolored = Vec::new();
+        for (file, expected, sample) in [
+            ("build.cmd", "source.batchfile", "REM a comment"),
+            ("main.clj", "source.clojure", "(def answer 42)"),
+            ("main.cs", "source.cs", "class Main {}"),
+            ("main.dart", "source.dart", "final n = 42;"),
+            ("fix.patch", "source.diff", "+added line"),
+            ("ci/Dockerfile.dev", "source.dockerfile", "FROM alpine:3"),
+            (".env.local", "source.dotenv", "KEY=\"value\""),
+            ("main.fs", "source.fsharp", "let n = 42"),
+            (".git/COMMIT_EDITMSG", "text.git-commit", "# Commit message"),
+            (
+                ".git/rebase-merge/done",
+                "text.git-rebase",
+                "pick abc123 Message",
+            ),
+            (".gitignore", "source.ignore", "# Build outputs"),
+            ("main.go", "source.go", "package main"),
+            ("Jenkinsfile", "source.groovy", "def n = 42"),
+            ("Main.java", "source.java", "public class Main {}"),
+            ("main.jl", "source.julia", "const n = 42"),
+            ("paper.bib", "text.bibtex", "@article{example,"),
+            ("paper.tex", "text.tex.latex", r"\section{Example}"),
+            ("paper.sty", "text.tex", "% Package comment"),
+            ("style.less", "source.css.less", "@primary: #ab12cd;"),
+            ("main.lua", "source.lua", "local n = 42"),
+            ("Makefile", "source.makefile", "# Build targets"),
+            ("main.m", "source.objc", "@interface Main : NSObject"),
+            ("main.mm", "source.objcpp", "@interface Main : NSObject"),
+            ("main.pl", "source.perl", "my $n = 42;"),
+            ("main.raku", "source.perl.6", "my $n = 42;"),
+            (
+                "index.php",
+                "text.html.php",
+                "<p><?php echo 'Hello'; ?></p>",
+            ),
+            ("build.ps1", "source.powershell", "# Build script"),
+            ("Gemfile", "source.ruby", "gem 'rake'"),
+            ("style.scss", "source.css.scss", "$primary: #ab12cd;"),
+            ("query.sql", "source.sql", "SELECT 42;"),
+            ("main.swift", "source.swift", "let n = 42"),
+            ("Cargo.lock", "source.toml", "version = 4"),
+        ] {
+            let scope = catalog.scope(&Selection::Auto, Some(Path::new(file)), sample);
+            assert_eq!(scope, Some(expected), "{file}");
+            let mut highlight = highlight::Highlight::new(catalog.session(expected).unwrap());
+            let buffer = Buffer::from_text(sample, &settings);
+            let spans = highlight.spans(&buffer, 0, Instant::now(), 1024).unwrap();
+            if !spans
+                .iter()
+                .any(|span| !matches!(span.scope, Scope::Operator | Scope::Punct))
+            {
+                uncolored.push(file);
+            }
+        }
+        assert!(
+            uncolored.is_empty(),
+            "No visible highlighting for {uncolored:?}"
+        );
+    }
+
+    #[test]
+    fn new_associations_respect_detection_priority() {
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        let shebang = "#!/usr/bin/env ruby";
+        for (file, expected) in [
+            ("script", Some("source.ruby")),
+            ("script.py", Some("source.python")),
+            ("Dockerfile.json", Some("source.dockerfile")),
+            ("Cargo.lock", Some("source.toml")),
+        ] {
+            assert_eq!(
+                catalog.scope(&Selection::Auto, Some(Path::new(file)), shebang),
+                expected
+            );
+        }
+        assert_eq!(
+            catalog.scope(&Selection::Auto, Some(Path::new("notes")), "raku example"),
+            None,
+        );
+    }
 
     #[test]
     fn vscode_grammars_resolve_multiline_rules_embedded_languages_and_injections() {

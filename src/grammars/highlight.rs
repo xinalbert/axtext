@@ -138,6 +138,9 @@ fn scope_color(name: &str) -> Option<Scope> {
         ("entity", _) | ("markup", Some("heading")) => Some(Scope::Entity),
         ("punctuation", _) => Some(Scope::Punct),
         ("invalid", _) => Some(Scope::Invalid),
+        ("markup", Some("inserted")) => Some(Scope::Added),
+        ("markup", Some("deleted")) => Some(Scope::Removed),
+        ("markup", Some("changed")) => Some(Scope::Changed),
         _ => None,
     }
 }

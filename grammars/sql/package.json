@@ -1,0 +1,25 @@
+{
+  "name": "sql",
+  "contributes": {
+    "languages": [
+      {
+        "id": "sql",
+        "aliases": [
+          "MS SQL",
+          "T-SQL"
+        ],
+        "extensions": [
+          ".sql",
+          ".dsql"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "sql",
+        "scopeName": "source.sql",
+        "path": "./syntaxes/sql.tmLanguage.json"
+      }
+    ]
+  }
+}
