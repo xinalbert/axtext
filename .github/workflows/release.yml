@@ -51,7 +51,7 @@ jobs:
     name: Build and package (${{ matrix.platform }})
     needs: verify
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -104,6 +104,13 @@ jobs:
 
       - name: Install Rust
         run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          env-vars: RUST CC CXX CFLAGS
+          shared-key: axtext-${{ matrix.target }}
+          save-if: 'false'
 
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
