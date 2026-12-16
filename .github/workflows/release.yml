@@ -147,8 +147,14 @@ jobs:
           New-Item -ItemType Directory -Path dist, $env:PACKAGE_NAME | Out-Null
           Copy-Item "target/$env:RELEASE_TARGET/release/axtext.exe" "$env:PACKAGE_NAME/"
           Copy-Item -Recurse grammars "$env:PACKAGE_NAME/"
-          & "./$env:PACKAGE_NAME/axtext.exe" --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $versionFile = Join-Path $env:RUNNER_TEMP 'axtext-version.txt'
+          $process = Start-Process -FilePath "./$env:PACKAGE_NAME/axtext.exe" -ArgumentList '--version' -RedirectStandardOutput $versionFile -Wait -PassThru
+          $version = ([string](Get-Content -Raw $versionFile)).Trim()
+          Remove-Item $versionFile
+          if ($process.ExitCode -ne 0 -or $version -notmatch '^axtext \d+\.\d+\.\d+(\+\d+)?$') {
+            throw "Could not read axtext.exe version (exit $($process.ExitCode)): $version"
+          }
+          Write-Output $version
           Compress-Archive -Path $env:PACKAGE_NAME -DestinationPath $env:ARCHIVE
 
       - name: Upload release archive

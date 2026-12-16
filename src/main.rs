@@ -6,6 +6,8 @@
 //!
 //! usage: axtext [--version] [--screenshot <out.png>] [file …]
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod accessibility;
 mod buffer;
 mod cmd;
@@ -51,15 +53,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }));
             }
             "-h" | "--help" => {
+                #[cfg(windows)]
+                attach_parent_console();
                 println!("usage: axtext [--version] [--screenshot <out.png>] [file …]");
                 return Ok(());
             }
             "-V" | "--version" => {
+                #[cfg(windows)]
+                attach_parent_console();
                 println!("axtext {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             other => files.push(PathBuf::from(other)),
         }
+    }
+
+    #[cfg(windows)]
+    if shot.is_some() {
+        attach_parent_console();
     }
 
     let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -140,4 +151,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("screenshot was blank or missing".into());
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn attach_parent_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(kind: u32) -> *mut std::ffi::c_void;
+    }
+    const STD_OUTPUT_HANDLE: u32 = -11_i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: These functions use only Win32 constants and do not dereference Rust pointers.
+    unsafe {
+        let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+        // Keep an inherited stdout pipe or file intact for scripted invocations.
+        if stdout.is_null() || stdout.addr() == usize::MAX {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
 }

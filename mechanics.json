@@ -686,7 +686,7 @@
    "group": "files",
    "value": "Blank untitled document when launching without files or a saved workspace",
    "source": "src/main.rs, src/ui.rs and src/ui/screenshot.rs",
-   "notes": "Screenshot mode can open the rendering sample."
+   "notes": "Windows starts in the GUI subsystem. Help, version and screenshot commands can attach to the calling console when stdout is unavailable. Screenshot mode can open the rendering sample."
   },
   {
    "name": "hot exit",
