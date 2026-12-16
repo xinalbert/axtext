@@ -73,7 +73,7 @@ impl Cell {
 
 struct WrapHeight {
     rows: usize,
-    text: std::sync::Weak<str>,
+    text: crate::buffer::WeakRow,
 }
 
 /// The glyph cache is bounded by the viewport. Measured wrap heights are stored independently.
@@ -274,10 +274,9 @@ impl Doc {
                 old.revision = revision;
                 if self.key.as_ref() == Some(&old) {
                     self.extra_rows.retain(|line, height| {
-                        buf.lines().get(*line).and_then(|row| row.flat()).is_some_and(|text| {
-                            std::ptr::addr_eq(height.text.as_ptr(), Arc::as_ptr(text))
-                                && height.text.strong_count() > 0
-                        })
+                        buf.lines()
+                            .get(*line)
+                            .is_some_and(|text| height.text.matches(text))
                     });
                 } else {
                     self.extra_rows.clear();
@@ -349,7 +348,7 @@ impl Doc {
             }
             let extra = galley.rows.len().saturating_sub(1);
             if extra > 0 {
-                let text = Arc::downgrade(text.flat().expect("only short lines wrap"));
+                let text = text.downgrade().expect("only short lines wrap");
                 let previous = self
                     .extra_rows
                     .insert(line, WrapHeight { rows: extra, text });

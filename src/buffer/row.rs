@@ -1,68 +1,107 @@
-//! Persistent chunks for wide rows. Only APIs requiring a contiguous &str
-//! materialize a full copy. Editing and painting work on the rope directly.
+//! Shared storage for parsed rows and persistent chunks for wide rows.
 use ropey::Rope;
 use std::borrow::Cow;
 use std::ops::{Deref, Range};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 const CHUNKED: usize = 64 * 1024;
 
 #[derive(Clone, Debug)]
-pub enum Row {
-    Flat(Arc<str>),
-    Wide(Arc<Wide>),
+pub struct Row {
+    storage: Arc<Storage>,
+    bytes: Range<u32>,
 }
 
 #[derive(Debug)]
-pub struct Wide {
+enum Storage {
+    Text(Box<str>),
+    Wide(Wide),
+}
+
+pub(crate) struct WeakRow {
+    storage: Weak<Storage>,
+    bytes: Range<u32>,
+}
+
+impl WeakRow {
+    pub(crate) fn matches(&self, row: &Row) -> bool {
+        self.bytes == row.bytes && self.storage.as_ptr() == Arc::as_ptr(&row.storage)
+    }
+}
+
+#[derive(Debug)]
+struct Wide {
     rope: Rope,
     flat: OnceLock<String>,
 }
 
 impl From<&str> for Row {
-    fn from(s: &str) -> Self {
-        if s.len() >= CHUNKED {
-            Self::chunked(Rope::from_str(s))
+    fn from(text: &str) -> Self {
+        if text.len() >= CHUNKED {
+            Self::chunked(Rope::from_str(text))
         } else {
-            Self::Flat(Arc::from(s))
+            Self::from_contiguous(text.into())
         }
     }
 }
 
 impl From<String> for Row {
-    fn from(s: String) -> Self {
-        Self::from(s.as_str())
+    fn from(text: String) -> Self {
+        if text.len() >= CHUNKED {
+            Self::chunked(Rope::from_str(&text))
+        } else {
+            Self::from_contiguous(text.into_boxed_str())
+        }
     }
 }
 
 impl Row {
+    pub(super) fn from_contiguous(text: Box<str>) -> Self {
+        let end = text.len().try_into().expect("bounded contiguous text block");
+        Self {
+            storage: Arc::new(Storage::Text(text)),
+            bytes: 0..end,
+        }
+    }
+
+    pub(super) fn subrow(&self, bytes: Range<u32>) -> Self {
+        debug_assert!(bytes.end <= self.bytes.end && self.bytes.start == 0);
+        Self {
+            storage: self.storage.clone(),
+            bytes,
+        }
+    }
+
     pub(super) fn chunked(rope: Rope) -> Self {
-        Self::Wide(Arc::new(Wide {
-            rope,
-            flat: OnceLock::new(),
-        }))
+        Self {
+            storage: Arc::new(Storage::Wide(Wide {
+                rope,
+                flat: OnceLock::new(),
+            })),
+            bytes: 0..0,
+        }
     }
 
     pub fn len(&self) -> usize {
-        match self {
-            Self::Flat(s) => s.len(),
-            Self::Wide(w) => w.rope.len_bytes(),
+        match self.storage.as_ref() {
+            Storage::Text(_) => (self.bytes.end - self.bytes.start) as usize,
+            Storage::Wide(w) => w.rope.len_bytes(),
         }
     }
 
     pub(super) fn indentation(&self) -> (usize, bool) {
-        match self {
-            Self::Flat(s) => {
-                let rest = s.trim_start_matches(' ');
-                (s.len() - rest.len(), rest.starts_with('\t'))
-            }
-            Self::Wide(w) => {
+        match self.storage.as_ref() {
+            Storage::Wide(w) => {
                 let mut chars = w.rope.chars().peekable();
                 let mut spaces = 0;
                 while chars.next_if_eq(&' ').is_some() {
                     spaces += 1;
                 }
                 (spaces, chars.next() == Some('\t'))
+            }
+            _ => {
+                let rest = self.trim_start_matches(' ');
+                (self.len() - rest.len(), rest.starts_with('\t'))
             }
         }
     }
@@ -72,45 +111,50 @@ impl Row {
     }
 
     pub fn char_count(&self) -> usize {
-        match self {
-            Self::Flat(s) => s.chars().count(),
-            Self::Wide(w) => w.rope.len_chars(),
+        match self.storage.as_ref() {
+            Storage::Wide(w) => w.rope.len_chars(),
+            _ => self.chars().count(),
         }
     }
 
     pub fn ptr_eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Flat(a), Self::Flat(b)) => Arc::ptr_eq(a, b),
-            (Self::Wide(a), Self::Wide(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
+        self.bytes == other.bytes && Arc::ptr_eq(&self.storage, &other.storage)
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.storage, &other.storage)
     }
 
     #[cfg(test)]
     pub fn is_chunked_without_copy(&self) -> bool {
-        matches!(self, Self::Wide(w) if w.flat.get().is_none())
+        matches!(&*self.storage, Storage::Wide(w) if w.flat.get().is_none())
     }
 
     pub(super) fn parts(&self, trim: bool) -> impl Iterator<Item = &str> + Clone {
-        let (single, chunks) = match self {
-            Self::Wide(w) if !trim => (None, Some(w.rope.chunks())),
+        let (single, chunks) = match self.storage.as_ref() {
+            Storage::Wide(w) if !trim => (None, Some(w.rope.chunks())),
             _ if trim => (Some(self.trim_end_matches([' ', '\t'])), None),
             _ => (Some(&**self), None),
         };
         single.into_iter().chain(chunks.into_iter().flatten())
     }
 
-    pub fn flat(&self) -> Option<&Arc<str>> {
-        match self {
-            Self::Flat(s) => Some(s),
-            Self::Wide(_) => None,
-        }
+    pub(crate) fn downgrade(&self) -> Option<WeakRow> {
+        (!self.is_chunked()).then(|| WeakRow {
+            storage: Arc::downgrade(&self.storage),
+            bytes: self.bytes.clone(),
+        })
+    }
+
+    pub(crate) fn is_chunked(&self) -> bool {
+        matches!(&*self.storage, Storage::Wide(_))
     }
 
     // Supply Unicode segmentation with neighbouring chunks only on demand.
     pub(super) fn grapheme(&self, col: usize, forward: bool, snap: bool) -> usize {
         use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
-        let Self::Wide(w) = self else {
+        let Storage::Wide(w) = self.storage.as_ref() else {
             unreachable!("only chunked rows need a chunk cursor");
         };
         let rope = &w.rope;
@@ -147,38 +191,39 @@ impl Row {
     }
 
     pub(super) fn byte_at(&self, col: usize) -> usize {
-        match self {
-            Self::Flat(s) => super::byte_at_col(s, col),
-            Self::Wide(w) => w.rope.char_to_byte(col.min(w.rope.len_chars())),
+        match self.storage.as_ref() {
+            Storage::Wide(w) => w.rope.char_to_byte(col.min(w.rope.len_chars())),
+            _ => super::byte_at_col(self, col),
         }
     }
 
     pub(super) fn append_to(&self, cols: Range<usize>, dst: &mut String) {
-        match self {
-            Self::Flat(s) => dst.push_str(&s[self.byte_at(cols.start)..self.byte_at(cols.end)]),
-            Self::Wide(w) => {
+        match self.storage.as_ref() {
+            Storage::Wide(w) => {
                 let end = cols.end.min(w.rope.len_chars());
                 dst.extend(w.rope.slice(cols.start.min(end)..end).chunks());
             }
+            _ => dst.push_str(&self[self.byte_at(cols.start)..self.byte_at(cols.end)]),
         }
     }
 
     pub fn slice(&self, col: usize, count: usize) -> (Range<usize>, Cow<'_, str>) {
-        match self {
-            Self::Flat(s) => {
-                if col == 0 && count >= s.len() {
-                    return (0..s.len(), Cow::Borrowed(s));
-                }
-                let start = super::byte_at_col(s, col);
-                let end = start + super::byte_at_col(&s[start..], count);
-                (start..end, Cow::Borrowed(&s[start..end]))
-            }
-            Self::Wide(w) => {
+        match self.storage.as_ref() {
+            Storage::Wide(w) => {
                 let start = col.min(w.rope.len_chars());
                 let end = start.saturating_add(count).min(w.rope.len_chars());
                 let span = w.rope.slice(start..end);
                 let byte = w.rope.char_to_byte(start);
                 (byte..byte + span.len_bytes(), Cow::from(span))
+            }
+            _ => {
+                let text: &str = self;
+                if col == 0 && count >= text.len() {
+                    return (0..text.len(), Cow::Borrowed(text));
+                }
+                let start = super::byte_at_col(text, col);
+                let end = start + super::byte_at_col(&text[start..], count);
+                (start..end, Cow::Borrowed(&text[start..end]))
             }
         }
     }
@@ -190,8 +235,8 @@ impl Row {
         insert: &str,
         tail: Option<(&Self, usize)>,
     ) -> Self {
-        if head.is_some_and(|(r, _)| r.flat().is_none())
-            || tail.is_some_and(|(r, _)| r.flat().is_none())
+        if head.is_some_and(|(r, _)| r.is_chunked())
+            || tail.is_some_and(|(r, _)| r.is_chunked())
         {
             let mut rope = Rope::new();
             if let Some((row, col)) = head {
@@ -211,9 +256,9 @@ impl Row {
     }
 
     fn to_rope(&self) -> Rope {
-        match self {
-            Self::Wide(w) => w.rope.clone(),
-            Self::Flat(s) => Rope::from_str(s),
+        match self.storage.as_ref() {
+            Storage::Wide(w) => w.rope.clone(),
+            _ => Rope::from_str(self),
         }
     }
 
@@ -226,7 +271,7 @@ impl Row {
     }
 
     pub(super) fn edit(&self, cols: Range<usize>, insert: &str) -> Option<Self> {
-        let Self::Wide(w) = self else { return None };
+        let Storage::Wide(w) = self.storage.as_ref() else { return None };
         let mut rope = w.rope.clone();
         if !cols.is_empty() {
             rope.remove(cols.clone());
@@ -238,9 +283,9 @@ impl Row {
     }
 
     pub(super) fn matches(&self, text: &str) -> bool {
-        match self {
-            Self::Flat(s) => &**s == text,
-            Self::Wide(w) => w.rope == text,
+        match self.storage.as_ref() {
+            Storage::Wide(w) => w.rope == text,
+            _ => &**self == text,
         }
     }
 }
@@ -248,16 +293,22 @@ impl Row {
 impl Deref for Row {
     type Target = str;
     fn deref(&self) -> &str {
-        match self {
-            Self::Flat(s) => s,
-            Self::Wide(w) => w.flat.get_or_init(|| w.rope.to_string()),
+        match self.storage.as_ref() {
+            Storage::Text(text) => &text[self.bytes.start as usize..self.bytes.end as usize],
+            Storage::Wide(w) => w.flat.get_or_init(|| w.rope.to_string()),
         }
     }
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Self) -> bool {
-        self.ptr_eq(other) || **self == **other
+        self.ptr_eq(other)
+            || match (self.storage.as_ref(), other.storage.as_ref()) {
+                (Storage::Wide(a), Storage::Wide(b)) => a.rope == b.rope,
+                (Storage::Wide(wide), _) => wide.rope == &**other,
+                (_, Storage::Wide(wide)) => wide.rope == &**self,
+                _ => **self == **other,
+            }
     }
 }
 impl Eq for Row {}

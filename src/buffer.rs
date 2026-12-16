@@ -8,13 +8,13 @@ use crate::file_io::{Encoding, FileStamp, Format, LineEnding};
 use crate::prefs::{is_bidi_control, Settings};
 use crate::syntax::Lang;
 use std::ops::Range;
-use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod line_anchors;
 mod persistence;
 mod row;
 pub use row::Row;
+pub(crate) use row::WeakRow;
 #[cfg(test)]
 mod tests;
 mod typing;
@@ -922,7 +922,7 @@ impl Buffer {
                 },
             );
         }
-        if self.lines[point.line].flat().is_none() {
+        if self.lines[point.line].is_chunked() {
             let col = self.lines[point.line].grapheme(point.col, forward, false);
             return Pt::new(point.line, col);
         }
@@ -948,7 +948,7 @@ impl Buffer {
         if point.col == 0 || point.col == len || len == self.lines[point.line].len() {
             return point;
         }
-        if self.lines[point.line].flat().is_none() {
+        if self.lines[point.line].is_chunked() {
             let col = self.lines[point.line].grapheme(point.col, false, true);
             return Pt::new(point.line, col);
         }
@@ -1462,10 +1462,20 @@ struct ParsedRows {
     partial: Option<ropey::RopeBuilder>,
     lines: Lines,
     endings: Vec<LineEnding>,
-    shared: std::collections::HashSet<Arc<str>>,
+    shared: std::collections::HashMap<Box<str>, Row>,
+    block: String,
+    pending: Vec<PendingRow>,
+}
+
+enum PendingRow {
+    Ready(Row),
+    Packed(Range<u32>),
 }
 
 impl ParsedRows {
+    const BLOCK_BYTES: usize = 64 * 1024;
+    const BLOCK_ROWS: usize = 4096;
+
     // A row spanning blocks is built directly in persistent chunks.
     fn push_block(&mut self, text: &str, last: bool) {
         for (line, ending) in line_parts(text) {
@@ -1477,27 +1487,86 @@ impl ParsedRows {
                 }
                 break;
             }
-            let row = if let Some(mut builder) = self.partial.take() {
+            if let Some(mut builder) = self.partial.take() {
                 builder.append(line);
-                Row::from_edit(builder.finish())
-            } else if line.len() <= 64 {
-                if let Some(row) = self.shared.get(line) {
-                    Row::Flat(row.clone())
-                } else {
-                    let row: Arc<str> = Arc::from(line);
-                    if self.shared.len() < 512 {
-                        self.shared.insert(row.clone());
-                    }
-                    Row::Flat(row)
-                }
+                self.push_row(PendingRow::Ready(Row::from_edit(builder.finish())));
             } else {
-                // Share runs without hashing arbitrary large lines.
-                match self.lines.back() {
-                    Some(prev) if prev.matches(line) => prev.clone(),
-                    _ => Row::from(line),
-                }
-            };
-            self.lines.push_back(row);
+                self.push_line(line);
+            }
         }
+        if last {
+            self.flush();
+        }
+    }
+
+    fn push_line(&mut self, line: &str) {
+        if line.len() <= 64 {
+            if let Some(shared) = self.shared.get(line) {
+                self.push_row(PendingRow::Ready(shared.clone()));
+                return;
+            }
+            if self.shared.len() < 512 || line.is_empty() {
+                let shared = Row::from(line);
+                self.shared.insert(line.into(), shared.clone());
+                self.push_row(PendingRow::Ready(shared));
+                return;
+            }
+        }
+
+        // Keep sharing runs of identical rows, including across block boundaries.
+        let previous = match self.pending.last() {
+            Some(PendingRow::Packed(range))
+                if &self.block[range.start as usize..range.end as usize] == line =>
+            {
+                Some(PendingRow::Packed(range.clone()))
+            }
+            Some(PendingRow::Ready(row)) if row.matches(line) => {
+                Some(PendingRow::Ready(row.clone()))
+            }
+            None => self
+                .lines
+                .back()
+                .filter(|row| row.matches(line))
+                .cloned()
+                .map(PendingRow::Ready),
+            _ => None,
+        };
+        if let Some(row) = previous {
+            self.push_row(row);
+            return;
+        }
+        if line.len() >= Self::BLOCK_BYTES {
+            self.push_row(PendingRow::Ready(Row::from(line)));
+            return;
+        }
+        if self.block.len() + line.len() + 1 > Self::BLOCK_BYTES {
+            self.flush();
+        }
+        let start = self.block.len() as u32;
+        self.block.push_str(line);
+        let end = self.block.len() as u32;
+        self.block.push('\n');
+        self.push_row(PendingRow::Packed(start..end));
+    }
+
+    fn push_row(&mut self, row: PendingRow) {
+        match row {
+            PendingRow::Ready(row) if self.pending.is_empty() => self.lines.push_back(row),
+            _ => self.pending.push(row),
+        }
+        if self.pending.len() == Self::BLOCK_ROWS {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let block = Row::from_contiguous(std::mem::take(&mut self.block).into_boxed_str());
+        self.lines.extend(self.pending.drain(..).map(|row| match row {
+            PendingRow::Ready(row) => row,
+            PendingRow::Packed(range) => block.subrow(range),
+        }));
     }
 }

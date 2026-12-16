@@ -1,10 +1,9 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use irosashi::{ScopeListId, Session, StateStack, Token, TokenizeOptions};
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, WeakRow};
 use crate::syntax::Scope;
 
 pub struct Span {
@@ -14,7 +13,7 @@ pub struct Span {
 }
 
 struct LineState {
-    text: Option<Weak<str>>,
+    text: Option<WeakRow>,
     end: StateStack,
 }
 
@@ -40,9 +39,7 @@ impl Highlight {
             .iter()
             .zip(buffer.lines())
             .take_while(|(cached, text)| {
-                cached.text.as_ref().zip(text.flat()).is_some_and(|(old, row)| {
-                    std::ptr::eq(old.as_ptr(), Arc::as_ptr(row))
-                })
+                cached.text.as_ref().is_some_and(|old| old.matches(text))
             })
             .count();
         self.states.truncate(unchanged);
@@ -110,7 +107,7 @@ impl Highlight {
         let result = self.session.tokenize_line(source, before, line == 0, options);
         if line == self.states.len() {
             self.states.push(LineState {
-                text: text.flat().map(Arc::downgrade),
+                text: text.downgrade(),
                 end: result.state,
             });
         }

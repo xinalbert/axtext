@@ -543,6 +543,25 @@ fn streaming_open_preserves_split_unicode_mixed_endings_and_final_row() {
 }
 
 #[test]
+fn packed_rows_keep_distinct_identity_across_edits_and_undo() {
+    let text: String = (0..8000).map(|row| format!("行 {row:04}\r\n")).collect();
+    let mut buffer = buf(&text);
+    let first = buffer.lines()[512].clone();
+    let next = buffer.lines()[513].clone();
+    let later = buffer.lines()[7500].clone();
+    assert!(first.shares_storage(&next));
+    assert!(!first.shares_storage(&later));
+    assert!(!first.downgrade().unwrap().matches(&next));
+    buffer.set_single_caret(Pt::new(512, 1));
+    buffer.insert_transaction("🙂", 1.0);
+    assert_eq!(buffer.line_text(512), "行🙂 0512");
+    assert!(next.ptr_eq(&buffer.lines()[513]));
+    buffer.undo(2.0);
+    assert!(first.ptr_eq(&buffer.lines()[512]));
+    assert_eq!(buffer.as_text(&Settings::default()), text);
+}
+
+#[test]
 fn streaming_keeps_a_huge_line_after_a_short_row() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let text = format!("{}\n{}", "a".repeat(123), "x".repeat(FAST_LAYOUT_BYTES));
