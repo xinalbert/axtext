@@ -5,24 +5,28 @@ use crate::cmd::Cmd;
 use crate::git::Snapshot;
 use crate::theme;
 use crate::ui::{App, STATUS_H};
-use axeguiponent::{StatusBar, StatusBarStyle, StatusItem};
+use axeguiponent::{StatusBarStyle, StatusItem};
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{vec2, Frame, Id, Margin, Rect, Sense, Stroke, StrokeKind, Vec2};
+use egui::{
+    Align, Button, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense, Sides, Stroke,
+    StrokeKind, UiBuilder, vec2,
+};
+
+#[derive(Clone, Copy, Debug, Hash)]
+enum Action {
+    Sidebar,
+    Line,
+    Encoding,
+    Ending,
+    Syntax,
+    Reload,
+    CancelOpen,
+    PreviousPage,
+    NextPage,
+    Git,
+}
 
 pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
-    #[derive(Clone, Copy, Debug, Hash)]
-    enum Action {
-        Sidebar,
-        Line,
-        Encoding,
-        Ending,
-        Syntax,
-        Reload,
-        CancelOpen,
-        PreviousPage,
-        NextPage,
-        Git,
-    }
     let pal = app.pal;
     let locale = app.locale;
     let saving = locale.text("status-saving");
@@ -35,16 +39,17 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     let plain = locale.text("syntax-plain");
     let mixed = locale.text("status-mixed-endings");
     let repository = app.status_repository();
-    let mut message = Vec::new();
-    if app.is_saving() {
-        message.push(StatusItem::text(&saving).color(pal.caret));
+    let message = if app.is_saving() {
+        Some(StatusItem::text(&saving).color(pal.caret))
     } else if app.is_loading() {
-        message.push(StatusItem::button(&opening, Action::CancelOpen).color(pal.caret));
+        Some(StatusItem::button(&opening, Action::CancelOpen).color(pal.caret))
     } else if app.time < app.status_until {
-        message.push(StatusItem::text(app.status.as_str()).color(pal.caret));
+        Some(StatusItem::text(app.status.as_str()).color(pal.caret))
     } else if app.tabs.get(app.cur).is_some_and(|tab| tab.external_change) {
-        message.push(StatusItem::button(&changed, Action::Reload).color(pal.caret));
-    }
+        Some(StatusItem::button(&changed, Action::Reload).color(pal.caret))
+    } else {
+        None
+    };
     let mut right = Vec::new();
     let tab_info;
     let page_info;
@@ -56,6 +61,10 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
         let count = tab.selected_char_count();
         let buffer = &tab.buf;
         let head = buffer.head();
+        if count > 0 {
+            selected_chars = locale.with("status-selected-chars", [("count", count.into())]);
+            right.push(StatusItem::text(&selected_chars));
+        }
         if buffer.regions().len() > 1 {
             selection_info = locale.with(
                 "status-selections", [("count", buffer.regions().len().into())],
@@ -113,18 +122,16 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
             ),
             StatusItem::button(buffer.format.encoding.label(), Action::Encoding),
         ]);
-        if count > 0 {
-            selected_chars = locale.with("status-selected-chars", [("count", count.into())]);
-            right.push(StatusItem::text(&selected_chars));
-        }
         right.push(StatusItem::button(&tab_info.1, Action::Line));
     }
 
+    let font = mono(theme::UI_FONT_SM);
+    let item_height = STATUS_H - 10.0;
     let style = StatusBarStyle {
-        font: mono(theme::UI_FONT_SM),
+        font: font.clone(),
         text: pal.panel_fg,
         button_fill: pal.widget_bg,
-        item_height: STATUS_H - 10.0,
+        item_height,
     };
     let frame = Frame::new()
         .fill(pal.panel_bg)
@@ -133,23 +140,45 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
         .exact_size(STATUS_H)
         .frame(frame)
         .show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = ui.available_height();
-            ui.horizontal(|ui| {
-                let toggle = sidebar_toggle(app, ui);
-                let git_clicked = repository
-                    .as_deref()
-                    .is_some_and(|repo| repository_button(app, ui, repo).clicked());
-                let action = StatusBar::new(Id::unique("axtext.status"))
-                    .style(style)
-                    .show(ui, message.as_slice(), &right);
-                if toggle.clicked() {
-                    Some(Action::Sidebar)
-                } else if git_clicked {
-                    Some(Action::Git)
-                } else {
-                    action
-                }
-            }).inner
+            let available = ui.available_rect_before_wrap();
+            let row =
+                Rect::from_center_size(available.center(), vec2(available.width(), item_height));
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(row)
+                    .layout(Layout::left_to_right(Align::Center)),
+                |ui| {
+                    ui.spacing_mut().interact_size.y = item_height;
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let toggle = sidebar_toggle(app, ui);
+                    let git_clicked = repository
+                        .as_deref()
+                        .is_some_and(|repo| repository_button(app, ui, repo, &font).clicked());
+                    let (left_action, right_action) = Sides::new().shrink_left().show(
+                        ui,
+                        |ui| {
+                            ui.shrink_clip_rect(ui.max_rect());
+                            message.as_ref().and_then(|item| status_item(ui, item, &style))
+                        },
+                        |ui| {
+                            ui.shrink_clip_rect(ui.max_rect());
+                            let mut action = None;
+                            for item in right.iter().rev() {
+                                action = status_item(ui, item, &style).or(action);
+                            }
+                            action
+                        },
+                    );
+                    if toggle.clicked() {
+                        Some(Action::Sidebar)
+                    } else if git_clicked {
+                        Some(Action::Git)
+                    } else {
+                        left_action.or(right_action)
+                    }
+                },
+            )
+            .inner
         });
     app.reg.status = panel.response.rect;
     match panel.inner {
@@ -170,20 +199,54 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     }
 }
 
-fn repository_button(app: &App, ui: &mut egui::Ui, repo: &Snapshot) -> egui::Response {
+fn status_item(
+    ui: &mut egui::Ui,
+    item: &StatusItem<'_, Action>,
+    style: &StatusBarStyle,
+) -> Option<Action> {
+    let text = RichText::new(item.label)
+        .font(style.font.clone())
+        .color(item.color.unwrap_or(style.text));
+    if let Some(action) = item.action {
+        let response = ui
+            .push_id(action, |ui| {
+                ui.add(
+                    Button::new(text)
+                        .truncate()
+                        .fill(style.button_fill)
+                        .stroke(Stroke::NONE)
+                        .min_size(vec2(30.0, style.item_height)),
+                )
+            })
+            .inner;
+        response.clicked().then_some(action)
+    } else {
+        ui.add(Label::new(text).truncate());
+        None
+    }
+}
+
+fn repository_button(
+    app: &App,
+    ui: &mut egui::Ui,
+    repo: &Snapshot,
+    font: &FontId,
+) -> egui::Response {
     let pal = app.pal;
     let count = repo.changes.len();
     let painter = ui.painter();
-    let font = egui::FontId::proportional(theme::UI_FONT);
     let badge =
         (count > 0).then(|| painter.layout_no_wrap(count.to_string(), font.clone(), pal.panel_fg));
     let badge_width = badge.as_ref().map_or(0.0, |galley| galley.size().x + 12.0);
     let branch_width = (ui.available_width() * 0.24).clamp(32.0, 180.0);
-    let mut job = LayoutJob::simple_singleline(repo.branch.clone(), font, pal.panel_fg);
+    let mut job = LayoutJob::simple_singleline(repo.branch.clone(), font.clone(), pal.panel_fg);
     job.wrap = TextWrapping::truncate_at_width(branch_width);
     let branch = painter.layout_job(job);
     let (rect, response) = ui.allocate_exact_size(
-        vec2(27.0 + branch.size().x + badge_width, ui.available_height()),
+        vec2(
+            27.0 + branch.size().x + badge_width,
+            ui.spacing().interact_size.y,
+        ),
         Sense::click(),
     );
     let label = app.locale.with(
@@ -228,7 +291,7 @@ fn sidebar_toggle(app: &App, ui: &mut egui::Ui) -> egui::Response {
     } else {
         "sidebar-show"
     });
-    let rect = ui.allocate_space(Vec2::new(24.0, ui.available_height())).1;
+    let rect = ui.allocate_space(vec2(24.0, ui.spacing().interact_size.y)).1;
     let response = ui.interact(rect, Id::unique("axtext.status.sidebar"), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -257,8 +320,95 @@ fn sidebar_toggle(app: &App, ui: &mut egui::Ui) -> egui::Response {
         } else {
             app.pal.panel_fg
         },
-        17.0,
+        16.0,
     );
     outline_focused_button(ui, &response, app.pal);
     response.on_hover_text(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer::Buffer;
+    use crate::prefs::Settings;
+    use crate::ui::Tab;
+    use egui::{Pos2, RawInput, Shape};
+
+    #[test]
+    fn selection_count_leads_the_centered_status_items() {
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            interface_language: crate::i18n::Language::English,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings.clone(), &[], None, None);
+        let mut buffer = Buffer::from_text("甲\n\t乙", &settings);
+        buffer.dirty = true;
+        buffer.select_all();
+        app.tabs[0] = Tab::new(buffer);
+        let message = "The editor shows a long status message on the left side";
+        app.set_status(message);
+        let count = app
+            .locale
+            .with("status-selected-chars", [("count", 4.into())]);
+        let plain = app.locale.text("syntax-plain");
+        let position = app.locale.with(
+            "status-position",
+            [("line", 2.into()), ("column", 3.into())],
+        );
+
+        for (width, message_visible) in [(1000.0, true), (560.0, true), (460.0, false)] {
+            let mut toggle = Rect::NOTHING;
+            let output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 500.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    status_bar(&mut app, ui, &ctx);
+                    toggle = ctx
+                        .read_response(Id::unique("axtext.status.sidebar"))
+                        .unwrap()
+                        .rect;
+                },
+            );
+            let label_rect = |label: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|entry| match &entry.shape {
+                        Shape::Text(text) if text.galley.text() == label => {
+                            let rect = text.galley.rect.translate(text.pos.to_vec2());
+                            let visible = rect.intersect(entry.clip_rect);
+                            visible.is_positive().then_some(visible)
+                        }
+                        _ => None,
+                    })
+            };
+            let center = app.reg.status.center().y;
+            let message_rect = label_rect(message);
+            let count_rect = label_rect(&count).unwrap();
+            let dirty_rect = label_rect("●").unwrap();
+            let plain_rect = label_rect(&plain).unwrap();
+            let position_rect = label_rect(&position).unwrap();
+            for rect in [toggle, count_rect, dirty_rect, plain_rect, position_rect]
+                .into_iter()
+                .chain(message_rect)
+            {
+                assert!(
+                    (rect.center().y - center).abs() <= 1.0,
+                    "{rect:?}, center {center}"
+                );
+            }
+            assert_eq!(message_rect.is_some(), message_visible, "width {width}");
+            if let Some(message_rect) = message_rect {
+                assert!(toggle.right() <= message_rect.left());
+                assert!(message_rect.right() <= count_rect.left());
+            }
+            assert!(count_rect.right() <= dirty_rect.left());
+            assert!(dirty_rect.right() <= plain_rect.left());
+            assert!(plain_rect.right() <= position_rect.left());
+            output.drop_without_applying_deltas();
+        }
+    }
 }

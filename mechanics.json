@@ -277,7 +277,7 @@
    "name": "status bar placement",
    "group": "layout",
    "value": "Full window width below the sidebar and editor",
-   "notes": "The first item is a 24-point sidebar toggle icon, before Git and status messages. Its state and Show/Hide tooltip follow sidebar visibility; clicks reuse the menu command and persist side_bar_visible. Available in empty windows; no sidebar button remains in the tab bar. Settings keeps its separate pane layout.",
+   "notes": "The sidebar toggle, Git item, status messages and editor indicators share a vertically centered row. Status text uses the same 11-point monospace font. The 24-point sidebar toggle is first, before Git and status messages. Its state and Show/Hide tooltip follow sidebar visibility; clicks reuse the menu command and persist side_bar_visible. Available in empty windows; no sidebar button remains in the tab bar. Settings keeps its separate pane layout.",
    "source": "src/view/status.rs"
   },
   {
@@ -290,7 +290,7 @@
   {
    "name": "selection character count",
    "group": "layout",
-   "value": "Total across nonempty selections, beside the line and column button",
+   "value": "Total across nonempty selections, first in the right-hand status group",
    "notes": "Counts Unicode scalar values and one character per document line break.",
    "source": "src/buffer.rs and src/view/status.rs"
   },
