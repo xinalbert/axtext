@@ -340,6 +340,20 @@ impl Buffer {
         text
     }
 
+    pub(crate) fn lines_in(&self, range: Range<Pt>) -> Lines {
+        let mut lines = self.lines.clone().slice(range.start.line..=range.end.line);
+        if lines.len() == 1 {
+            lines[0] = lines[0].excerpt(range.start.col..range.end.col);
+        } else {
+            let last = lines.len() - 1;
+            lines[last] = lines[last].excerpt(0..range.end.col);
+            if range.start.col > 0 {
+                lines[0] = lines[0].excerpt(range.start.col..usize::MAX);
+            }
+        }
+        lines
+    }
+
     fn range_bytes(&self, range: Range<Pt>) -> usize {
         let first = &self.lines[range.start.line];
         let start = first.byte_at(range.start.col);
@@ -404,6 +418,15 @@ impl Buffer {
         replacements: impl IntoIterator<Item = (Range<Pt>, T)>,
         now_ms: f64,
     ) -> Option<Pt> {
+        self.replace_ranges_tracking(replacements, now_ms, None)
+    }
+
+    pub(crate) fn replace_ranges_tracking<T: AsRef<str>>(
+        &mut self,
+        replacements: impl IntoIterator<Item = (Range<Pt>, T)>,
+        now_ms: f64,
+        mut tracked: Option<&mut Pt>,
+    ) -> Option<Pt> {
         let mut replacements = replacements.into_iter().peekable();
         replacements.peek()?;
         self.begin_edit(now_ms, true);
@@ -411,6 +434,9 @@ impl Buffer {
         for (range, text) in replacements {
             let text = normalize_newlines(text.as_ref());
             let end = self.replace(range.clone(), &text);
+            if let Some(point) = tracked.as_deref_mut() {
+                *point = move_after_replace(*point, &range, end);
+            }
             edits.push((range, end));
             self.reveal = Some(end);
         }

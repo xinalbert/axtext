@@ -238,6 +238,24 @@ impl Row {
         }
     }
 
+    pub(super) fn excerpt(&self, cols: Range<usize>) -> Self {
+        match self.storage.as_ref() {
+            Storage::Text(_) => {
+                let start = self.bytes.start + self.byte_at(cols.start) as u32;
+                let end = self.bytes.start + self.byte_at(cols.end) as u32;
+                Self {
+                    storage: self.storage.clone(),
+                    bytes: start..end,
+                }
+            }
+            Storage::Wide(w) => {
+                let mut rope = w.rope.clone();
+                rope.split_off(cols.end.min(rope.len_chars()));
+                Self::from_edit(rope.split_off(cols.start))
+            }
+        }
+    }
+
     pub(super) fn append_to(&self, cols: Range<usize>, dst: &mut String) {
         match self.storage.as_ref() {
             Storage::Wide(w) => {

@@ -675,6 +675,13 @@
    "source": "Preferences.sublime-settings:244"
   },
   {
+   "name": "find in selection",
+   "group": "search",
+   "value": "A toggle in Find and Replace limits queries and replacements to one selected range",
+   "source": "src/commands/find.rs, src/search.rs and src/view/panels.rs",
+   "notes": "Search operates on the selected text. The range follows replacements and must be selected again after a separate document edit."
+  },
+  {
    "name": "startup document",
    "group": "files",
    "value": "Blank untitled document when launching without files or a saved workspace",

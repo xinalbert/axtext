@@ -477,8 +477,9 @@ impl App {
         self.sync_split();
         self.cancel_composition();
         self.dragging = false;
-        self.search.clear();
+        self.search.clear_results();
         if self.tabs.is_empty() {
+            self.search.clear();
             self.reg.text = egui::Rect::NOTHING;
             self.reg.minimap = egui::Rect::NOTHING;
             if matches!(self.panel, PanelKind::Find | PanelKind::Replace) {

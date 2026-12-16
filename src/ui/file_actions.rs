@@ -452,7 +452,7 @@ impl App {
             self.file_actions.pending = None;
             self.file_actions.restore_focus = true;
         }
-        self.search.clear();
+        self.search.clear_results();
         self.refresh_side();
         self.sync_split();
         self.layout_dirty = true;

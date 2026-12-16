@@ -116,6 +116,16 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
                 app.focus(ctx, find_focus);
             }
         }
+        let scope_enabled = app.can_toggle_find_scope(ctx);
+        let scope = egui::Button::new(locale.text("find-in-selection").into_owned())
+            .selected(app.search.in_selection);
+        if ui.add_enabled(scope_enabled, scope)
+            .on_disabled_hover_text(locale.text("find-in-selection-tip").into_owned())
+            .clicked()
+        {
+            app.toggle_find_scope(ctx);
+            app.focus(ctx, find_focus);
+        }
         if replacing
             && ui
                 .add(egui::Button::new(locale.text("find-preserve").into_owned()).selected(app.preserve_case))
@@ -131,7 +141,9 @@ fn find_row(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette)
             .matches
             .as_ref()
             .map_or(0, |matches| matches.items.len());
-        let status = if app.search.is_running() {
+        let status = if app.find_scope_stale() {
+            locale.text("find-selection-stale")
+        } else if app.search.is_running() {
             if ui.button(locale.text("find-cancel").into_owned()).clicked() {
                 app.search.cancel();
             }

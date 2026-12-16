@@ -1545,6 +1545,54 @@ fn replace_enter_uses_the_new_field_text_and_advances_to_the_next_match() {
 }
 
 #[test]
+fn replace_in_selection_keeps_its_range_across_navigation_and_replacements() {
+    use egui::accesskit::{Action, ActionRequest, TreeId};
+    let ctx = Context::default();
+    ctx.enable_accesskit();
+    let settings = Settings::default();
+    let mut app = App::new(settings.clone(), &[], None, None);
+    let original = "一=12 一=23\n一=34 一=45";
+    app.tabs[0].replace_buffer(Buffer::from_text(original, &settings), None);
+    app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(1, 4), Pt::new(0, 5))]);
+    app.find_text = "一=(\\d+)".into();
+    app.find_regex = true;
+    app.replace_text = "number\n$1".into();
+    app.focus_editor(&ctx);
+    app.run(Cmd::Replace, &ctx);
+    let mut output = ctx.run_ui(RawInput::default(), |ui| view::paint(&mut app, ui));
+    let tree = output.platform_output.accesskit_update.take().unwrap();
+    output.drop_without_applying_deltas();
+    let scope_label = app.locale.text("find-in-selection");
+    let scope_button = tree.nodes.iter()
+        .find(|(_, node)| node.label() == Some(scope_label.as_ref()))
+        .unwrap().0;
+    frame(&mut app, &ctx, vec![Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Click,
+        target_node: scope_button,
+        target_tree: TreeId::ROOT,
+        data: None,
+    })]);
+    assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 2);
+    app.run(Cmd::ReplaceCurrent, &ctx);
+    assert_eq!(app.search.matches.as_ref().unwrap().items.len(), 1);
+    app.run(Cmd::ReplaceAll, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&settings), "一=12 number\n23\nnumber\n34 一=45");
+
+    app.run(Cmd::Undo, &ctx);
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&settings), original);
+    app.run(Cmd::ReplaceAll, &ctx);
+    assert!(app.find_scope_stale());
+    assert_eq!(app.buf().unwrap().as_text(&settings), original);
+
+    app.focus_editor(&ctx);
+    app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(0, 0), Pt::new(0, 4))]);
+    app.run(Cmd::Replace, &ctx);
+    app.run(Cmd::ReplaceAll, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&settings), "number\n12 一=23\n一=34 一=45");
+}
+
+#[test]
 fn scrolling_a_c_header_past_a_quoted_include_keeps_folding_available() {
     let ctx = Context::default();
     let settings = Settings {

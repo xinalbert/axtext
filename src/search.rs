@@ -118,6 +118,7 @@ fn max_newlines(hir: &Hir) -> Option<usize> {
 pub struct Key {
     pub document: DocumentVersion,
     pub query: Query,
+    pub selection: Option<Range<Pt>>,
 }
 
 pub struct Match {
@@ -131,6 +132,7 @@ pub struct Matches {
     by_line: bool,
     is_regex: bool,
     regex: Regex,
+    selected_lines: Option<(Pt, Lines)>,
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +183,10 @@ impl Matches {
         pattern: &'a str,
         preserve_case: bool,
     ) -> impl Iterator<Item = (Range<Pt>, String)> + 'a {
+        let (first_row, lines) = self
+            .selected_lines
+            .as_ref()
+            .map_or((0, lines), |(start, lines)| (start.line, lines));
         let needs_source = if self.is_regex {
             pattern.contains('$')
         } else {
@@ -197,7 +203,7 @@ impl Matches {
             let source = if let Some(text) = &document {
                 text
             } else {
-                let line = &lines[range.start.line];
+                let line = &lines[range.start.line - first_row];
                 if line.is_chunked() {
                     if cached_line != Some(range.start.line) {
                         scratch.clear();
@@ -488,6 +494,7 @@ fn matches(
         by_line: matches!(scope, Scope::Line),
         is_regex: query.regex,
         regex,
+        selected_lines: None,
     }))
 }
 
@@ -521,7 +528,27 @@ struct Worker {
 struct Request {
     lines: crate::buffer::Lines,
     query: Query,
+    selection_start: Option<Pt>,
     ctx: egui::Context,
+}
+
+fn search_snapshot(lines: Lines, query: &Query, start: Option<Pt>, cancel: &AtomicBool) -> Outcome {
+    let mut result = matches(&lines, query, cancel)?;
+    if let (Some(start), Some(result)) = (start, &mut result) {
+        let shift = |point: Pt| {
+            let col = if point.line == 0 {
+                start.col + point.col
+            } else {
+                point.col
+            };
+            Pt::new(start.line + point.line, col)
+        };
+        for hit in &mut result.items {
+            hit.region = Region::sel(shift(hit.region.anchor), shift(hit.region.head));
+        }
+        result.selected_lines = Some((start, lines));
+    }
+    Ok(result)
 }
 
 #[derive(Default)]
@@ -531,6 +558,8 @@ pub struct Search {
     pub error: Option<String>,
     pub index: Option<usize>,
     pub cancelled: bool,
+    pub(crate) selection: Option<(DocumentVersion, Range<Pt>)>,
+    pub(crate) in_selection: bool,
     navigation: Option<Navigation>,
     worker: Option<Worker>,
     pending: Option<Request>,
@@ -565,20 +594,27 @@ impl Search {
         self.matches = None;
         self.index = None;
         self.error = None;
-        if key.query.text.is_empty() {
+        if key.query.text.is_empty() || key.selection.as_ref().is_some_and(Range::is_empty) {
             return;
         }
-        if buffer.lines().len() < 4096 && buffer.lines().iter().all(|line| line.len() < 1024) {
-            self.store(matches(
-                buffer.lines(),
+        let lines = key.selection.clone().map_or_else(
+            || buffer.lines().clone(),
+            |range| buffer.lines_in(range),
+        );
+        let selection_start = key.selection.map(|range| range.start);
+        if lines.len() < 4096 && lines.iter().all(|line| line.len() < 1024) {
+            self.store(search_snapshot(
+                lines,
                 &key.query,
+                selection_start,
                 &AtomicBool::new(false),
             ));
             return;
         }
         self.pending = Some(Request {
-            lines: buffer.lines().clone(),
+            lines,
             query: key.query,
+            selection_start,
             ctx: ctx.clone(),
         });
         self.start_pending();
@@ -595,7 +631,7 @@ impl Search {
         let token = Arc::clone(&stop);
         let (send, result) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let result = matches(&request.lines, &request.query, &token);
+            let result = search_snapshot(request.lines, &request.query, request.selection_start, &token);
             let _ = send.send(result);
             request.ctx.request_repaint();
         });
@@ -612,6 +648,12 @@ impl Search {
     }
 
     pub fn clear(&mut self) {
+        self.clear_results();
+        self.selection = None;
+        self.in_selection = false;
+    }
+
+    pub(crate) fn clear_results(&mut self) {
         self.cancel();
         self.key = None;
         self.matches = None;
@@ -691,6 +733,39 @@ mod tests {
         search.poll();
         assert!(search.worker.is_none());
         assert!(search.matches.is_none() && search.key.is_none());
+    }
+
+    #[test]
+    fn small_selection_in_a_wide_row_keeps_capture_offsets_without_flattening() {
+        let prefix = "前".repeat(30_000);
+        let settings = crate::prefs::Settings::default();
+        let buffer = crate::buffer::Buffer::from_text(&format!("{prefix}键=42尾"), &settings);
+        let start = Pt::new(0, 30_000);
+        let range = start..Pt::new(0, 30_004);
+        let query = Query {
+            text: "^键=(\\d+)$".into(),
+            regex: true,
+            case: true,
+            word: false,
+        };
+        let mut search = Search::default();
+        search.start(
+            Key {
+                document: DocumentVersion { tab: 1, generation: 1, revision: 0 },
+                query,
+                selection: Some(range.clone()),
+            },
+            &buffer,
+            &egui::Context::default(),
+        );
+        assert!(!search.is_running());
+        let result = search.matches.as_ref().unwrap();
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(
+            result.replacements(&result.items, buffer.lines(), "$1", false).next(),
+            Some((range, "42".into())),
+        );
+        assert!(buffer.lines()[0].is_chunked_without_copy());
     }
 
     #[test]
