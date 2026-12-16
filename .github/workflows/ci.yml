@@ -59,8 +59,15 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
 
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          env-vars: RUST CC CXX CFLAGS
+          shared-key: axtext-${{ matrix.target }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
       - name: Build
-        run: cargo build --locked --target ${{ matrix.target }}
+        run: cargo build --locked --config .github/ci.toml --target ${{ matrix.target }}
 
       - name: Test
-        run: cargo test --locked --target ${{ matrix.target }}
+        run: cargo test --locked --config .github/ci.toml --target ${{ matrix.target }}
