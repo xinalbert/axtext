@@ -38,6 +38,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::SelectAll,
             Cmd::Find,
             Cmd::FindInFiles,
+            Cmd::FindInLargeFile,
             Cmd::Replace,
             Cmd::GotoLine,
             Cmd::FileAction(FileAction::Open),

@@ -271,7 +271,7 @@ impl App {
             return;
         }
         if background || should_load_in_background(path) {
-            self.start_load(path.to_owned(), encoding, None, None, ctx);
+            self.start_load(path.to_owned(), encoding, None, None, None, ctx);
             self.focus_editor(ctx);
             return;
         }
@@ -306,7 +306,7 @@ impl App {
             if let Some(view) = &tab.pending_view {
                 if let Some(path) = &view.path {
                     self.start_load(
-                        path.clone(), view.encoding, view.page_offset, Some(tab.document_version()), ctx,
+                        path.clone(), view.encoding, view.page_offset, Some(tab.document_version()), None, ctx,
                     );
                 }
             }
@@ -319,15 +319,9 @@ impl App {
         encoding: Option<Encoding>,
         offset: Option<u64>,
         replace: Option<DocumentVersion>,
+        expected_page: Option<FileStamp>,
         ctx: &egui::Context,
     ) {
-        let expected_page = if offset.is_some() && offset != Some(0) {
-            replace
-                .and_then(|version| self.tabs.iter().find(|tab| tab.id == version.tab))
-                .and_then(|tab| tab.buf.disk_stamp.clone())
-        } else {
-            None
-        };
         let replace = if let Some(version) = replace {
             self.cancel_tab_loads(version.tab);
             version
@@ -413,6 +407,41 @@ impl App {
         }
     }
 
+    pub(super) fn open_preview_search_page(
+        &mut self,
+        preview: &crate::project_search::Preview,
+        offset: u64,
+        ctx: &egui::Context,
+    ) -> bool {
+        let Some(index) = self.tabs.iter().position(|tab| {
+            tab.id == preview.tab
+                && tab.buf.path.as_ref() == Some(&preview.path)
+                && tab.buf.disk_stamp.as_ref() == Some(&preview.stamp)
+                && tab.buf.format.encoding == preview.encoding
+                && tab.page.is_some_and(|page| offset < page.len)
+        }) else {
+            return false;
+        };
+        if FileStamp::at(&preview.path).ok().flatten().as_ref() != Some(&preview.stamp) {
+            return false;
+        }
+        self.cur = index;
+        let tab = &self.tabs[index];
+        if tab.page.is_some_and(|page| page.offset != offset) || self.tab_is_loading(tab.id) {
+            self.start_load(
+                preview.path.clone(),
+                Some(preview.encoding),
+                Some(offset),
+                Some(tab.document_version()),
+                Some(preview.stamp.clone()),
+                ctx,
+            );
+        }
+        self.sync_split();
+        self.focus_editor(ctx);
+        true
+    }
+
     pub(crate) fn change_page(&mut self, forward: bool, ctx: &egui::Context) {
         let Some(tab) = self.tabs.get(self.cur) else { return };
         let (Some(page), Some(path)) = (tab.page, tab.buf.path.clone()) else {
@@ -429,6 +458,7 @@ impl App {
                 page.encoding,
                 Some(offset),
                 Some(tab.document_version()),
+                tab.buf.disk_stamp.clone(),
                 ctx,
             );
         }
@@ -939,7 +969,7 @@ impl App {
         if tab.pending_view.is_some() || tab.page.is_some() || should_load_in_background(&path) {
             let offset = tab.pending_view.as_ref().and_then(|view| view.page_offset)
                 .or_else(|| tab.page.map(|_| 0));
-            self.start_load(path, encoding, offset, Some(version), ctx);
+            self.start_load(path, encoding, offset, Some(version), None, ctx);
             return;
         }
         match Buffer::open(&path, &self.settings, encoding) {

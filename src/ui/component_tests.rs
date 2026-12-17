@@ -1873,3 +1873,51 @@ fn finish_external_command(app: &mut App, ctx: &Context) {
     }
     assert!(!app.external_command_running(), "{:?}", app.console_lines);
 }
+
+#[test]
+fn preview_search_jumps_to_another_page_and_rejects_a_changed_file() {
+    use crate::file_io::{read_page, Encoding, PAGE_BYTES};
+    use std::io::{Seek, SeekFrom, Write};
+    use std::sync::atomic::AtomicBool;
+    let ctx = Context::default();
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.as_file_mut().seek(SeekFrom::Start(PAGE_BYTES - 2)).unwrap();
+    file.write_all("\r\n第二页 needle\n".as_bytes()).unwrap();
+    file.flush().unwrap();
+    let settings = Settings { git_enabled: false, ..Settings::default() };
+    let mut app = App::new(settings, &[], None, None);
+    let (text, format, stamp, offset, len) = read_page(
+        file.path(), 0, Some(Encoding::Utf8), Encoding::Utf8, &AtomicBool::new(false),
+    ).unwrap();
+    let buffer = Buffer::from_page(&text, file.path(), format, stamp, &app.settings);
+    app.tabs[0].replace_buffer(buffer, Some(crate::loading::Page {
+        offset,
+        len,
+        encoding: Some(Encoding::Utf8),
+    }));
+
+    frame(&mut app, &ctx, vec![]);
+    app.run(Cmd::FindInLargeFile, &ctx);
+    frame(&mut app, &ctx, vec![Event::Text("needle".into())]);
+    assert_eq!(app.project_search.query, "needle");
+    frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.project_search.search.running() && std::time::Instant::now() < deadline {
+        app.project_search.search.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(app.project_search.search.results.as_ref().unwrap().count, 1);
+    app.open_project_hit(0, 0, &ctx);
+    assert!(app.is_loading());
+    while app.is_loading() && std::time::Instant::now() < deadline {
+        app.finish_loads(&ctx);
+        app.finish_project_jump(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(app.tabs[0].page.unwrap().offset, PAGE_BYTES);
+    assert_eq!(app.buf().unwrap().selection_text(), "needle");
+
+    file.write_all(b"changed\n").unwrap();
+    app.open_project_hit(0, 0, &ctx);
+    assert_eq!(app.status, app.locale.text("project-search-stale"));
+}

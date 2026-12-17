@@ -53,6 +53,7 @@ pub(crate) fn command_list() -> Vec<Cmd> {
         AddLineAbove,
         Find,
         FindInFiles,
+        FindInLargeFile,
         Replace,
         IncrementalFind,
         FindNext,

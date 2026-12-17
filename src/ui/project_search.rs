@@ -1,7 +1,7 @@
 use super::{App, Tab};
 use crate::buffer::Region;
 use crate::file_io::Encoding;
-use crate::project_search::{Search, Source};
+use crate::project_search::{Preview, Search, Source};
 use crate::search::Query;
 use egui::{Context, Id};
 
@@ -13,6 +13,7 @@ pub(crate) struct Panel {
     pub regex: bool,
     pub case: bool,
     pub search: Search,
+    pub preview: Option<Preview>,
     jump: Option<Jump>,
 }
 
@@ -20,6 +21,7 @@ struct Jump {
     tab: u64,
     source: Source,
     region: Region,
+    page_offset: Option<u64>,
 }
 
 pub(crate) fn field_ids() -> [Id; 2] {
@@ -31,6 +33,40 @@ pub(crate) fn field_ids() -> [Id; 2] {
 
 impl App {
     pub(crate) fn open_project_search(&mut self, ctx: &Context) {
+        if self.project_search.preview.take().is_some() {
+            self.project_search.search = Search::default();
+            self.project_search.jump = None;
+        }
+        self.show_search_sidebar(ctx);
+    }
+
+    pub(crate) fn open_preview_search(&mut self, ctx: &Context) {
+        let preview = self.tabs.get(self.cur).and_then(|tab| {
+            tab.page?;
+            Some(Preview {
+                tab: tab.id,
+                path: tab.buf.path.clone()?,
+                stamp: tab.buf.disk_stamp.clone()?,
+                encoding: tab.buf.format.encoding,
+            })
+        });
+        let Some(preview) = preview else {
+            self.set_message("preview-search-requires-preview");
+            return;
+        };
+        if !preview.supports_search() {
+            self.set_message("preview-search-encoding");
+            return;
+        }
+        if self.project_search.preview.as_ref() != Some(&preview) {
+            self.project_search.preview = Some(preview);
+            self.project_search.search = Search::default();
+            self.project_search.jump = None;
+        }
+        self.show_search_sidebar(ctx);
+    }
+
+    fn show_search_sidebar(&mut self, ctx: &Context) {
         self.project_search.open = true;
         self.side_open = true;
         self.source_control.open = false;
@@ -40,6 +76,7 @@ impl App {
     pub(crate) fn close_project_search(&mut self, ctx: &Context) {
         if std::mem::take(&mut self.project_search.open) {
             self.project_search.search.cancel();
+            self.project_search.jump = None;
             if !self.edit_focus {
                 self.focus_editor(ctx);
             }
@@ -47,6 +84,16 @@ impl App {
     }
 
     pub(crate) fn search_project(&mut self, ctx: &Context) {
+        if let Some(preview) = self.project_search.preview.clone() {
+            let panel = &mut self.project_search;
+            panel.search.start_preview(
+                preview,
+                panel.query.clone(),
+                panel.case,
+                ctx.clone(),
+            );
+            return;
+        }
         let open = self
             .tabs
             .iter()
@@ -89,8 +136,18 @@ impl App {
             return;
         };
         let region = hit.region;
+        let page_offset = hit.page_offset;
         let source = file.source.clone();
+        self.project_search.jump = None;
         let tab = match &source {
+            Source::Preview(preview) => {
+                let offset = page_offset.expect("paged search hit");
+                if !self.open_preview_search_page(preview, offset, ctx) {
+                    self.set_message("project-search-stale");
+                    return;
+                }
+                preview.tab
+            }
             Source::Open(version) => {
                 let Some(index) = self
                     .tabs
@@ -121,6 +178,7 @@ impl App {
             tab,
             source,
             region,
+            page_offset,
         });
         self.finish_project_jump(ctx);
     }
@@ -139,13 +197,19 @@ impl App {
         let tab: &mut Tab = &mut self.tabs[self.cur];
         let current = match jump.source {
             Source::Open(version) => tab.document_version() == version,
+            Source::Preview(preview) => {
+                tab.buf.path.as_ref() == Some(&preview.path)
+                    && tab.buf.disk_stamp.as_ref() == Some(&preview.stamp)
+                    && tab.buf.format.encoding == preview.encoding
+                    && tab.page.is_some_and(|page| Some(page.offset) == jump.page_offset)
+            }
             Source::Disk { stamp, encoding } => {
                 !tab.buf.dirty
                     && tab.buf.format.encoding == encoding
                     && tab.buf.disk_stamp.as_ref() == Some(&stamp)
             }
         };
-        if !current || tab.page.is_some() || tab.pending_view.is_some() {
+        if !current || tab.page.is_some() != jump.page_offset.is_some() || tab.pending_view.is_some() {
             self.set_message("project-search-stale");
             return;
         }

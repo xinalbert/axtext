@@ -4,8 +4,10 @@ use egui::{Button, Context, Key, Label, RichText, ScrollArea, TextEdit, Ui};
 
 pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
     let locale = app.locale;
-    ui.label(RichText::new(locale.text("project-search-title")).strong());
-    if app.folders.is_empty() {
+    let preview = app.project_search.preview.is_some();
+    let title = if preview { "cmd-find-in-large-file" } else { "project-search-title" };
+    ui.label(RichText::new(locale.text(title)).strong());
+    if !preview && app.folders.is_empty() {
         ui.label(locale.text("project-search-open-folder"));
         if ui.button(locale.text("cmd-open-folder")).clicked() {
             app.run(Cmd::OpenFolder(None), ctx);
@@ -26,35 +28,45 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
                 .hint_text(locale.text("find-placeholder"))
                 .desired_width(f32::INFINITY),
         );
-        let filter = ui.add(
-            TextEdit::singleline(&mut panel.filter)
-                .id(filter_id)
-                .hint_text(locale.text("project-search-filter"))
-                .desired_width(f32::INFINITY),
-        );
-        submit = (query.lost_focus() || filter.lost_focus()) && enter;
-        changed = query.changed() || filter.changed();
+        submit = query.lost_focus() && enter;
+        changed = query.changed();
+        if !preview {
+            let filter = ui.add(
+                TextEdit::singleline(&mut panel.filter)
+                    .id(filter_id)
+                    .hint_text(locale.text("project-search-filter"))
+                    .desired_width(f32::INFINITY),
+            );
+            submit |= filter.lost_focus() && enter;
+            changed |= filter.changed();
+        }
         ui.horizontal_wrapped(|ui| {
-            changed |= ui
-                .checkbox(&mut panel.case, locale.text("project-search-case"))
-                .changed();
-            changed |= ui
-                .checkbox(&mut panel.regex, locale.text("project-search-regex"))
-                .changed();
+            changed |= ui.checkbox(&mut panel.case, locale.text("project-search-case")).changed();
+            if !preview {
+                changed |= ui.checkbox(&mut panel.regex, locale.text("project-search-regex")).changed();
+            }
         });
     });
+    let valid = if preview {
+        crate::project_search::valid_preview_query(&panel.query)
+    } else {
+        !panel.query.is_empty()
+    };
+    if preview && !panel.query.is_empty() && !valid {
+        ui.label(locale.text("preview-search-query"));
+    }
     if running {
         if ui.button(locale.text("project-search-cancel")).clicked() {
             panel.search.cancel();
         }
     } else {
         let button = egui::Button::new(locale.text("cmd-find"));
-        submit |= ui.add_enabled(!panel.query.is_empty(), button).clicked();
+        submit |= ui.add_enabled(valid, button).clicked();
     }
     if changed {
         panel.search = Default::default();
     }
-    if submit {
+    if submit && valid {
         app.search_project(ctx);
     }
 
@@ -105,7 +117,16 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
                     let found = &group.hits[hit];
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
-                        let line = format!("{}  {}", found.region.anchor.line + 1, found.snippet);
+                        let row = found.region.anchor.line + 1;
+                        let position = if let Some(offset) = found.page_offset {
+                            locale.with("preview-search-position", [
+                                ("page", (offset / crate::file_io::PAGE_BYTES + 1).into()),
+                                ("line", row.into()),
+                            ])
+                        } else {
+                            row.to_string().into()
+                        };
+                        let line = format!("{position}  {}", found.snippet);
                         let row = ui.add(
                             Button::new(line)
                                 .frame_when_inactive(false)

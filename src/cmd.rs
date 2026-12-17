@@ -48,6 +48,7 @@ pub enum Cmd {
     Lowercase,
     Find,
     FindInFiles,
+    FindInLargeFile,
     Replace,
     IncrementalFind,
     FindNext,
@@ -197,6 +198,7 @@ impl Cmd {
             Lowercase => ("cmd-lowercase", "⌃⌘U"),
             Find => ("cmd-find", "⌘F"),
             FindInFiles => ("cmd-find-in-files", "⌥⇧⌘F"),
+            FindInLargeFile => ("cmd-find-in-large-file", ""),
             Replace => ("cmd-replace", "⌥⌘F"),
             IncrementalFind => ("cmd-incremental-find", "⌘I"),
             FindNext => ("cmd-find-next", "⌘G"),
@@ -299,7 +301,7 @@ impl Cmd {
             | AddLineAbove
             | DeleteToWordEnd
             | DeleteWordBack => "group-line",
-            Find | FindInFiles | Replace | IncrementalFind | FindNext | FindPrev | FindAll | NextResult
+            Find | FindInFiles | FindInLargeFile | Replace | IncrementalFind | FindNext | FindPrev | FindAll | NextResult
             | TogglePreserveCase | ToggleWholeWord | ToggleRegex | HidePanel => "group-find",
             GotoOverlay | CommandPalette | GotoLine | ToggleSideBar | TogglePanel => {
                 "group-goto"

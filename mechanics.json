@@ -199,6 +199,13 @@
    "notes": "User-configured programs run from the palette or an editor shortcut, with path substitution in individual arguments and working directory. The console shows stdout, stderr and exit status. Standard input is closed. Stop targets the launched process."
   },
   {
+   "name": "find across file pages",
+   "group": "behavior",
+   "value": {"max_query_chars": 4096, "max_results": 2000},
+   "source": "src/project_search/preview.rs and src/ui/project_search.rs",
+   "notes": "Cancellable literal search over the current preview's disk file. Results open the starting page and select the visible part of the match. Validates the file stamp."
+  },
+  {
    "name": "find in files",
    "group": "behavior",
    "value": {"max_file_bytes": 33554432, "max_results": 2000, "macos_shortcut": "Option+Shift+Cmd+F", "windows_linux_shortcut": "Ctrl+Alt+Shift+F"},

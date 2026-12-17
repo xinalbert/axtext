@@ -425,6 +425,7 @@ impl App {
             AddLineBelow => self.add_line(false, ctx),
             AddLineAbove => self.add_line(true, ctx),
             Find => self.open_find(false, ctx),
+            FindInLargeFile => self.open_preview_search(ctx),
             FindInFiles => self.open_project_search(ctx),
             Replace => self.open_find(true, ctx),
             IncrementalFind => self.open_find(false, ctx),

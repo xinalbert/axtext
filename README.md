@@ -267,6 +267,13 @@ To restrict Find and Replace to one range, select text before opening the panel 
 
 Use the search icon or **Edit → Find in Files…** to search all sidebar roots in the background. Enter a query, optionally filter filenames with `*.rs` or relative paths with `src/**/*.rs`, and press Enter or **Find**. Click a result under its filename to select the match. The search respects ignore files, skips hidden entries by default, and reads open files from the current window's buffers, including unsaved changes. It can be cancelled and skips symlinked entries and files over 32 MiB. Search results show up to 2,000 matches. Run the search again after changing a document or its file on disk.
 
+For a paged document, use **Edit → Find Across File Pages** or the command
+palette to search across the file. Enter single-line literal text of up to
+4,096 characters. The search reads pages in the background and returns up
+to 2,000 matches. Click a result to open its page and select the visible
+part of the match. The command supports UTF-8, UTF-16, Windows-1252, and
+ISO-8859-1. Results show the page and the line within that page.
+
 Copy and Cut include all selected ranges in document order, separated by newlines. With `copy_with_empty_selection` enabled, Copy copies the current line, and Cut removes every caret line once and copies the lines with newline separators. Cut can be undone in one step.
 
 The right side shows a searchable **Code Outline** by default. It lists functions

@@ -1,4 +1,7 @@
-//! Read-only background search over the current window's folder roots.
+//! Read-only background search over folder roots and paged files.
+
+mod preview;
+pub(crate) use preview::{valid_query as valid_preview_query, Preview};
 
 use crate::buffer::{DocumentVersion, Lines, Pt, Region};
 use crate::file_io::{self, Encoding, FileStamp};
@@ -21,6 +24,7 @@ pub(crate) type OpenFiles = Vec<(PathBuf, DocumentVersion, Lines)>;
 #[derive(Clone)]
 pub(crate) enum Source {
     Open(DocumentVersion),
+    Preview(Preview),
     Disk {
         stamp: FileStamp,
         encoding: Encoding,
@@ -30,6 +34,7 @@ pub(crate) enum Source {
 pub(crate) struct Hit {
     pub region: Region,
     pub snippet: String,
+    pub page_offset: Option<u64>,
 }
 
 pub(crate) struct FileMatches {
@@ -49,7 +54,7 @@ pub(crate) struct Results {
 
 struct Worker {
     cancel: Arc<AtomicBool>,
-    result: Receiver<Option<Results>>,
+    result: Receiver<Result<Option<Results>, String>>,
 }
 
 impl Drop for Worker {
@@ -103,19 +108,28 @@ impl Search {
                 }
             }
         };
-        let (send, result) = mpsc::sync_channel(1);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let stop = cancel.clone();
-        std::thread::spawn(move || {
-            let results = scan(
+        self.spawn(ctx, move |cancel| {
+            Ok(scan(
                 &roots,
                 open,
                 (&regex, query.by_line(&regex)),
                 filter.as_ref(),
                 fallback,
-                &stop,
-            );
-            let _ = send.send(results);
+                cancel,
+            ))
+        });
+    }
+
+    fn spawn(
+        &mut self,
+        ctx: egui::Context,
+        scan: impl FnOnce(&AtomicBool) -> Result<Option<Results>, String> + Send + 'static,
+    ) {
+        let (send, result) = mpsc::sync_channel(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(scan(&stop));
             ctx.request_repaint();
         });
         self.worker = Some(Worker { cancel, result });
@@ -133,7 +147,10 @@ impl Search {
         match worker.result.try_recv() {
             Ok(results) => {
                 if !self.cancelled {
-                    self.results = results;
+                    match results {
+                        Ok(results) => self.results = results,
+                        Err(error) => self.error = Some(error),
+                    }
                 }
             }
             Err(TryRecvError::Empty) => return,
@@ -288,6 +305,7 @@ fn collect_line_hits(
             hits.push(Hit {
                 region,
                 snippet: snippet(line, bytes.start),
+                page_offset: None,
             });
             results.count += 1;
         }
@@ -320,20 +338,7 @@ fn collect_hits(
     cancel: &AtomicBool,
 ) -> Option<Vec<Hit>> {
     let mut hits = Vec::new();
-    let (mut cursor, mut line_start, mut point) = (0, 0, Pt::default());
-    let mut position = |byte: usize| {
-        for (offset, _) in text[cursor..byte].match_indices('\n') {
-            line_start = cursor + offset + 1;
-            point.line += 1;
-        }
-        if line_start > cursor {
-            point.col = text[line_start..byte].chars().count();
-        } else {
-            point.col += text[cursor..byte].chars().count();
-        }
-        cursor = byte;
-        (point, line_start)
-    };
+    let mut positions = Positions::default();
     for found in regex.find_iter(text) {
         if cancel.load(Ordering::Relaxed) {
             return None;
@@ -342,15 +347,39 @@ fn collect_hits(
             results.limited = true;
             break;
         }
-        let (start, line_start) = position(found.start());
+        let (start, line_start) = positions.advance(text, found.start());
         let snippet = snippet(&text[line_start..], found.start() - line_start);
         hits.push(Hit {
-            region: Region::sel(start, position(found.end()).0),
+            region: Region::sel(start, positions.advance(text, found.end()).0),
             snippet,
+            page_offset: None,
         });
         results.count += 1;
     }
     Some(hits)
+}
+
+#[derive(Default)]
+struct Positions {
+    cursor: usize,
+    line_start: usize,
+    point: Pt,
+}
+
+impl Positions {
+    fn advance(&mut self, text: &str, byte: usize) -> (Pt, usize) {
+        for (offset, _) in text[self.cursor..byte].match_indices('\n') {
+            self.line_start = self.cursor + offset + 1;
+            self.point.line += 1;
+        }
+        if self.line_start > self.cursor {
+            self.point.col = text[self.line_start..byte].chars().count();
+        } else {
+            self.point.col += text[self.cursor..byte].chars().count();
+        }
+        self.cursor = byte;
+        (self.point, self.line_start)
+    }
 }
 
 #[cfg(test)]
