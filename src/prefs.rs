@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 mod invisibles;
+pub(crate) mod key_bindings;
+pub(crate) mod external_commands;
+pub(crate) mod snippets;
 pub(crate) mod form;
 pub use invisibles::{ControlStyle, LineEndingStyle, WhitespaceMode};
 pub(crate) use invisibles::{
@@ -25,6 +28,9 @@ static DEFAULTS: LazyLock<Settings> = LazyLock::new(|| {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
+    pub key_bindings: key_bindings::Bindings,
+    pub(crate) external_commands: external_commands::Commands,
+    pub(crate) snippets: snippets::Snippets,
     pub interface_language: crate::i18n::Language,
     pub git_enabled: bool,
     pub git_executable: String,
@@ -187,7 +193,7 @@ impl Settings {
     fn load_layers(legacy: &Path, user: Option<&Path>) -> (Self, Vec<PathBuf>) {
         let (mut values, mut loaded) = inherited_layers(legacy, user);
         if let Some(user) = user {
-            load_overrides(user, &mut values, &mut loaded);
+            load_overrides(user, &mut values, &mut loaded, true);
         }
         let settings =
             serde_json::from_value(Value::Object(values)).expect("decode validated preferences");
@@ -230,7 +236,7 @@ fn inherited_layers(legacy: &Path, user: Option<&Path>) -> (Map<String, Value>, 
     let mut values = setting_values(&DEFAULTS);
     let mut loaded = Vec::new();
     if Some(legacy) != user {
-        load_overrides(legacy, &mut values, &mut loaded);
+        load_overrides(legacy, &mut values, &mut loaded, user.is_none());
     }
     if let Some(user) = user {
         let language = user.with_file_name("InterfaceLanguage.json");
@@ -292,7 +298,12 @@ pub(crate) fn validate_user_preferences(text: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn load_overrides(path: &Path, values: &mut Map<String, Value>, loaded: &mut Vec<PathBuf>) {
+fn load_overrides(
+    path: &Path,
+    values: &mut Map<String, Value>,
+    loaded: &mut Vec<PathBuf>,
+    allow_external_commands: bool,
+) {
     let overrides = match read_overrides(path) {
         Ok(Some(overrides)) => overrides,
         Ok(None) => return,
@@ -302,6 +313,9 @@ fn load_overrides(path: &Path, values: &mut Map<String, Value>, loaded: &mut Vec
         }
     };
     for (key, value) in overrides {
+        if key == "external_commands" && !allow_external_commands {
+            continue;
+        }
         let Some(previous) = values.get_mut(&key) else {
             continue;
         };
@@ -390,6 +404,25 @@ mod tests {
     use super::*;
     use crate::i18n::Language;
     use std::fs;
+
+    #[test]
+    fn external_commands_load_from_user_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("legacy.json");
+        let user = dir.path().join(PREFERENCES_NAME);
+        let config = r#"{"external_commands":[{"name":"Example","command":"python3","shortcut":"Ctrl+B","args":["${file}"]}]}"#;
+        fs::write(&legacy, config).unwrap();
+        assert!(Settings::load_layers(&legacy, Some(&user)).0.external_commands.get("Example").is_none());
+        fs::write(&user, config).unwrap();
+        assert!(Settings::load_layers(&legacy, Some(&user)).0.external_commands.get("Example").is_some());
+        for invalid in [
+            config.replace("Ctrl+B", "Primary+S"),
+            config.replace("${file}", "${unknown}"),
+            config.replace("python3", "./python3"),
+        ] {
+            assert!(validate_user_preferences(&invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn user_keys_override_legacy_and_bundled_defaults_individually() {

@@ -1,5 +1,7 @@
 //! Owns the shared draft, the form and JSON views, and settings file actions.
 
+mod shortcuts;
+
 use super::split::{Direction, Split};
 use super::{App, Tab};
 use crate::buffer::Buffer;
@@ -50,6 +52,7 @@ pub(super) struct SettingsPage {
     show_minimap: bool,
     json: bool,
     form: crate::view::settings::State,
+    capture: Option<shortcuts::Capture>,
     inherited: Map<String, Value>,
 }
 
@@ -110,6 +113,7 @@ impl App {
             show_minimap: !self.settings.hide_minimap,
             json: false,
             form: Default::default(),
+            capture: None,
             inherited,
         });
         self.overlay = None;
@@ -183,6 +187,7 @@ impl App {
             self.panel_open = false;
             self.search.clear();
         } else if !active {
+            page.capture = None;
             if let Some((open, panel)) = page.previous_panel.take() {
                 self.panel_open = open;
                 self.panel = panel;
@@ -217,9 +222,23 @@ impl App {
         let Some(index) = self.user_settings_index() else { return };
         let page = self.settings_page.as_mut().expect("settings page");
         let tab = &mut self.tabs[index];
-        let Some((key, edit)) = page.form.show(
+        let Some((key, action)) = page.form.show(
             ui, self.locale, self.pal, &tab.buf, &page.inherited, !tab.is_read_only(),
         ) else { return };
+        let edit = match action {
+            crate::view::settings::Action::Record(target) => {
+                page.capture = Some(shortcuts::Capture::new(target));
+                self.chord = None;
+                ui.ctx().memory_mut(|memory| {
+                    if let Some(id) = memory.focused() {
+                        memory.surrender_focus(id);
+                    }
+                });
+                ui.ctx().request_repaint();
+                return;
+            }
+            crate::view::settings::Action::Edit(edit) => edit,
+        };
         if let Some(inherited) = page.inherited.get(key) {
             page.feedback = form::update(&mut tab.buf, key, edit, inherited, self.time * 1000.0)
                 .err().map(|error| error_message(self.locale, error));
@@ -246,6 +265,7 @@ impl App {
     pub(super) fn prepare_settings_close(&mut self, close: Close, ctx: &Context) -> bool {
         if self.settings_dirty() {
             let page = self.settings_page.as_mut().expect("settings page");
+            page.capture = None;
             if !matches!(page.pending, Some(Pending::Close(Close::Quit))) {
                 page.pending = Some(Pending::Close(close));
             }
@@ -437,6 +457,7 @@ impl App {
             }
             Action::ToggleView => {
                 let page = self.settings_page.as_mut().expect("settings page");
+                page.capture = None;
                 page.json = !page.json;
                 let pane = if page.json { page.split.active } else { 1 };
                 self.cur = self.tabs.iter().position(|tab| tab.id == page.tabs[pane]).unwrap();
@@ -659,6 +680,69 @@ mod tests {
         assert_eq!(form::source(&app.tabs[index].buf), expected);
         app.run(Cmd::Save, &ctx);
         assert_eq!(fs::read_to_string(path).unwrap(), expected);
+    }
+
+    #[test]
+    fn settings_shortcut_records_without_text_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        let ctx = Context::default();
+        let mut app = App::new(Settings::default(), &[], None, None);
+        app.locale = Locale::English;
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::OpenSettings, &ctx);
+
+        let pass = |app: &mut App, events| {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.process_input(&ctx);
+                    crate::view::paint(app, ui);
+                },
+            )
+        };
+        let output = pass(&mut app, vec![]);
+        let change = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Change shortcut" => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        }).expect("first default shortcut has a Change shortcut button");
+        output.drop_without_applying_deltas();
+        for pressed in [true, false] {
+            pass(&mut app, vec![
+                Event::PointerMoved(change),
+                Event::PointerButton {
+                    pos: change, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                },
+            ]).drop_without_applying_deltas();
+        }
+        assert!(app.settings_form_open());
+        assert!(app.shortcut_capture_open());
+        assert!(ctx.memory(|memory| memory.focused().is_none()));
+
+        let key = |key| Event::Key {
+            key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        };
+        pass(&mut app, vec![key(egui::Key::F7)]).drop_without_applying_deltas();
+        assert!(app.shortcut_capture_open());
+        assert!(!app.settings_dirty());
+        pass(&mut app, vec![key(egui::Key::F8)]).drop_without_applying_deltas();
+        assert!(!app.shortcut_capture_open());
+        assert!(app.settings_dirty());
+        assert!(app.intents.is_empty());
+
+        app.settings_action(Action::ToggleView, &ctx);
+        let index = app.user_settings_index().unwrap();
+        let draft = crate::prefs::parse_overrides(&form::source(&app.tabs[index].buf)).unwrap();
+        assert_eq!(draft["key_bindings"], serde_json::json!({"F8": "cmd-select-line"}));
+        app.run(Cmd::Save, &ctx);
+        let saved = crate::prefs::parse_overrides(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(saved, draft);
     }
 
     #[test]

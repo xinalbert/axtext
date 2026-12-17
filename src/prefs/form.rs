@@ -58,6 +58,10 @@ pub(crate) enum Edit {
     SetItem(usize, Value),
     RemoveItem(usize),
     Append(Value),
+    Shortcut {
+        remove: Option<String>,
+        bind: Option<(String, String)>,
+    },
 }
 
 pub(crate) fn source(buffer: &Buffer) -> String {
@@ -113,6 +117,23 @@ pub(crate) fn update(
                 property.set_value(cst_value(value));
             } else {
                 object.append(key, cst_value(value));
+            }
+        }
+        Edit::Shortcut { remove, bind } => {
+            let shortcuts = match property {
+                Some(property) => property.object_value(),
+                None => object.append(key, cst_value(inherited.clone())).object_value(),
+            }
+            .ok_or_else(|| io::Error::other("expected a shortcut object"))?;
+            if let Some(remove) = remove {
+                for property in shortcuts.properties().into_iter().rev() {
+                    if property.decoded_name().as_deref() == Some(&remove) {
+                        property.remove();
+                    }
+                }
+            }
+            if let Some((key, command)) = bind {
+                shortcuts.append(&key, command.into());
             }
         }
         edit => {

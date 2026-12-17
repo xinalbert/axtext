@@ -21,6 +21,7 @@ use std::sync::Arc;
 #[cfg(test)]
 mod component_tests;
 mod directories;
+mod external_commands;
 pub(crate) mod file_actions;
 mod files;
 mod fonts;
@@ -157,6 +158,7 @@ pub struct App {
     find_actions: Vec<Cmd>,
     pub console_lines: Vec<String>,
     pub console_text: String,
+    external_command: Option<external_commands::Job>,
     pub chord: Option<egui::Key>,
     pub drag_base: Option<Pt>,
     pub dragging: bool,
@@ -272,6 +274,7 @@ impl App {
             find_actions: Vec::new(),
             console_lines: Vec::new(),
             console_text: String::new(),
+            external_command: None,
             chord: None,
             drag_base: None,
             dragging: false,
@@ -467,6 +470,7 @@ impl App {
         self.project_search.search.poll();
         self.finish_project_jump(ctx);
         self.finish_save(ctx);
+        self.poll_external_command(ctx);
         if self.shot.is_none() {
             if ctx.input(|i| i.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -548,6 +552,6 @@ impl App {
 impl App {
     fn menu_commands_active(&self) -> bool {
         self.shot.is_none() && !self.exit_approved && !self.suspended
-            && !self.file_modal_visible() && !self.settings_prompt_open()
+            && !self.file_modal_visible() && !self.settings_prompt_open() && !self.shortcut_capture_open()
     }
 }

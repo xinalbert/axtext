@@ -148,6 +148,9 @@ impl App {
         self.find_actions.clear();
         let (events, time) = ctx.input(|i| (i.raw.events.clone(), i.time));
         self.time = time;
+        if self.process_shortcut_capture(ctx, &events) {
+            return;
+        }
         if self.shot.is_some()
             || self.settings_prompt_open()
             || self.file_modal_visible()
@@ -186,7 +189,7 @@ impl App {
                     repeat,
                 } => {
                     if !repeat || self.focused_field(ctx).is_none() {
-                        self.on_key(key, &modifiers, ctx);
+                        self.on_key(key, &modifiers, repeat, ctx);
                     }
                 }
                 egui::Event::Text(t) => {

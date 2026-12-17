@@ -178,6 +178,27 @@
    "notes": "Native egui activity bar, compact sidebar and read-only diff tabs use system Git 2.23+ in background processes without terminal prompts. Ctrl+Shift+G opens Git. File rows show icons, relative directories, status and hover actions. Diff tabs show aligned columns with synchronized vertical scrolling or unified patches; narrow panes use unified mode. Escape and close-tab close only the diff. Temporary comparisons are not restored. Native filesystem notifications invalidate paths, but Git status determines actual changes. File events refresh affected paths without reloading branch/history/config; index events refresh status and refs/config events refresh repository metadata. Object/log/lock events are ignored. Unchanged shared snapshots/diffs are retained, and only affected file/ancestor decorations and comparisons update. Explorer Git letters/colors and folder aggregate dots work without opening Git, including multiple project roots. Manual Refresh is complete. Native watcher failure falls back to 3-second status checks. Repository ownership for open files and project folders is rechecked every 30 seconds or on Git directory changes. Unsaved memory edits keep their separate dirty-tab marker. Supports repository selection/init, stage/unstage, index-only commits, local branches, remotes, fetch, fast-forward pull and push. Writes are serialized. Switch/pull require clean saved files and no unsaved repository documents in any axtext window. Uses existing credentials or SSH agent. Interactive login, cloning and a dedicated merge-conflict resolver are not implemented."
   },
   {
+   "name": "text line tools",
+   "group": "editing",
+   "value": ["sort", "remove duplicates", "remove blank lines", "trim whitespace"],
+   "source": "src/buffer/text_tools.rs",
+   "notes": "Whole document for one empty selection. Otherwise operate on logical lines touched by each selection or caret. Adjacent ranges form one group and the edit is a single undo step."
+  },
+  {
+   "name": "key_bindings",
+   "group": "behavior",
+   "value": {},
+   "source": "src/prefs/key_bindings.rs, src/ui/keys.rs and src/ui/settings_page/shortcuts.rs",
+   "notes": "User overrides for the default editor shortcuts. The settings form records single key combinations and writes to the shared JSON draft. Apply when the document has keyboard focus."
+  },
+  {
+   "name": "external_commands",
+   "group": "behavior",
+   "value": {"commands": [], "jobs_per_window": 1, "output_line_bytes": 4096, "console_history_lines": 400},
+   "source": "data/Preferences.default.jsonc, src/prefs/external_commands.rs, src/ui/external_commands.rs and src/ui.rs",
+   "notes": "User-configured programs run from the palette or an editor shortcut, with path substitution in individual arguments and working directory. The console shows stdout, stderr and exit status. Standard input is closed. Stop targets the launched process."
+  },
+  {
    "name": "find in files",
    "group": "behavior",
    "value": {"max_file_bytes": 33554432, "max_results": 2000, "macos_shortcut": "Option+Shift+Cmd+F", "windows_linux_shortcut": "Ctrl+Alt+Shift+F"},
@@ -599,6 +620,13 @@
    "value": {"auto_close_brackets": true, "auto_close_quotes": true, "auto_surround": true, "auto_delete_pairs": true, "auto_indent": true, "closing_indent_scan_lines": 512},
    "source": "data/Preferences.default.jsonc, src/buffer/typing.rs, src/code.rs, src/syntax.rs and src/commands.rs",
    "notes": "Lexical language modes drive brackets, quotes, Python triples, Rust raw strings and conservative character-literal contexts. Matching closers skip without text changes. Surround retains selection direction; Backspace removes empty pairs. Empty brackets expand on Enter; code block markers increase indentation while ignoring comments/literals. Closing brackets can align to their opener. Manual syntax selection updates the editing mode. Plain Text and simplified layout type literally while optionally continuing base indentation. IME commits remain literal. Paste removes bidirectional controls by default. Structural edits keep separate undo steps. Completion is lexical, without LSP suggestions, import insertion or HTML closing tags."
+  },
+  {
+   "name": "code snippets",
+   "group": "editing",
+   "value": {"python": ["def"], "rust": ["fn"], "max_prefix_chars": 64},
+   "source": "data/Preferences.default.jsonc, src/prefs/snippets.rs and src/buffer/snippets.rs",
+   "notes": "Language-specific templates expand with Tab at a single caret in editable code and create one undo step. Tab and Shift+Tab navigate numbered stops. The user snippets object replaces the bundled set."
   },
   {
    "name": "bidirectional control removal",

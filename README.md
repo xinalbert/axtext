@@ -90,6 +90,81 @@ interface-language preferences still supply fallback values. Keys in the user
 file take precedence. Menu changes save individual keys to the user file
 and serialize it as formatted JSON.
 
+## External commands
+
+Add `external_commands` to the user pane in **Settings → Compare JSON**. Save
+and restart, then open the command palette and choose **Run External Command…**.
+
+```json
+{
+  "external_commands": [
+    {
+      "name": "Run Python",
+      "command": "python3",
+      "args": ["-u", "${file}"],
+      "cwd": "${file_dir}",
+      "extensions": ["py"],
+      "shortcut": "Primary+B"
+    },
+    {
+      "name": "Snakemake Dry Run",
+      "command": "snakemake",
+      "args": ["-n", "-p"],
+      "cwd": "${project_dir}"
+    }
+  ]
+}
+```
+
+`command` is an executable name on axtext's `PATH` or an absolute path. Each
+`args` entry goes to the program as one argument. `${file}` is the active file's
+path on disk and `${file_dir}` is its parent folder. Run Save first to include
+pending edits. `${project_dir}` is the nearest open folder containing the file,
+or the only open folder if there is one. With no `cwd`, axtext uses the file's
+folder, then the project folder, then its current directory. A relative `cwd`
+uses that same base. An optional `extensions` list filters available commands
+by file suffix, ignoring ASCII case.
+
+An optional `shortcut` works with editor focus. `Primary` means Cmd on macOS
+and Ctrl elsewhere. `Cmd+` and `Ctrl+` in this setting are aliases for `Primary+`.
+Existing editor shortcuts take precedence on the same key. The console shows
+stdout, stderr and the exit status. Each window runs one command at a time with
+standard input closed. Use **Stop External Command** from the palette to stop
+the launched process and end its output capture. The program manages any child
+processes it starts.
+
+## Code snippets
+
+In a Python document, type `def` and press `Tab` to insert a function template
+and select its name. Rust documents have a `fn` template. Use `Tab` and
+`Shift+Tab` to move between placeholders, and `Esc` to exit placeholder navigation.
+An expansion is one undo step. With no matching snippet, `Tab` uses normal
+indentation. Snippet expansion uses a single caret in editable documents and
+skips comments, strings, and simplified large-file mode.
+
+Open **Settings → Compare JSON** and add a `snippets` object to customize the
+templates by language. Save and restart axtext. A user `snippets` object replaces
+the bundled set. Copy the defaults you want to keep from the left pane or use
+`"snippets": {}` to disable expansion.
+
+```json
+{
+  "snippets": {
+    "python": {"def": "def ${1:name}(${2:args}):\n\t${3:pass}$0"},
+    "rust": {"fn": "fn ${1:name}(${2:args}) {\n\t$0\n}"},
+    "markdown": {"todo": "- [ ] ${1:task}$0"}
+  }
+}
+```
+
+Language keys are `plain`, `rust`, `r`, `python`, `javascript`, `c`, `json`,
+`html`, `markdown`, `shell`, and `yaml`. Prefixes are case-sensitive and use up
+to 64 letters, digits, or underscores. `${1:name}` selects default text, `$2`
+marks an empty stop, and `$0` places the final caret (the end of the template by
+default). Use each stop number once. Subsequent lines inherit the current line's
+indentation, and leading `\t` escapes on those lines use the document's indent
+unit. To insert a literal `$` before a number or `{`, write `\\$` in the JSON string.
+
 ## Typing assistance
 
 Typing `(`, `[` or `{` in code inserts its closing character and keeps the caret
@@ -230,6 +305,17 @@ the number of selections. Column selection follows the actual glyph positions,
 including tabs and Unicode grapheme boundaries; wrapped rows are independent and
 folded lines are excluded. Short lines stop at their ends without padding spaces.
 Dragging beyond the top or bottom edge scrolls the active pane. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
+
+## Text tools
+
+The **Text** menu and command palette offer **Sort Lines**, **Remove Duplicate
+Lines**, **Remove Blank Lines**, and **Trim Line Whitespace**. A single caret
+with no selection applies the command to the entire document. Otherwise, each
+selection covers its touched lines and each standalone caret covers its own
+line. A selection ending at column one excludes that final line. Adjacent
+line ranges form one group. Sorting uses case-sensitive text order, duplicate
+removal keeps the first exact occurrence in each group, and blank lines may
+contain whitespace. One Undo restores the edit.
 
 ## Invisible characters
 
@@ -415,6 +501,44 @@ the tabs inside the window.
 | ⌘1 through ⌘8 / ⌘9 (Ctrl on Windows/Linux) | Select a document tab by position or jump to the last tab |
 | ⌘+ or ⌘= / ⌘- / ⌘0 (Ctrl on Windows/Linux) | Increase, decrease or reset the editor font size |
 | Ctrl + H / Ctrl + G / Ctrl + Home or End | Replace, go to line, or jump to the document boundary on Windows and Linux |
+
+### Custom editor shortcuts
+
+Open **Settings → Shortcuts**. Select **Change shortcut** next to a command or
+choose a command and select **Add shortcut**. Press the key combination directly
+in the recording dialog, or press Esc to cancel. Save and restart axtext to apply
+the changes. Use **Reset** to restore a default and **Remove** to delete an added
+shortcut.
+
+| Editor command | Default |
+| --- | --- |
+| Select line | Primary+L |
+| Split selection into lines | Primary+Shift+L |
+| Add next occurrence | Primary+D |
+| Duplicate line | Primary+Shift+D |
+| Delete line | Primary+Shift+K |
+| Join lines | Primary+Shift+J |
+| Uppercase | Primary+Shift+U |
+| Sort lines | Primary+Shift+B |
+| Trim line whitespace | F7 |
+
+The settings form writes overrides to `key_bindings` in the user settings JSON.
+You can edit the same object in **Compare JSON**. This example moves Sort Lines to F8.
+
+```json
+{
+  "key_bindings": {
+    "F8": "cmd-sort-lines"
+  }
+}
+```
+
+Use command IDs from [the command list](src/cmd.rs). `Primary` means Cmd on
+macOS and Ctrl on Windows and Linux. Bind letters and digits with `Primary`,
+or use F1–F12. Add `Shift` if needed. An override replaces the listed default
+for its command or key while the document has focus. The recorder checks for
+conflicts with shortcuts shown in the form, and settings validation rejects
+reserved combinations and unknown command IDs.
 
 ### Document navigation and editing
 

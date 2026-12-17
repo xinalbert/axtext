@@ -6,7 +6,7 @@
 
 mod find;
 mod navigation;
-mod prompts;
+pub(crate) mod prompts;
 
 use crate::buffer::{Buffer, Region};
 use crate::cmd::{Cmd, Intent, OverlayMode, PanelKind};
@@ -39,6 +39,7 @@ impl App {
         let now = self.time * 1000.0;
         let view_h = self.view_h();
         let text_w = self.reg.text.width();
+        let settings_tab = self.settings_active();
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
@@ -71,7 +72,17 @@ impl App {
             match it {
                 Intent::Cmd(_) => unreachable!("command routed through process_input"),
                 Intent::Insert(s) => t.buf.type_text(s, now),
-                Intent::InsertTab => t.buf.insert_tab(now),
+                Intent::InsertTab => {
+                    if !t.buf.jump_snippet(false)
+                        && (settings_tab || !t.buf.expand_snippet(&self.settings.snippets, now))
+                    {
+                        t.buf.insert_tab(now);
+                    }
+                }
+                Intent::PreviousSnippetStop => {
+                    follow_edit |= t.buf.jump_snippet(true);
+                }
+                Intent::CancelSnippet => t.buf.cancel_snippet(),
                 Intent::CommitIme(s) => t.buf.insert_transaction(s, now),
                 Intent::DeleteIme { before, after } => t.buf.delete_ime(*before, *after, now),
                 Intent::Backspace => t.buf.backspace(now),
@@ -346,6 +357,12 @@ impl App {
                 }
                 self.after_edit(ctx);
             }
+            LineTool(tool) => {
+                if let Some(t) = self.tabs.get_mut(self.cur) {
+                    t.buf.apply_line_tool(tool, now);
+                }
+                self.after_edit(ctx);
+            }
             JoinLines => {
                 if let Some(t) = self.tabs.get_mut(self.cur) {
                     t.buf.join_lines(now);
@@ -476,6 +493,9 @@ impl App {
             }
             GotoOverlay => self.open_overlay(OverlayMode::Files, ctx),
             CommandPalette => self.open_overlay(OverlayMode::Commands, ctx),
+            RunExternalCommand => self.open_overlay(OverlayMode::ExternalCommands, ctx),
+            LaunchExternalCommand(name) => self.launch_external_command(&name, ctx),
+            StopExternalCommand => self.stop_external_command(),
             GotoLine => self.open_prompt(Prompt::GotoLine, ctx),
             ShowGit => {
                 if self.settings.git_enabled { self.show_source_control(ctx); }
@@ -622,6 +642,7 @@ impl App {
             SetLanguage(language) => self.apply_language(language),
             SetSyntax(selection) => {
                 let tab = &mut self.tabs[self.cur];
+                tab.buf.cancel_snippet();
                 tab.syntax = selection;
                 if matches!(tab.syntax, crate::grammars::Selection::Auto) { tab.buf.lang = Lang::Plain; }
                 tab.sync_editing_language(&self.grammars);

@@ -360,6 +360,16 @@ status-draft-error = Could not save a recovery draft. Retrying automatically. { 
 status-unbound-chord = That ⌘K chord is unassigned.
 console-unknown = Unknown command: { $input }
 console-help-palette = axtext — ⌘⇧P opens the command palette
+cmd-run-external = Run External Command…
+cmd-stop-external = Stop External Command
+external-no-matches = No external commands match this document. Check External Commands in Settings.
+external-busy = An external command is already running in this window.
+external-missing-path = No path is available for { $variable }. Open a saved file or a project folder as needed.
+external-start = Running { $name }…
+external-exit = { $name } finished ({ $status }).
+external-stopped = { $name } stopped ({ $status }).
+external-failed = { $name } failed: { $error }
+external-worker-ended = The runner for { $name } ended unexpectedly.
 console-help-navigation = ⌘P opens a file, ⌃G goes to a line
 console-view = View: { $count } lines, { $name }
 item-recent = Recent · { $path }
@@ -382,6 +392,15 @@ settings-fix-json = Fix the draft in the JSON editor to use the settings form.
 settings-no-results = No settings found.
 settings-reset = Reset
 settings-remove-item = Remove
+settings-shortcut-change = Change shortcut
+settings-shortcut-default = Default
+settings-shortcut-choose = Choose a command
+settings-shortcut-add = Add shortcut
+settings-shortcut-record = Record shortcut
+settings-shortcut-instructions = Press a shortcut, or press Esc to cancel.
+settings-shortcut-unsupported = Use Cmd or Ctrl with a letter or number, or use F1–F12. Shift is optional.
+settings-shortcut-reserved = This shortcut is reserved.
+settings-shortcut-conflict = { $shortcut } is already assigned to { $command }.
 settings-add-item = Add item
 settings-edit-in-json = Edit this value in JSON.
 settings-inherit = Inherit
@@ -425,3 +444,9 @@ git-status-branch = { $branch } · { $count ->
     [one] 1 changed file
    *[other] { $count } changed files
     }
+
+menu-text = Text
+cmd-sort-lines = Sort Lines
+cmd-unique-lines = Remove Duplicate Lines
+cmd-remove-blank-lines = Remove Blank Lines
+cmd-trim-lines = Trim Line Whitespace

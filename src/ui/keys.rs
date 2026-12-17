@@ -8,10 +8,24 @@ use crate::cmd::{Cmd, Intent, PanelKind};
 use egui::{os::OperatingSystem, Context, Key, Modifiers};
 
 impl App {
-    pub(super) fn on_key(&mut self, key: egui::Key, m: &Modifiers, ctx: &egui::Context) {
+    pub(super) fn on_key(&mut self, key: egui::Key, m: &Modifiers, repeat: bool, ctx: &egui::Context) {
         use Cmd::*;
         let field = self.focused_field(ctx);
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        if self.chord.is_none() && self.preedit.is_empty() && self.editor_has_input(ctx) {
+            if let Some(cmd) = self.settings.key_bindings.command(key, *m, mac) {
+                self.intents.push(Intent::Cmd(cmd.clone()));
+                return;
+            }
+            if !self.settings_active() {
+                if let Some(definition) = self.settings.external_commands.for_key(key, *m, mac) {
+                    if !repeat && definition.matches_file(self.buf().and_then(|buf| buf.path.as_deref())) {
+                        self.intents.push(Intent::Cmd(LaunchExternalCommand(definition.name.clone())));
+                    }
+                    return;
+                }
+            }
+        }
         if key == egui::Key::F && m.command && m.alt && m.shift {
             self.intents.push(Intent::Cmd(FindInFiles));
             return;
@@ -91,6 +105,15 @@ impl App {
                 self.cancel_composition();
                 ctx.request_repaint();
             }
+            return;
+        }
+
+        // egui can clear the editor's widget focus on Escape before dispatch.
+        if key == Key::Escape && !m.any() && self.edit_focus && field.is_none()
+            && !self.source_control.diff_active && self.buf().is_some_and(|buf| buf.has_active_snippet())
+        {
+            self.focus_editor(ctx);
+            self.intents.push(Intent::CancelSnippet);
             return;
         }
 
@@ -275,14 +298,8 @@ impl App {
             (true, false, _, egui::Key::C) => Copy,
             (true, false, _, egui::Key::V) => RequestPaste,
             (true, false, _, egui::Key::A) => SelectAll,
-            (true, false, true, egui::Key::L) => SplitSelectionIntoLines,
-            (true, false, false, egui::Key::L) => SelectLine,
-            (true, false, false, egui::Key::D) => AddNextOccurrence,
             (true, true, false, egui::Key::D) => SkipOccurrence,
             (true, false, _, egui::Key::Slash) => ToggleComment,
-            (true, false, true, egui::Key::D) => DuplicateLine,
-            (true, false, true, egui::Key::K) => DeleteLine,
-            (true, false, true, egui::Key::J) => JoinLines,
             (true, false, false, egui::Key::G) => FindNext,
             (true, false, true, egui::Key::G) => FindPrev,
             (true, false, false, egui::Key::F) => Find,
@@ -292,7 +309,6 @@ impl App {
             (true, false, false, egui::Key::P) | (true, false, false, egui::Key::T) => GotoOverlay,
             (true, false, true, egui::Key::P) => CommandPalette,
             (true, false, false, egui::Key::M) => ToggleMinimap,
-            (true, false, true, egui::Key::U) => Uppercase,
             (true, true, false, egui::Key::U) => Lowercase,
             (true, false, false, egui::Key::Enter) => AddLineBelow,
             (true, false, true, egui::Key::Enter) => AddLineAbove,
@@ -355,6 +371,12 @@ impl App {
             (false, false, false, egui::Key::Tab) => {
                 self.intents.push(Intent::InsertTab);
                 ctx.request_repaint();
+                return;
+            }
+            (false, false, true, egui::Key::Tab)
+                if self.buf().is_some_and(|buf| buf.has_active_snippet()) =>
+            {
+                self.intents.push(Intent::PreviousSnippetStop);
                 return;
             }
             (false, false, true, egui::Key::Tab) => Outdent,

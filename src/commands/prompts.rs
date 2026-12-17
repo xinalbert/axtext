@@ -6,7 +6,7 @@ use crate::ui::{App, Prompt};
 use std::path::{Path, PathBuf};
 
 /// The commands the palette offers, in the order they are listed.
-fn command_list() -> Vec<Cmd> {
+pub(crate) fn command_list() -> Vec<Cmd> {
     use Cmd::*;
     vec![
         New,
@@ -36,6 +36,10 @@ fn command_list() -> Vec<Cmd> {
         DuplicateLine,
         DeleteLine,
         JoinLines,
+        LineTool(crate::buffer::LineTool::Sort),
+        LineTool(crate::buffer::LineTool::Unique),
+        LineTool(crate::buffer::LineTool::RemoveBlank),
+        LineTool(crate::buffer::LineTool::Trim),
         SelectLine,
         Indent,
         Outdent,
@@ -69,6 +73,8 @@ fn command_list() -> Vec<Cmd> {
         ShowGit,
         TogglePanel,
         ShowConsole,
+        RunExternalCommand,
+        StopExternalCommand,
         NextFile,
         PrevFile,
         MoveFileLeft,
@@ -188,6 +194,14 @@ impl App {
         let all = match mode {
             OverlayMode::Files => self.file_items(),
             OverlayMode::Commands => self.command_items(ctx.os()),
+            OverlayMode::ExternalCommands => {
+                let items = self.external_command_items(ctx.os());
+                if items.is_empty() {
+                    self.set_message("external-no-matches");
+                    return;
+                }
+                items
+            }
             OverlayMode::Syntax => {
                 let mut choices: Vec<_> = self
                     .grammars
@@ -271,6 +285,7 @@ impl App {
         command_list()
             .iter()
             .filter(|cmd| !cmd.requires_document() || !self.tabs.is_empty())
+            .filter(|cmd| **cmd != Cmd::StopExternalCommand || self.external_command_running())
             .map(|c| {
                 let (id, key) = c.describe();
                 let key = match (os, c) {
@@ -295,7 +310,7 @@ impl App {
                     } else {
                         format!("{label}  ·  {group}")
                     },
-                    detail: key.to_string(),
+                    detail: self.settings.key_bindings.hint(c, os).unwrap_or_else(|| key.to_string()),
                     cmd: c.clone(),
                 }
             })

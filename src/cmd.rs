@@ -39,6 +39,7 @@ pub enum Cmd {
     DuplicateLine,
     DeleteLine,
     JoinLines,
+    LineTool(crate::buffer::LineTool),
     Indent,
     Outdent,
     SwapLineUp,
@@ -119,6 +120,9 @@ pub enum Cmd {
     ReplaceAll,
     ToggleCaseSensitive,
     ShowConsole,
+    RunExternalCommand,
+    LaunchExternalCommand(String),
+    StopExternalCommand,
     /// Open a file by path, from the goto overlay or the side bar.
     OpenPath(String),
     Quit,
@@ -177,18 +181,19 @@ impl Cmd {
             RequestPaste | Paste(_) => ("cmd-request-paste", "⌘V"),
             RemoveBidiControls => ("cmd-remove-bidi-controls", ""),
             SelectAll => ("cmd-select-all", "⌘A"),
-            SplitSelectionIntoLines => ("cmd-split-selection-into-lines", "⇧⌘L"),
-            AddNextOccurrence => ("cmd-add-next-occurrence", "⌘D"),
+            SplitSelectionIntoLines => ("cmd-split-selection-into-lines", ""),
+            AddNextOccurrence => ("cmd-add-next-occurrence", ""),
             SkipOccurrence => ("cmd-skip-occurrence", "⌘K ⌘D"),
             ToggleComment => ("cmd-toggle-comment", "⌘/"),
-            DuplicateLine => ("cmd-duplicate-line", "⇧⌘D"),
-            DeleteLine => ("cmd-delete-line", "⇧⌘K"),
-            JoinLines => ("cmd-join-lines", "⇧⌘J"),
+            DuplicateLine => ("cmd-duplicate-line", ""),
+            DeleteLine => ("cmd-delete-line", ""),
+            JoinLines => ("cmd-join-lines", ""),
+            LineTool(tool) => (tool.message_id(), ""),
             Indent => ("cmd-indent", "⌘]"),
             Outdent => ("cmd-outdent", "⌘["),
             SwapLineUp => ("cmd-swap-line-up", "⌃⌘↑"),
             SwapLineDown => ("cmd-swap-line-down", "⌃⌘↓"),
-            Uppercase => ("cmd-uppercase", "⇧⌘U"),
+            Uppercase => ("cmd-uppercase", ""),
             Lowercase => ("cmd-lowercase", "⌃⌘U"),
             Find => ("cmd-find", "⌘F"),
             FindInFiles => ("cmd-find-in-files", "⌥⇧⌘F"),
@@ -259,11 +264,13 @@ impl Cmd {
             Quit => ("cmd-quit", "⌘Q"),
             OpenFolder(_) => ("cmd-open-folder", "⌘K ⌘O"),
             OpenPath(_) => ("cmd-open-path", ""),
-            SelectLine => ("cmd-select-line", "⌘L"),
+            SelectLine => ("cmd-select-line", ""),
             ReplaceCurrent => ("cmd-replace-current", ""),
             ReplaceAll => ("cmd-replace-all", "⌘⌥R"),
             ToggleCaseSensitive => ("cmd-toggle-case-sensitive", ""),
             ShowConsole => ("cmd-show-console", "⌃`"),
+            RunExternalCommand | LaunchExternalCommand(_) => ("cmd-run-external", ""),
+            StopExternalCommand => ("cmd-stop-external", ""),
         }
     }
 
@@ -274,6 +281,7 @@ impl Cmd {
             New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
+            LineTool(_) => "menu-text",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence
@@ -311,6 +319,7 @@ impl Cmd {
             New | Open | About | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
                 | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowConsole
+                | RunExternalCommand | LaunchExternalCommand(_) | StopExternalCommand
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
                 | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
                 | ToggleWordWrap | ToggleCentered | ToggleWhitespace | SelectWhitespace | SetWhitespace(_)
@@ -331,6 +340,7 @@ impl Cmd {
                 | DuplicateLine
                 | DeleteLine
                 | JoinLines
+                | LineTool(_)
                 | Indent
                 | Outdent
                 | SwapLineUp
@@ -353,6 +363,8 @@ pub enum Intent {
     Cmd(Cmd),
     Insert(String),
     InsertTab,
+    PreviousSnippetStop,
+    CancelSnippet,
     CommitIme(String),
     DeleteIme {
         before: usize,
@@ -389,6 +401,7 @@ pub enum PanelKind {
 pub enum OverlayMode {
     Files,
     Commands,
+    ExternalCommands,
     Syntax,
     Language,
     Whitespace,

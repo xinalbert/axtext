@@ -48,7 +48,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
             if let Some(focused) = memory.focused() { memory.surrender_focus(focused); }
         });
     }
-    if app.settings_prompt_open() || app.about.is_some() {
+    if app.settings_prompt_open() || app.shortcut_capture_open() || app.about.is_some() {
         ui.disable();
     }
     app.reg = Reg::default();
@@ -81,6 +81,7 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
     palette::overlay(app, &ctx);
     file_dialog::file_dialog(app, &ctx);
     app.draw_settings_confirmation(&ctx);
+    app.draw_shortcut_capture(&ctx);
     app.draw_file_operation(&ctx);
     git::dialogs(app, &ctx);
     about::show(app, &ctx);
@@ -144,7 +145,8 @@ fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, comman
         if ui
             .add_enabled(
                 enabled,
-                egui::Button::new(app.locale.text(cmd.describe().0).into_owned()),
+                egui::Button::new(app.locale.text(cmd.describe().0).into_owned())
+                    .shortcut_text(app.settings.key_bindings.hint(cmd, ctx.os()).unwrap_or_default()),
             )
             .clicked()
         {

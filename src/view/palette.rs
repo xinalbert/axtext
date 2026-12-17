@@ -54,6 +54,6 @@ fn prompt_text(mode: OverlayMode) -> &'static str {
     match mode {
         OverlayMode::Files => "> ",
         OverlayMode::Commands => ": ",
-        OverlayMode::Syntax | OverlayMode::Language | OverlayMode::Whitespace => "",
+        OverlayMode::Syntax | OverlayMode::Language | OverlayMode::Whitespace | OverlayMode::ExternalCommands => "",
     }
 }

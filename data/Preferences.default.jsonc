@@ -4,6 +4,12 @@
 
   // Interface and text
   "interface_language": "system", // system, en-US, or zh-CN
+  "key_bindings": {}, // Editor shortcut overrides, for example {"F8":"cmd-sort-lines"}. See Settings → Shortcuts for the default bindings.
+  "external_commands": [], // User-defined programs. See Settings → External Commands and the README.
+  "snippets": {
+    "python": {"def": "def ${1:name}(${2:args}):\n\t${3:pass}$0"},
+    "rust": {"fn": "fn ${1:name}(${2:args}) {\n\t$0\n}"}
+  },
   "git_enabled": true, // Native Git sidebar; no embedded terminal
   "git_executable": "git", // System Git executable, or an absolute executable path
   "theme": "Default", // Default, dark, light, midnight, forest, paper

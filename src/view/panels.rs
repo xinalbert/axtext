@@ -276,7 +276,9 @@ fn console(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) 
     let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
     if enter && ctx.memory(|m| m.had_focus_last_frame(cid) || m.focused() == Some(cid)) {
         app.console_submit(ctx);
-        app.focus(ctx, cid);
+        if app.overlay.is_none() && app.panel_open && matches!(app.panel, PanelKind::Console) {
+            app.focus(ctx, cid);
+        }
     }
 }
 

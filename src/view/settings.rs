@@ -1,6 +1,7 @@
 //! Builds settings controls from the registered keys and their JSON value types.
 
 mod colors;
+pub(crate) mod shortcuts;
 
 use crate::buffer::Buffer;
 use crate::i18n::Locale;
@@ -9,6 +10,11 @@ use crate::prefs::{control_name, whitespace_kind, Invisible, WhitespaceKind};
 use crate::theme::{self, Palette};
 use egui::{Color32, Frame, Margin, RichText, Ui};
 use serde_json::{Map, Value};
+
+pub(crate) enum Action {
+    Edit(Edit),
+    Record(shortcuts::Target),
+}
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -36,7 +42,7 @@ impl State {
         buffer: &Buffer,
         inherited: &Map<String, Value>,
         editable: bool,
-    ) -> Option<(&'static str, Edit)> {
+    ) -> Option<(&'static str, Action)> {
         let revision = buffer.revision();
         if self
             .draft
@@ -182,7 +188,7 @@ fn row(
     inherited: &Map<String, Value>,
     default: &Value,
     editable: bool,
-) -> Option<Edit> {
+) -> Option<Action> {
     let current = overrides.get(rule.key.as_str());
     let value = current.unwrap_or(default);
     let background = if current.is_some() {
@@ -220,6 +226,13 @@ fn row(
                 }
                 reset
             };
+            if rule.key == "key_bindings" {
+                return if label(ui) {
+                    Some(Action::Edit(Edit::Reset))
+                } else {
+                    shortcuts::show(ui, locale, palette, value, editable)
+                };
+            }
             let widget = |ui: &mut Ui| ui.add_enabled_ui(editable, |ui| {
                 if rule.key == "ui_colors" {
                     let preset = overrides.get("theme").or_else(|| inherited.get("theme"))
@@ -234,7 +247,7 @@ fn row(
                 }
             })
             .inner;
-            if ui.available_width() >= 780.0
+            let edit = if ui.available_width() >= 780.0
                 && !matches!(rule.key.as_str(), "ui_colors" | "invisible_character_visibility")
                 && !value.is_array()
             {
@@ -249,7 +262,8 @@ fn row(
                 Some(Edit::Reset)
             } else {
                 widget(ui)
-            }
+            };
+            edit.map(Action::Edit)
         })
         .inner;
     ui.separator();

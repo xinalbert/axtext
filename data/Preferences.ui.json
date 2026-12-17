@@ -1,5 +1,17 @@
 [
   {
+    "title": ["Shortcuts","快捷键"],
+    "settings": [
+      {"key":"key_bindings","title":["Editor shortcuts","编辑器快捷键"],"description":["Change a default shortcut or record one for another command. Save and restart to apply.","可更改默认快捷键，也可为其他命令录入快捷键。保存并重启后生效。"]}
+    ]
+  },
+  {
+    "title": ["External commands","外部命令"],
+    "settings": [
+      {"key":"external_commands","title":["External commands","外部命令"],"description":["Add commands in Compare JSON. Save and restart, then select Run External Command in the command palette.","在「对照文本」中添加命令。保存并重启后，在命令面板中选择「运行外部命令」。"]}
+    ]
+  },
+  {
     "title": ["Interface and text","界面与文字"],
     "settings": [
       {"key":"interface_language","title":["Interface language","界面语言"],"enum":["system","en-US","zh-CN"]},
@@ -71,6 +83,7 @@
     "settings": [
       {"key":"auto_close_brackets","title":["Auto-close brackets","自动闭合括号"]},
       {"key":"auto_close_quotes","title":["Auto-close quotes","自动闭合引号"]},
+      {"key":"snippets","title":["Code snippets","代码片段"],"description":["Edit snippets by language in Compare JSON. Save and restart to apply.","在「对照文本」中按语言配置片段。保存并重启后生效。"]},
       {"key":"auto_surround","title":["Surround selection","包裹选区"]},
       {"key":"auto_delete_pairs","title":["Delete empty pairs","成对删除"]},
       {"key":"auto_indent","title":["Auto-indent","自动缩进"]},

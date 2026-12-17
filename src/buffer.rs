@@ -11,8 +11,11 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod line_anchors;
+mod text_tools;
+pub(crate) use text_tools::LineTool;
 mod persistence;
 mod row;
+mod snippets;
 pub use row::Row;
 pub(crate) use row::WeakRow;
 #[cfg(test)]
@@ -92,6 +95,7 @@ pub struct Buffer {
     pub(crate) line_anchors: line_anchors::Anchors,
     /// At least one selection for each editable document.
     regions: Vec<Region>,
+    snippet: Option<snippets::Session>,
     pub scroll_y: f32,
     pub scroll_x: f32,
     pub dirty: bool,
@@ -130,6 +134,7 @@ impl Buffer {
             lines,
             line_anchors: Default::default(),
             regions: vec![Region::caret(Pt::default())],
+            snippet: None,
             scroll_y: 0.0,
             scroll_x: 0.0,
             dirty: false,
@@ -681,6 +686,16 @@ impl Buffer {
     }
 
     fn replace(&mut self, r: Range<Pt>, with: &str) -> Pt {
+        let end = self.replace_text(r.clone(), with);
+        if let Some(session) = &mut self.snippet {
+            if !session.track(&r, end, self.revision) {
+                self.snippet = None;
+            }
+        }
+        end
+    }
+
+    fn replace_text(&mut self, r: Range<Pt>, with: &str) -> Pt {
         let pieces: Vec<&str> = with.split('\n').collect();
         self.line_anchors.replace(&r, pieces.len() - 1);
 
@@ -738,6 +753,9 @@ impl Buffer {
     /// Call before a mutation. `now_ms` groups consecutive edits into one undo
     /// step while the user keeps typing.
     fn begin_edit(&mut self, now_ms: f64, force_new: bool) {
+        if !self.has_active_snippet() {
+            self.snippet = None;
+        }
         // Any edit invalidates the cached wrap geometry (see `paint::Doc`).
         let group = !force_new
             && (now_ms - self.last_edit_ms) < TRANSACTION_GROUP_MS
@@ -776,6 +794,7 @@ impl Buffer {
     }
 
     fn restore(&mut self, s: Snapshot) {
+        self.snippet = None;
         self.revision = self.revision.wrapping_add(1);
         self.line_anchors.restore(&s.line_anchors, &self.lines, &s.lines);
         self.lines = s.lines;
@@ -831,12 +850,14 @@ impl Buffer {
             v.push(Region::caret(Pt::new(0, 0)));
         }
         self.regions = v;
+        self.check_snippet_selection();
     }
 
     pub fn set_single_caret(&mut self, p: Pt) {
         self.last_edit_ms = f64::NEG_INFINITY;
         let p = self.clamp(p);
         self.regions = vec![Region::caret(p)];
+        self.check_snippet_selection();
     }
 
     pub fn set_regions(&mut self, regions: Vec<Region>) {

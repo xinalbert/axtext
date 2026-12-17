@@ -81,5 +81,16 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::FontReset,
         ],
     ),
+    (
+        "menu-text",
+        &[
+            Cmd::LineTool(crate::buffer::LineTool::Sort),
+            Cmd::LineTool(crate::buffer::LineTool::Unique),
+            Cmd::LineTool(crate::buffer::LineTool::RemoveBlank),
+            Cmd::LineTool(crate::buffer::LineTool::Trim),
+            Cmd::Uppercase,
+            Cmd::Lowercase,
+        ],
+    ),
     ("menu-help", &[Cmd::About]),
 ];

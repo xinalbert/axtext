@@ -1728,3 +1728,148 @@ fn background_save_commits_the_tab_that_started_it() {
     assert_eq!(app.buf().unwrap().line_text(0), "second");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "new first");
 }
+
+#[test]
+fn snippet_tab_expands_and_navigates_placeholders_in_the_editor() {
+    let ctx = Context::default();
+    let settings = Settings {
+        tab_size: 4,
+        translate_tabs_to_spaces: true,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let mut buffer = Buffer::from_text("class Example:\n    def", &app.settings);
+    buffer.path = Some("example.py".into());
+    buffer.set_single_caret(Pt::new(1, 7));
+    app.tabs[0].replace_buffer(buffer, None);
+    frame(&mut app, &ctx, vec![]);
+    app.focus_editor(&ctx);
+    let tab = key(Key::Tab, Modifiers::NONE);
+
+    frame(&mut app, &ctx, vec![tab.clone()]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "class Example:\n    def name(args):\n        pass");
+    assert_eq!(app.buf().unwrap().selection_text(), "name");
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "class Example:\n    def");
+    assert_eq!(app.buf().unwrap().head(), Pt::new(1, 7));
+
+    frame(&mut app, &ctx, vec![tab.clone(), Event::Text("名称".into()), tab.clone()]);
+    assert_eq!(app.buf().unwrap().selection_text(), "args");
+    frame(&mut app, &ctx, vec![key(Key::Tab, Modifiers::SHIFT)]);
+    assert_eq!(app.buf().unwrap().selection_text(), "名称");
+    frame(&mut app, &ctx, vec![tab.clone(), tab.clone()]);
+    assert_eq!(app.buf().unwrap().selection_text(), "pass");
+    frame(&mut app, &ctx, vec![Event::Text("return 1\n        # done".into()), tab]);
+    assert_eq!(app.buf().unwrap().head(), Pt::new(3, 14));
+    assert!(!app.buf().unwrap().has_active_snippet());
+    assert_eq!(app.buf().unwrap().as_text(&app.settings),
+        "class Example:\n    def 名称(args):\n        return 1\n        # done");
+}
+
+#[test]
+fn custom_editor_shortcut_runs_a_text_command_and_respects_find_focus() {
+    let ctx = Context::default();
+    ctx.set_os(egui::os::OperatingSystem::Windows);
+    let settings = Settings {
+        key_bindings: serde_json::from_str(r#"{"F8":"cmd-sort-lines"}"#).unwrap(),
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let text = "z\na\n";
+    app.tabs[0].replace_buffer(Buffer::from_text(text, &app.settings), None);
+    frame(&mut app, &ctx, vec![]);
+    app.focus_editor(&ctx);
+    let modifiers = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT;
+    app.run(Cmd::Find, &ctx);
+    frame(&mut app, &ctx, vec![key(Key::F8, Modifiers::NONE)]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+    assert_eq!(app.focused_field(&ctx), Some(find_id()));
+
+    app.focus_editor(&ctx);
+    frame(&mut app, &ctx, vec![key(Key::B, modifiers)]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+    frame(&mut app, &ctx, vec![key(Key::F8, Modifiers::NONE)]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nz\n");
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+}
+
+#[cfg(unix)]
+#[test]
+fn external_command_uses_palette_context_and_streams_process_output() {
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("test file; name.py");
+    std::fs::write(&file, "saved").unwrap();
+    let settings = Settings {
+        git_enabled: false,
+        interface_language: crate::i18n::Language::English,
+        external_commands: serde_json::from_value(serde_json::json!([
+            {
+                "name": "Check Python file",
+                "command": "/bin/sh",
+                "args": ["-c", "printf '%s\\n%s\\n' \"$1\" \"$PWD\"; printf 'fixture error' >&2; exit 7", "fixture", "${file}"],
+                "cwd": "${project_dir}",
+                "extensions": ["PY"]
+            },
+            {"name": "Other file", "command":"/usr/bin/true", "extensions":["rs"]}
+        ])).unwrap(),
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[file.clone()], Some(dir.path().to_owned()), None);
+    app.run(Cmd::RunExternalCommand, &ctx);
+    let overlay = app.overlay.as_ref().unwrap();
+    assert_eq!(overlay.candidates.get(0).unwrap().label, "Check Python file");
+    assert!(overlay.candidates.get(1).is_none());
+    app.overlay_activate(Some(0), &ctx);
+    assert!(app.panel_open && matches!(app.panel, PanelKind::Console));
+    finish_external_command(&mut app, &ctx);
+    assert!(app.console_lines.contains(&file.display().to_string()), "{:?}", app.console_lines);
+    assert!(app.console_lines.contains(&dir.path().canonicalize().unwrap().display().to_string())
+        || app.console_lines.contains(&dir.path().display().to_string()));
+    assert!(app.console_lines.contains(&"[stderr] fixture error".to_owned()));
+    assert!(app.console_lines.last().unwrap().contains("(7)"));
+}
+
+#[cfg(unix)]
+#[test]
+fn external_command_shortcut_respects_focus_and_can_stop_a_job() {
+    let ctx = Context::default();
+    let settings = Settings {
+        git_enabled: false,
+        interface_language: crate::i18n::Language::English,
+        external_commands: serde_json::from_str(r#"[
+            {"name":"Wait fixture","command":"/bin/sleep","args":["30"],"shortcut":"F8"},
+            {"name":"Needs file","command":"/usr/bin/printf","args":["${file}"]}
+        ]"#).unwrap(),
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.run(Cmd::LaunchExternalCommand("Needs file".into()), &ctx);
+    assert!(!app.external_command_running());
+    assert!(app.status.contains("${file}"));
+    frame(&mut app, &ctx, vec![]);
+    app.run(Cmd::Find, &ctx);
+    frame(&mut app, &ctx, vec![key(Key::F8, Modifiers::NONE)]);
+    assert!(!app.external_command_running());
+    let mut release = key(Key::F8, Modifiers::NONE);
+    if let Event::Key { pressed, .. } = &mut release {
+        *pressed = false;
+    }
+    app.focus_editor(&ctx);
+    frame(&mut app, &ctx, vec![release, key(Key::F8, Modifiers::NONE)]);
+    assert!(app.external_command_running());
+    app.run(Cmd::StopExternalCommand, &ctx);
+    finish_external_command(&mut app, &ctx);
+    assert!(app.console_lines.last().unwrap().contains("stopped"), "{:?}", app.console_lines);
+}
+
+#[cfg(unix)]
+fn finish_external_command(app: &mut App, ctx: &Context) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while app.external_command_running() && std::time::Instant::now() < deadline {
+        app.poll_external_command(ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!app.external_command_running(), "{:?}", app.console_lines);
+}
