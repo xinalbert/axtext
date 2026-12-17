@@ -1,6 +1,10 @@
-//! Parse unified patches once, on the worker, for aligned and unified views.
+//! Shared document model for Git patches and local text comparisons.
 
+use std::collections::HashMap;
 use std::ops::{Deref, Range};
+
+mod compare;
+pub(crate) use compare::files;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -26,6 +30,7 @@ pub struct Row {
 
 pub struct Document {
     text: String,
+    right_context: HashMap<usize, String>,
     pub lines: Vec<Line>,
     pub rows: Vec<Row>,
     pub added: usize,
@@ -48,6 +53,7 @@ impl Document {
     pub fn parse(text: String) -> Self {
         let mut document = Self {
             text,
+            right_context: HashMap::new(),
             lines: Vec::new(),
             rows: Vec::new(),
             added: 0,
@@ -135,19 +141,7 @@ impl Document {
                 }
                 _ => {}
             }
-            document.max_columns = document.max_columns.max(
-                line.chars()
-                    .map(|c| {
-                        if c == '\t' {
-                            4
-                        } else if c.is_ascii() {
-                            1
-                        } else {
-                            2
-                        }
-                    })
-                    .sum(),
-            );
+            document.max_columns = document.max_columns.max(display_columns(line));
             document.lines.push(item);
             offset += raw.len();
         }
@@ -158,6 +152,29 @@ impl Document {
     pub fn content(&self, line: usize) -> &str {
         &self.text[self.lines[line].text.clone()]
     }
+
+    pub fn side_content(&self, line: usize, right: bool) -> &str {
+        if right {
+            if let Some(alternate) = self.right_context.get(&line) {
+                return alternate;
+            }
+        }
+        self.content(line)
+    }
+}
+
+fn display_columns(text: &str) -> usize {
+    text.chars()
+        .map(|ch| {
+            if ch == '\t' {
+                4
+            } else if ch.is_ascii() {
+                1
+            } else {
+                2
+            }
+        })
+        .sum()
 }
 
 fn hunk_start(part: Option<&str>) -> Option<usize> {

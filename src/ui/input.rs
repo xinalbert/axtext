@@ -59,8 +59,22 @@ impl App {
 
     pub fn focus_editor(&mut self, ctx: &egui::Context) {
         self.source_control.diff_active = false;
+        self.blur_file_comparison();
         self.sync_settings_panel();
         self.focus(ctx, edit_id());
+    }
+
+    pub(crate) fn focus_comparison(&mut self, ctx: &egui::Context) {
+        self.sync_settings_panel();
+        self.cancel_composition();
+        self.dragging = false;
+        self.edit_focus = false;
+        ctx.memory_mut(|memory| {
+            if let Some(focused) = memory.focused() {
+                memory.surrender_focus(focused);
+            }
+        });
+        ctx.request_repaint();
     }
 
     /// Which of our text fields owns the keyboard right now (`None` = the text
@@ -81,7 +95,7 @@ impl App {
     pub(super) fn editor_has_input(&self, ctx: &egui::Context) -> bool {
         !self.settings_form_open()
             && !self.tabs.is_empty()
-            && !self.source_control.diff_active
+            && !self.comparison_active()
             && self.focused_field(ctx).is_none()
             && ctx.memory(|memory| match memory.focused() {
                 Some(id) => id == edit_id(),
@@ -99,7 +113,7 @@ impl App {
 
     fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
         use egui::accesskit::{Action, ActionData};
-        if self.settings_form_open() || self.source_control.diff_active || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
+        if self.settings_form_open() || self.comparison_active() || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
             return;
         }
         match (request.action, request.data) {
@@ -174,7 +188,7 @@ impl App {
                 break;
             }
             let tab_before_event = self.tabs.get(self.cur).map(|tab| tab.id);
-            if self.source_control.diff_active && matches!(ev,
+            if self.comparison_active() && matches!(ev,
                 egui::Event::PointerButton { .. } | egui::Event::PointerMoved(_)
                     | egui::Event::MouseWheel { .. } | egui::Event::AccessKitActionRequest(_)
             ) {

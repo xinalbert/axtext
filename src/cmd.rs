@@ -9,6 +9,7 @@ use axeguiponent::{CommandPaletteState, PaletteItem};
 pub enum Cmd {
     New,
     Open,
+    CompareFiles,
     OpenSettings,
     About,
     OpenFolder(Option<std::path::PathBuf>),
@@ -133,7 +134,7 @@ impl Cmd {
     pub(crate) fn available_in_settings_form(&self) -> bool {
         matches!(
             self,
-            Self::About | Self::OpenSettings | Self::New | Self::Open | Self::OpenPath(_)
+            Self::About | Self::OpenSettings | Self::New | Self::Open | Self::CompareFiles | Self::OpenPath(_)
                 | Self::OpenFolder(_) | Self::Save | Self::SaveAll | Self::Close | Self::CloseAll
                 | Self::CloseWindow | Self::Quit | Self::NextFile | Self::PrevFile
                 | Self::SelectTab(_) | Self::MoveFileLeft | Self::MoveFileRight | Self::MoveToNewWindow
@@ -161,6 +162,7 @@ impl Cmd {
         match self {
             New => ("cmd-new", "⌘N"),
             Open => ("cmd-open", "⌘O"),
+            CompareFiles => ("cmd-compare-files", ""),
             OpenSettings => ("cmd-open-settings", "⌘,"),
             About => ("native-about", ""),
             FileAction(action) => (action.message_id(), ""),
@@ -280,7 +282,7 @@ impl Cmd {
         use Cmd::*;
         match self {
             About => "menu-help",
-            New | Open | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
+            New | Open | CompareFiles | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
             LineTool(_) => "menu-text",
@@ -318,7 +320,7 @@ impl Cmd {
     pub(crate) fn requires_document(&self) -> bool {
         use Cmd::*;
         !matches!(self,
-            New | Open | About | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
+            New | Open | CompareFiles | About | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
                 | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowConsole
                 | RunExternalCommand | LaunchExternalCommand(_) | StopExternalCommand
@@ -328,6 +330,12 @@ impl Cmd {
                 | ToggleLineEndings | ToggleControlCharacters | ToggleIndentGuides
                 | ToggleTheme | SelectLanguage | SetLanguage(_)
         )
+    }
+
+    pub(crate) fn available_in_comparison(&self, has_document: bool) -> bool {
+        !self.requires_document()
+            || matches!(self, Self::Close | Self::CloseAll)
+            || (has_document && matches!(self, Self::NextFile | Self::PrevFile | Self::SelectTab(_)))
     }
 
     pub fn edits_document(&self) -> bool {

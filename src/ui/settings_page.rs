@@ -149,7 +149,7 @@ impl App {
         self.cancel_composition();
         self.dragging = false;
         self.layout_dirty = true;
-        if !self.source_control.diff_active {
+        if !self.comparison_active() {
             self.focus_editor(ctx);
         }
         Some((page, [defaults, user]))
@@ -166,7 +166,7 @@ impl App {
     }
 
     pub(crate) fn settings_active(&self) -> bool {
-        !self.source_control.diff_active
+        !self.comparison_active()
             && self.tabs.get(self.cur).is_some_and(|tab| self.is_settings_tab(tab.id))
     }
 

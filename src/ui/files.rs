@@ -1,5 +1,7 @@
 //! File operations and the lifecycle of documents open in tabs.
 
+pub(crate) mod comparison;
+
 use super::{App, Prompt, Tab};
 use super::workspace::{CloseDecision, WindowRequest};
 use crate::buffer::{Buffer, DocumentVersion, SaveResult};
@@ -534,6 +536,7 @@ impl App {
         }
         self.source_control.diff_open = false;
         self.source_control.diff_active = false;
+        self.file_comparison = None;
         self.files.close_request = Some(CloseRequest {
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
             discarded: Vec::new(),

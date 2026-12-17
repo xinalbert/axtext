@@ -18,6 +18,7 @@ mod editorconfig;
 mod file_io;
 mod grammars;
 mod git;
+mod diff;
 mod i18n;
 mod loading;
 #[cfg(target_os = "macos")]

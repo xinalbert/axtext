@@ -118,7 +118,7 @@ pub(super) fn show(app: &mut App, ctx: &Context) {
     );
     if close || response.should_close() {
         app.about = None;
-        if !app.settings_form_open() && !app.source_control.diff_active && !app.tabs.is_empty() {
+        if !app.settings_form_open() && !app.comparison_active() && !app.tabs.is_empty() {
             app.focus_editor(ctx);
         }
     }

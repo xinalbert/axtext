@@ -3,7 +3,7 @@
 mod invisibles;
 mod selection;
 
-use super::{command_buttons, git, mono, outline};
+use super::{command_buttons, file_comparison, git, mono, outline};
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, PanelKind};
 use crate::paint;
@@ -56,6 +56,11 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         if app.source_control.diff_active {
             app.apply_pane_geometry(Pane::default());
             git::editor(app, ui, ctx);
+            return;
+        }
+        if app.file_comparison_active() {
+            app.apply_pane_geometry(Pane::default());
+            file_comparison::show(app, ui, ctx);
             return;
         }
         if app.tabs.is_empty() {

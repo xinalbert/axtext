@@ -17,7 +17,7 @@ pub enum Request {
     Apply(Action),
 }
 
-type DiffUpdate = (PathBuf, bool, Arc<crate::git::diff::Document>);
+type DiffUpdate = (PathBuf, bool, Arc<crate::diff::Document>);
 enum Reply {
     Snapshot(
         Snapshot,
@@ -31,7 +31,7 @@ enum Reply {
         canonical: PathBuf,
     },
     RepositoryMissing(Option<PathBuf>),
-    Diff(crate::git::diff::Document),
+    Diff(crate::diff::Document),
 }
 
 pub const DIFF_TAB: u64 = u64::MAX;
@@ -73,7 +73,7 @@ pub struct State {
     pub diff_open: bool,
     pub diff_active: bool,
     pub diff_unified: bool,
-    pub diff: Option<Arc<crate::git::diff::Document>>,
+    pub diff: Option<Arc<crate::diff::Document>>,
     pub selected: Option<(Change, bool)>,
     pub confirm_init: bool,
     job: Option<Job>,
@@ -521,7 +521,7 @@ impl State {
                         (
                             change.path.clone(),
                             *staged,
-                            Arc::new(crate::git::diff::Document::parse(text)),
+                            Arc::new(crate::diff::Document::parse(text)),
                         )
                     })
                 });
@@ -566,7 +566,7 @@ impl State {
                     .as_ref()
                     .ok_or_else(|| "No repository selected".to_owned())
                     .and_then(|snapshot| git.diff(snapshot, &change, staged))
-                    .map(crate::git::diff::Document::parse)
+                    .map(crate::diff::Document::parse)
                     .map(Reply::Diff),
                 Request::Apply(action) => snapshot
                     .as_ref()
@@ -633,23 +633,18 @@ impl App {
     }
 
     pub(crate) fn activate_git_diff(&mut self, ctx: &egui::Context) {
+        self.blur_file_comparison();
         self.source_control.diff_active = true;
-        self.sync_settings_panel();
-        self.cancel_composition();
-        self.dragging = false;
-        self.edit_focus = false;
-        ctx.memory_mut(|memory| {
-            if let Some(focused) = memory.focused() {
-                memory.surrender_focus(focused);
-            }
-        });
-        ctx.request_repaint();
+        self.focus_comparison(ctx);
     }
 
     pub(crate) fn close_git_diff(&mut self, ctx: &egui::Context) {
+        let active = self.source_control.diff_active;
         self.source_control.diff_open = false;
         self.source_control.diff_active = false;
-        self.focus_editor(ctx);
+        if active {
+            self.focus_editor(ctx);
+        }
         ctx.request_repaint();
     }
 

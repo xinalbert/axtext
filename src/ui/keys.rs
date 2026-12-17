@@ -92,9 +92,13 @@ impl App {
             }
         }
 
-        if self.source_control.diff_active {
+        if self.comparison_active() {
             if key == egui::Key::Escape && !m.any() {
-                self.close_git_diff(ctx);
+                if self.file_comparison_active() {
+                    self.close_file_comparison(ctx);
+                } else {
+                    self.close_git_diff(ctx);
+                }
                 return;
             }
             if !m.command { return; }
@@ -110,7 +114,7 @@ impl App {
 
         // egui can clear the editor's widget focus on Escape before dispatch.
         if key == Key::Escape && !m.any() && self.edit_focus && field.is_none()
-            && !self.source_control.diff_active && self.buf().is_some_and(|buf| buf.has_active_snippet())
+            && !self.comparison_active() && self.buf().is_some_and(|buf| buf.has_active_snippet())
         {
             self.focus_editor(ctx);
             self.intents.push(Intent::CancelSnippet);
@@ -157,7 +161,7 @@ impl App {
 
         // egui drops its focused widget before delivering Escape.
         if key == egui::Key::Escape && !m.any() && self.edit_focus
-            && field.is_none() && !self.source_control.diff_active
+            && field.is_none() && !self.comparison_active()
             && self.buf().is_some_and(|buffer| buffer.regions().len() > 1)
         {
             let head = self.buf().expect("editor document").head();

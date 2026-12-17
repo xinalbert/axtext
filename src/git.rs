@@ -2,7 +2,6 @@
 
 #[cfg(test)]
 mod tests;
-pub mod diff;
 pub mod refresh;
 
 use std::ffi::OsString;

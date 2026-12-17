@@ -376,6 +376,20 @@ space/tab/Unicode type switches to `true`. The old `tracking` mode is accepted a
 `selection`. Colors accept `#RRGGBB` or `#RRGGBBAA`; `null` uses the active theme.
 As with other configuration-file edits, save the file and restart to load it.
 
+## Compare files
+
+Choose **File → Compare Files…** or search for **Compare Files** in the command
+palette. Select the left file and then the right file. The read-only tab compares
+the saved files, shows changed lines with synchronized vertical scrolling, and
+can switch to a unified view. Narrow windows use the unified view automatically.
+
+Use **Refresh** to reread both files, **Swap Sides** to reverse the comparison,
+or **Ignore Whitespace** to skip differences in whitespace within a line.
+Line ending styles are treated equally. A missing final newline is still shown
+as a difference. Each file can be up to 4 MiB and 100,000 lines, and the diff
+calculation has a two-second deadline. The tab closes with Escape or the
+close-tab shortcut and is temporary.
+
 ## Git
 
 Click the branch icon in the left activity bar, press **Ctrl+Shift+G** (also on
@@ -590,6 +604,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | [`src/cmd.rs`](src/cmd.rs), [`src/commands.rs`](src/commands.rs), [`src/commands/`](src/commands/) | Command and input types, dispatch, navigation, find/replace and palette actions |
 | `src/ui/directories.rs` | Project folder enumeration for quick open and the sidebar |
 | [`src/ui/files.rs`](src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |
+| [`src/diff.rs`](src/diff.rs), [`src/ui/files/comparison.rs`](src/ui/files/comparison.rs), [`src/view/diff.rs`](src/view/diff.rs) | Local file comparison and the shared Git diff document and renderer |
 | `src/file_io.rs`, `src/loading.rs` and `src/editorconfig.rs` | File format preservation, atomic writes, background opening and EditorConfig rules |
 | `src/search.rs` and `src/code.rs` | Search jobs, folding and bracket handling |
 | `src/paint.rs` | Glyph layout, soft wrapping and hit testing |

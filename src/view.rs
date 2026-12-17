@@ -12,7 +12,9 @@
 pub(crate) mod about;
 mod activity;
 pub(crate) mod dialog;
+mod diff;
 mod editor;
+mod file_comparison;
 mod file_dialog;
 mod git;
 mod icons;
@@ -139,7 +141,7 @@ fn command_buttons(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, comman
             cmd.available_in_settings_form()
                 || (!app.settings_form_open() && cmd.available_in_settings())
         } else {
-            (!cmd.requires_document() || !app.tabs.is_empty())
+            app.available_command(cmd)
                 && (!cmd.edits_document() || !app.tabs.get(app.cur).is_some_and(Tab::is_read_only))
         };
         if ui

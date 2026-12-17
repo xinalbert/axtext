@@ -178,6 +178,13 @@
    "notes": "Native egui activity bar, compact sidebar and read-only diff tabs use system Git 2.23+ in background processes without terminal prompts. Ctrl+Shift+G opens Git. File rows show icons, relative directories, status and hover actions. Diff tabs show aligned columns with synchronized vertical scrolling or unified patches; narrow panes use unified mode. Escape and close-tab close only the diff. Temporary comparisons are not restored. Native filesystem notifications invalidate paths, but Git status determines actual changes. File events refresh affected paths without reloading branch/history/config; index events refresh status and refs/config events refresh repository metadata. Object/log/lock events are ignored. Unchanged shared snapshots/diffs are retained, and only affected file/ancestor decorations and comparisons update. Explorer Git letters/colors and folder aggregate dots work without opening Git, including multiple project roots. Manual Refresh is complete. Native watcher failure falls back to 3-second status checks. Repository ownership for open files and project folders is rechecked every 30 seconds or on Git directory changes. Unsaved memory edits keep their separate dirty-tab marker. Supports repository selection/init, stage/unstage, index-only commits, local branches, remotes, fetch, fast-forward pull and push. Writes are serialized. Switch/pull require clean saved files and no unsaved repository documents in any axtext window. Uses existing credentials or SSH agent. Interactive login, cloning and a dedicated merge-conflict resolver are not implemented."
   },
   {
+   "name": "local file comparison",
+   "group": "behavior",
+   "value": {"input_bytes_per_file": 4194304, "input_lines_per_file": 100000, "diff_deadline_seconds": 2, "context_lines": 3, "diff_split_min_width_points": 620, "diff_row_height_points": 20},
+   "source": "src/diff/compare.rs, src/ui/files/comparison.rs and src/view/diff.rs",
+   "notes": "One temporary read-only comparison per window. Reads saved files on a worker and checks file stamps. Normalizes line endings and preserves missing final newlines. Refresh rereads both files. Whitespace ignoring is off by default, and side-by-side view is used when the editor area is wide enough."
+  },
+  {
    "name": "text line tools",
    "group": "editing",
    "value": ["sort", "remove duplicates", "remove blank lines", "trim whitespace"],

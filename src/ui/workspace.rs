@@ -668,17 +668,18 @@ impl eframe::App for Workspace {
                     editor.menu_commands_active(),
                     editor.tabs.get(editor.cur).is_some_and(Tab::is_read_only),
                     !editor.tabs.is_empty(),
+                    editor.comparison_active(),
                     editor.native_field_focused,
                     editor.settings_active(),
                     editor.file_action_mask(),
                 )
             });
-            if let (Some(menu), Some((locale, active, read_only, has_document, field, settings, file_actions))) = (&self.menu, status) {
+            if let (Some(menu), Some((locale, active, read_only, has_document, comparison, field, settings, file_actions))) = (&self.menu, status) {
                 if locale != self.menu_locale {
                     menu.localize(locale);
                     self.menu_locale = locale;
                 }
-                menu.update(active, read_only, has_document, field, settings, file_actions);
+                menu.update(active, read_only, has_document, comparison, field, settings, file_actions);
             }
         }
     }

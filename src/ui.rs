@@ -47,6 +47,7 @@ mod tab;
 pub mod workspace;
 
 pub(crate) use files::{file_name, FileDialog};
+pub(crate) use files::comparison::TAB_ID as FILE_COMPARISON_TAB;
 use fonts::install_fonts;
 pub(crate) use input::outline_id;
 pub use input::{console_id, edit_id, find_id, overlay_id, palette_id, prompt_id, replace_id};
@@ -130,6 +131,7 @@ pub struct App {
     pub side_rows: Vec<SideRow>,
     pub(crate) file_actions: file_actions::State,
     pub(crate) source_control: source_control::State,
+    pub(crate) file_comparison: Option<files::comparison::Comparison>,
     sidebar_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub side_open_dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     pub panel_open: bool,
@@ -247,6 +249,7 @@ impl App {
             side_rows: Vec::new(),
             file_actions: file_actions::State::default(),
             source_control: source_control::State::default(),
+            file_comparison: None,
             sidebar_stamps: Vec::new(),
             panel_open,
             panel: PanelKind::Find,
@@ -470,6 +473,7 @@ impl App {
         self.project_search.search.poll();
         self.finish_project_jump(ctx);
         self.finish_save(ctx);
+        self.poll_file_comparison();
         self.poll_external_command(ctx);
         if self.shot.is_none() {
             if ctx.input(|i| i.viewport().close_requested()) {

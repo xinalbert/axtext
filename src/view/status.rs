@@ -33,7 +33,11 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     let opening = locale.text("status-opening");
     let changed = locale.text("status-changed");
     let read_only = locale.text("status-read-only");
-    let diff_read_only = locale.text("git-diff-readonly");
+    let diff_read_only = locale.text(if app.file_comparison_active() {
+        "compare-read-only"
+    } else {
+        "git-diff-readonly"
+    });
     let previous = locale.text("previous");
     let next = locale.text("next");
     let plain = locale.text("syntax-plain");
@@ -45,7 +49,7 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
         Some(StatusItem::button(&opening, Action::CancelOpen).color(pal.caret))
     } else if app.time < app.status_until {
         Some(StatusItem::text(app.status.as_str()).color(pal.caret))
-    } else if app.tabs.get(app.cur).is_some_and(|tab| tab.external_change) {
+    } else if !app.comparison_active() && app.tabs.get(app.cur).is_some_and(|tab| tab.external_change) {
         Some(StatusItem::button(&changed, Action::Reload).color(pal.caret))
     } else {
         None
@@ -55,7 +59,7 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     let page_info;
     let selection_info;
     let selected_chars;
-    if app.source_control.diff_active {
+    if app.comparison_active() {
         right.push(StatusItem::text(&diff_read_only));
     } else if let Some(tab) = app.tabs.get_mut(app.cur) {
         let count = tab.selected_char_count();

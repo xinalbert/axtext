@@ -135,27 +135,39 @@ impl App {
         }
     }
 
+    pub(crate) fn available_command(&self, cmd: &Cmd) -> bool {
+        let has_document = !self.tabs.is_empty();
+        if self.comparison_active() {
+            cmd.available_in_comparison(has_document)
+        } else {
+            has_document || !cmd.requires_document()
+        }
+    }
+
     pub fn run(&mut self, cmd: Cmd, ctx: &egui::Context) {
         if matches!(cmd, Cmd::SelectTab(index) if index >= self.visible_tabs().count()) {
             return;
         }
-        if let Some(tab) = self.tabs.get_mut(self.cur) { tab.sync_editing_language(&self.grammars); }
-        if self.source_control.diff_active {
-            if matches!(cmd, Cmd::Close) {
-                self.close_git_diff(ctx);
-                return;
-            }
-            if matches!(cmd, Cmd::New | Cmd::OpenSettings | Cmd::NextFile | Cmd::PrevFile | Cmd::SelectTab(_) | Cmd::CloseAll) {
-                self.source_control.diff_active = false;
-            } else if cmd.requires_document() {
-                return;
-            }
-        }
-        use Cmd::*;
-        if self.run_settings_command(&cmd, ctx) {
+        if !self.available_command(&cmd) {
             return;
         }
-        if cmd.requires_document() && self.tabs.is_empty() {
+        if self.comparison_active() {
+            if matches!(cmd, Cmd::Close) {
+                if self.file_comparison_active() {
+                    self.close_file_comparison(ctx);
+                } else {
+                    self.close_git_diff(ctx);
+                }
+                return;
+            }
+            if matches!(cmd, Cmd::New | Cmd::OpenSettings | Cmd::NextFile | Cmd::PrevFile | Cmd::SelectTab(_)) {
+                self.source_control.diff_active = false;
+                self.blur_file_comparison();
+            }
+        }
+        if let Some(tab) = self.tabs.get_mut(self.cur) { tab.sync_editing_language(&self.grammars); }
+        use Cmd::*;
+        if self.run_settings_command(&cmd, ctx) {
             return;
         }
         let preference = match &cmd {
@@ -188,6 +200,7 @@ impl App {
         }
         match cmd {
             FileAction(action) => self.run_file_action(action, ctx),
+            CompareFiles => self.pick_comparison_files(ctx),
             OpenSettings => self.open_settings(ctx),
             About => self.open_about(ctx),
             New => {

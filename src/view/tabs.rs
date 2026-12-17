@@ -3,7 +3,8 @@
 use super::tab_drag;
 use crate::cmd::Cmd;
 use crate::theme;
-use crate::ui::App;
+use crate::ui::{App, FILE_COMPARISON_TAB};
+use crate::ui::source_control::DIFF_TAB;
 use axeguiponent::{TabBar, TabBarEvent, TabBarStyle, TabItem};
 use egui::{Color32, Frame, Id, Margin, Pos2, Rect, Sense, Sides};
 
@@ -22,9 +23,13 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     };
     let pal = app.pal;
     let diff_tab = app.source_control.diff_open;
-    let active = if diff_tab && app.source_control.diff_active {
-        Some(crate::ui::source_control::DIFF_TAB)
-    } else { app.active_tab_id() };
+    let active = if app.file_comparison_active() {
+        Some(FILE_COMPARISON_TAB)
+    } else if diff_tab && app.source_control.diff_active {
+        Some(DIFF_TAB)
+    } else {
+        app.active_tab_id()
+    };
     let locale = app.locale;
     let names: Vec<_> = app
         .visible_tabs()
@@ -42,7 +47,11 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         format!("{} · {}", change.path.file_name().unwrap_or_default().to_string_lossy(), locale.text("git-diff"))
     }).unwrap_or_default();
     if diff_tab {
-        tabs.push(TabItem { id: crate::ui::source_control::DIFF_TAB, label: &diff_label, dirty: false });
+        tabs.push(TabItem { id: DIFF_TAB, label: &diff_label, dirty: false });
+    }
+    let comparison_label = locale.text("compare-tab");
+    if app.file_comparison.is_some() {
+        tabs.push(TabItem { id: FILE_COMPARISON_TAB, label: &comparison_label, dirty: false });
     }
     let style = TabBarStyle {
         height: theme::TAB_BAR_H,
@@ -140,21 +149,19 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
     }
     match event {
-        Some(TabBarEvent::Select(id)) => {
-            if id == crate::ui::source_control::DIFF_TAB {
-                app.activate_git_diff(ctx);
-            } else {
-                app.select_tab(id, ctx);
-            }
-        }
+        Some(TabBarEvent::Select(DIFF_TAB)) => app.activate_git_diff(ctx),
+        Some(TabBarEvent::Select(FILE_COMPARISON_TAB)) => app.activate_file_comparison(ctx),
+        Some(TabBarEvent::Select(id)) => app.select_tab(id, ctx),
+        Some(TabBarEvent::Close(DIFF_TAB)) => app.close_git_diff(ctx),
+        Some(TabBarEvent::Close(FILE_COMPARISON_TAB)) => app.close_file_comparison(ctx),
         Some(TabBarEvent::Close(id)) => {
-            if id == crate::ui::source_control::DIFF_TAB {
-                app.close_git_diff(ctx);
-            } else if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
+            if let Some(index) = app.tabs.iter().position(|tab| tab.id == id) {
                 app.close_tab(index, ctx);
             }
         }
-        Some(TabBarEvent::Detach(id)) if id != crate::ui::source_control::DIFF_TAB => app.move_to_new_window(id, ctx),
+        Some(TabBarEvent::Detach(id)) if !matches!(id, DIFF_TAB | FILE_COMPARISON_TAB) => {
+            app.move_to_new_window(id, ctx);
+        }
         Some(TabBarEvent::Detach(_)) => {},
         Some(TabBarEvent::New) => app.run(Cmd::New, ctx),
         None => {}

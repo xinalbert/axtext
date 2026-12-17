@@ -11,6 +11,7 @@ pub(crate) fn command_list() -> Vec<Cmd> {
     vec![
         New,
         Open,
+        CompareFiles,
         OpenFolder(None),
         Save,
         SaveAs,
@@ -250,21 +251,29 @@ impl App {
         self.focus(ctx, crate::ui::overlay_id());
     }
 
+    fn restore_focus_after_overlay(&mut self, ctx: &egui::Context) {
+        if self.comparison_active() {
+            self.focus_comparison(ctx);
+        } else {
+            self.focus_editor(ctx);
+        }
+    }
+
     pub fn close_overlay(&mut self, ctx: &egui::Context) {
         self.overlay = None;
-        self.focus_editor(ctx);
+        self.restore_focus_after_overlay(ctx);
     }
 
     pub fn overlay_activate(&mut self, selected: Option<usize>, ctx: &egui::Context) {
         let Some(overlay) = self.overlay.take() else {
             return;
         };
-        self.focus_editor(ctx);
+        self.restore_focus_after_overlay(ctx);
         let query = overlay.state.query().trim();
         if overlay.mode == OverlayMode::Files {
             if let Some(rest) = query.strip_prefix(':') {
                 if let Ok(n) = rest.trim().parse::<usize>() {
-                    if n > 0 {
+                    if n > 0 && !self.comparison_active() {
                         self.goto_line(n - 1);
                     }
                     return;
@@ -285,7 +294,7 @@ impl App {
     pub fn command_items(&self, os: egui::os::OperatingSystem) -> Vec<Item> {
         command_list()
             .iter()
-            .filter(|cmd| !cmd.requires_document() || !self.tabs.is_empty())
+            .filter(|cmd| self.available_command(cmd))
             .filter(|cmd| **cmd != Cmd::StopExternalCommand || self.external_command_running())
             .map(|c| {
                 let (id, key) = c.describe();
