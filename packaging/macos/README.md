@@ -54,4 +54,8 @@ release. GitHub's generated notes follow the highlights.
 | macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with bundled grammars |
 | Linux | `tar.gz` archives containing `axtext` and `grammars/`, built on Ubuntu 24.04 |
 
+Each archive includes the axtext `LICENSE`, the file icon license under
+`licenses/`, and the notices in `grammars/`. In the macOS bundle these files
+are under `Contents/Resources/`.
+
 The local macOS build script also verifies the version metadata before packaging.

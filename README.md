@@ -467,3 +467,9 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/prefs.rs` and `src/session.rs` | Settings and session persistence |
 
 Project skills and development checks are listed in [AGENTS.md](AGENTS.md).
+
+## License
+
+axtext is licensed under the [MIT License](LICENSE). The bundled
+[TextMate grammars](grammars/README.md#sources-and-licenses) and
+[file icons](assets/file-icons/LICENSE) carry their own license notices.

@@ -33,10 +33,12 @@ trap 'rm -rf -- "$stage"' EXIT
 
 bundle="$stage/axtext.app"
 contents="$bundle/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources"
+mkdir -p "$contents/MacOS" "$contents/Resources/licenses"
 cp -X "$binary_path" "$contents/MacOS/axtext"
 cp -X "$root_dir/packaging/macos/Info.plist" "$contents/Info.plist"
 cp -X "$root_dir/assets/app-icon/axtext.icns" "$contents/Resources/axtext.icns"
+cp -X "$root_dir/LICENSE" "$contents/Resources/LICENSE"
+cp -X "$root_dir/assets/file-icons/LICENSE" "$contents/Resources/licenses/catppuccin-icons.txt"
 cp -RX "$root_dir/grammars" "$contents/Resources/grammars"
 /usr/bin/plutil -lint "$contents/Info.plist"
 sh "$root_dir/packaging/macos/sign-app.sh" "$bundle"
