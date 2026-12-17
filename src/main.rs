@@ -30,6 +30,7 @@ mod project_search;
 mod search;
 mod session;
 mod syntax;
+mod table;
 mod theme;
 mod ui;
 mod view;

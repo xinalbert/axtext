@@ -7,9 +7,11 @@ license = "MIT"
 
 [dependencies]
 axeguiponent = { git = "https://github.com/xinalbert/axeguiponent.git", rev = "d13a5a90e112aba472a416c69209e35809a0f704" }
+csv = "1.4"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
 editorconfig-core = "0.1"
 egui = "0.37.0"
+egui_extras = { version = "0.37.0", default-features = false }
 encoding_rs = "0.8"
 fluent-bundle = "0.16"
 epaint = "0.37.0"

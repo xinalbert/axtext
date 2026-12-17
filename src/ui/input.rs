@@ -61,7 +61,11 @@ impl App {
         self.source_control.diff_active = false;
         self.blur_file_comparison();
         self.sync_settings_panel();
-        self.focus(ctx, edit_id());
+        if self.table_preview_active() {
+            self.focus_comparison(ctx);
+        } else {
+            self.focus(ctx, edit_id());
+        }
     }
 
     pub(crate) fn focus_comparison(&mut self, ctx: &egui::Context) {
@@ -85,7 +89,9 @@ impl App {
             return focused.filter(|id| *id != edit_id());
         }
         if focused.is_some_and(|id| field_ids().contains(&id) || source_control::field_ids().contains(&id)
-            || self.tabs.iter().any(|tab| outline_id(tab.id) == id)) {
+            || self.tabs.iter().any(|tab| outline_id(tab.id) == id)
+            || self.tabs.get(self.cur).is_some_and(|tab| tab.table_preview.is_some()
+                && super::table_preview::Preview::filter_id(tab.id) == id)) {
             return focused;
         }
         // The palette already owns input while egui is sizing its new area.
@@ -96,6 +102,7 @@ impl App {
         !self.settings_form_open()
             && !self.tabs.is_empty()
             && !self.comparison_active()
+            && !self.table_preview_active()
             && self.focused_field(ctx).is_none()
             && ctx.memory(|memory| match memory.focused() {
                 Some(id) => id == edit_id(),
@@ -113,7 +120,7 @@ impl App {
 
     fn accessible_action(&mut self, request: egui::accesskit::ActionRequest, ctx: &egui::Context) {
         use egui::accesskit::{Action, ActionData};
-        if self.settings_form_open() || self.comparison_active() || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
+        if self.settings_form_open() || self.comparison_active() || self.table_preview_active() || self.tabs.is_empty() || request.target_node != edit_id().accesskit_id() {
             return;
         }
         match (request.action, request.data) {
@@ -285,9 +292,11 @@ impl App {
                     if pressed {
                         self.activate_pane_at(pos, ctx);
                     }
-                    self.on_pointer_button(pos, pressed, button, time, modifiers, ctx);
+                    if !self.table_preview_active() {
+                        self.on_pointer_button(pos, pressed, button, time, modifiers, ctx);
+                    }
                 }
-                egui::Event::PointerMoved(pos) => self.update_drag(pos, ctx),
+                egui::Event::PointerMoved(pos) if !self.table_preview_active() => self.update_drag(pos, ctx),
                 egui::Event::MouseWheel { unit, delta, .. } => {
                     if self.overlay.is_none()
                         && ctx.input(|input| input.pointer.hover_pos())
@@ -345,11 +354,13 @@ impl App {
             }
         }
         self.scroll_column_drag(ctx);
-        if self.panel_open && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
+        if self.panel_open && !self.table_preview_active() && matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
             self.run_find(ctx);
         }
         self.search.poll();
-        self.apply_find_navigation(ctx);
+        if !self.table_preview_active() {
+            self.apply_find_navigation(ctx);
+        }
     }
 
     pub(crate) fn apply_find_actions(&mut self, ctx: &egui::Context) {

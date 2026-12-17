@@ -21,6 +21,8 @@ struct MenuState {
     read_only: Cell<bool>,
     has_document: Cell<bool>,
     comparison_active: Cell<bool>,
+    table_preview_active: Cell<bool>,
+    can_toggle_table_preview: Cell<bool>,
     text_field_focused: Cell<bool>,
     settings_open: Cell<bool>,
     file_actions: Cell<u16>,
@@ -38,10 +40,13 @@ impl MenuState {
                         _ => true,
                     }
                     && (!self.settings_open.get() || cmd.available_in_settings())
+                    && (cmd != &Cmd::ToggleTablePreview || self.can_toggle_table_preview.get())
                     && ((self.text_field_focused.get()
                         && matches!(cmd, Cmd::Undo | Cmd::Redo | Cmd::Cut | Cmd::Copy | Cmd::RequestPaste | Cmd::SelectAll))
                         || if self.comparison_active.get() {
                             cmd.available_in_comparison(self.has_document.get())
+                        } else if self.table_preview_active.get() {
+                            cmd.available_in_table_preview()
                         } else {
                             self.has_document.get() || !cmd.requires_document()
                         })
@@ -112,6 +117,8 @@ impl NativeMenu {
             read_only: Cell::new(false),
             has_document: Cell::new(true),
             comparison_active: Cell::new(false),
+            table_preview_active: Cell::new(false),
+            can_toggle_table_preview: Cell::new(false),
             text_field_focused: Cell::new(false),
             settings_open: Cell::new(false),
             file_actions: Cell::new(0),
@@ -213,12 +220,14 @@ impl NativeMenu {
         pending.drain(..edits);
     }
 
-    pub(crate) fn update(&self, active: bool, read_only: bool, has_document: bool, comparison_active: bool, text_field_focused: bool, settings_open: bool, file_actions: u16) {
+    pub(crate) fn update(&self, active: bool, read_only: bool, has_document: bool, comparison_active: bool, table_preview: (bool, bool), text_field_focused: bool, settings_open: bool, file_actions: u16) {
         let state = self.target.ivars();
         state.active.set(active);
         state.read_only.set(read_only);
         state.has_document.set(has_document);
         state.comparison_active.set(comparison_active);
+        state.table_preview_active.set(table_preview.0);
+        state.can_toggle_table_preview.set(table_preview.1);
         state.text_field_focused.set(text_field_focused);
         state.settings_open.set(settings_open);
         state.file_actions.set(file_actions);
@@ -329,6 +338,8 @@ mod tests {
             read_only: Cell::new(false),
             has_document: Cell::new(false),
             comparison_active: Cell::new(false),
+            table_preview_active: Cell::new(false),
+            can_toggle_table_preview: Cell::new(false),
             text_field_focused: Cell::new(false),
             settings_open: Cell::new(false),
             file_actions: Cell::new(0),

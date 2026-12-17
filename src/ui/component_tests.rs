@@ -1921,3 +1921,31 @@ fn preview_search_jumps_to_another_page_and_rejects_a_changed_file() {
     app.open_project_hit(0, 0, &ctx);
     assert_eq!(app.status, app.locale.text("project-search-stale"));
 }
+
+#[test]
+fn table_filter_consumes_typing_and_escape_restores_document_input() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.tabs[0].buf = Buffer::from_text("name\nAlpha\nBeta", &app.settings);
+    app.tabs[0].buf.path = Some("sample.csv".into());
+    app.started = true;
+    app.run(Cmd::ToggleTablePreview, &ctx);
+    let data = crate::table::Data::parse("name\nAlpha\nBeta", b',').unwrap();
+    let preview = app.tabs[0].table_preview.as_mut().unwrap();
+    preview.content = table_preview::Content::Ready(data);
+    preview.refresh_rows();
+    frame(&mut app, &ctx, vec![]);
+    let filter = table_preview::Preview::filter_id(app.tabs[0].id);
+    ctx.memory_mut(|memory| memory.request_focus(filter));
+
+    frame(&mut app, &ctx, vec![Event::Text("beta".into())]);
+    let preview = app.tabs[0].table_preview.as_ref().unwrap();
+    assert_eq!(preview.query, "beta");
+    assert_eq!(preview.rows, [2]);
+    assert_eq!(app.tabs[0].buf.as_text(&app.settings), "name\nAlpha\nBeta");
+
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(!app.table_preview_active());
+    frame(&mut app, &ctx, vec![Event::Text("X".into())]);
+    assert_eq!(app.tabs[0].buf.as_text(&app.settings), "Xname\nAlpha\nBeta");
+}

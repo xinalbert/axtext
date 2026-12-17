@@ -104,6 +104,16 @@ impl App {
             if !m.command { return; }
         }
 
+        if self.table_preview_active() && !self.comparison_active() {
+            if key == Key::Escape && !m.any() {
+                self.intents.push(Intent::Cmd(ToggleTablePreview));
+                return;
+            }
+            if !m.command || (field.is_some() && matches!(key, Key::A | Key::C | Key::V | Key::X | Key::Z | Key::Y)) {
+                return;
+            }
+        }
+
         if self.editor_has_input(ctx) && !self.preedit.is_empty() && !m.command && !m.ctrl {
             if key == egui::Key::Escape {
                 self.cancel_composition();

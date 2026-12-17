@@ -85,6 +85,7 @@ pub enum Cmd {
     ToggleOutlineBrackets,
     ToggleRulers,
     ToggleWordWrap,
+    ToggleTablePreview,
     ToggleCentered,
     ToggleWhitespace,
     SelectWhitespace,
@@ -235,6 +236,7 @@ impl Cmd {
             ToggleOutlineFollow => ("cmd-toggle-outline-follow", ""),
             ToggleOutlineBrackets => ("outline-brackets", ""),
             ToggleRulers => ("cmd-toggle-rulers", ""),
+            ToggleTablePreview => ("cmd-toggle-table-preview", ""),
             ToggleWordWrap => ("cmd-toggle-word-wrap", ""),
             ToggleCentered => ("cmd-toggle-centered", "⇧⌘⌃U"),
             ToggleWhitespace => ("cmd-toggle-whitespace", ""),
@@ -336,6 +338,14 @@ impl Cmd {
         !self.requires_document()
             || matches!(self, Self::Close | Self::CloseAll)
             || (has_document && matches!(self, Self::NextFile | Self::PrevFile | Self::SelectTab(_)))
+    }
+
+    pub(crate) fn available_in_table_preview(&self) -> bool {
+        use Cmd::*;
+        !self.requires_document()
+            || matches!(self, ToggleTablePreview | Save | SaveAs | SaveAll | Reload | CopyPath
+                | Close | CloseAll | NextFile | PrevFile | SelectTab(_) | MoveFileLeft | MoveFileRight
+                | MoveToNewWindow | SplitRight | SplitDown | FocusOtherPane | CloseSplit)
     }
 
     pub fn edits_document(&self) -> bool {

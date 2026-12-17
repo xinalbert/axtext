@@ -33,7 +33,7 @@ impl App {
 
     /// Apply caret / scroll / text intents to the current buffer.
     pub fn apply_intents(&mut self, intents: &[Intent]) {
-        if intents.is_empty() {
+        if intents.is_empty() || self.table_preview_active() {
             return;
         }
         let now = self.time * 1000.0;
@@ -136,6 +136,9 @@ impl App {
     }
 
     pub(crate) fn available_command(&self, cmd: &Cmd) -> bool {
+        if !self.table_preview_allows_command(cmd) {
+            return false;
+        }
         let has_document = !self.tabs.is_empty();
         if self.comparison_active() {
             cmd.available_in_comparison(has_document)
@@ -201,6 +204,7 @@ impl App {
         match cmd {
             FileAction(action) => self.run_file_action(action, ctx),
             CompareFiles => self.pick_comparison_files(ctx),
+            ToggleTablePreview => self.toggle_table_preview(ctx),
             OpenSettings => self.open_settings(ctx),
             About => self.open_about(ctx),
             New => {

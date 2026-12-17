@@ -96,6 +96,7 @@ pub(crate) fn command_list() -> Vec<Cmd> {
         ToggleOutlineBrackets,
         ToggleRulers,
         ToggleWordWrap,
+        ToggleTablePreview,
         ToggleCentered,
         ToggleWhitespace,
         SelectWhitespace,

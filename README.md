@@ -390,6 +390,25 @@ as a difference. Each file can be up to 4 MiB and 100,000 lines, and the diff
 calculation has a two-second deadline. The tab closes with Escape or the
 close-tab shortcut and is temporary.
 
+## CSV and TSV table preview
+
+Open a `.csv` or `.tsv` file, then choose **View → Toggle CSV/TSV Table Preview**
+or look up the same command in the command palette. The read-only table shows
+the current document, including unsaved edits. The first record is used as a
+fixed header by default. Clear **First Record as Header** to treat it as data.
+
+Click a column header to cycle through ascending, descending, and file order.
+Columns containing only numbers and blank cells sort numerically. Drag the
+column dividers to resize them. The filter matches text in any cell on a row
+without regard to case. Cell text is centered on a single line. Hover over
+abbreviated cells or headers to view wrapped text with its original line breaks.
+The tooltip shows up to 4 KiB and 16 display lines per field. **Edit Text**
+or Escape returns to the editor, where the full value is available.
+
+Preview supports up to 4 MiB of decoded text, 100,000 records including the
+header, and 256 columns. Files open in large-file paging mode stay in the
+text viewer for full-file navigation and search.
+
 ## Git
 
 Click the branch icon in the left activity bar, press **Ctrl+Shift+G** (also on
@@ -604,6 +623,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | [`src/cmd.rs`](src/cmd.rs), [`src/commands.rs`](src/commands.rs), [`src/commands/`](src/commands/) | Command and input types, dispatch, navigation, find/replace and palette actions |
 | `src/ui/directories.rs` | Project folder enumeration for quick open and the sidebar |
 | [`src/ui/files.rs`](src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |
+| [`src/table.rs`](src/table.rs), [`src/ui/table_preview.rs`](src/ui/table_preview.rs), [`src/view/table_preview.rs`](src/view/table_preview.rs) | CSV/TSV parsing, per-tab preview, and virtualized table rendering |
 | [`src/diff.rs`](src/diff.rs), [`src/ui/files/comparison.rs`](src/ui/files/comparison.rs), [`src/view/diff.rs`](src/view/diff.rs) | Local file comparison and the shared Git diff document and renderer |
 | `src/file_io.rs`, `src/loading.rs` and `src/editorconfig.rs` | File format preservation, atomic writes, background opening and EditorConfig rules |
 | `src/search.rs` and `src/code.rs` | Search jobs, folding and bracket handling |

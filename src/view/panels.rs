@@ -8,7 +8,7 @@ use egui::{Frame, Margin, RichText, ScrollArea, Sides, TextEdit, Vec2};
 
 pub(super) fn bottom_panel(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     if !app.panel_open
-        || (app.tabs.is_empty() && matches!(app.panel, PanelKind::Find | PanelKind::Replace))
+        || ((app.tabs.is_empty() || app.table_preview_active()) && matches!(app.panel, PanelKind::Find | PanelKind::Replace))
     {
         return;
     }

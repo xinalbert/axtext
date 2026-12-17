@@ -189,6 +189,17 @@ impl Buffer {
         text
     }
 
+    pub(crate) fn text_within_limit(&self, max_bytes: usize) -> Option<String> {
+        let parts = text_parts(&self.lines, &self.format, TextOptions::default());
+        let size = parts.clone().try_fold(0usize, |size, part| {
+            let total = size + part.len();
+            (total <= max_bytes).then_some(total)
+        })?;
+        let mut text = String::with_capacity(size);
+        text.extend(parts);
+        Some(text)
+    }
+
     pub fn draft_text(&self) -> impl serde::Serialize + '_ {
         struct DraftText<'a>(&'a Buffer);
 

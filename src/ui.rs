@@ -44,6 +44,7 @@ pub(crate) mod split;
 #[cfg(test)]
 mod stability_tests;
 mod tab;
+pub(crate) mod table_preview;
 pub mod workspace;
 
 pub(crate) use files::{file_name, FileDialog};
@@ -474,6 +475,7 @@ impl App {
         self.finish_project_jump(ctx);
         self.finish_save(ctx);
         self.poll_file_comparison();
+        self.poll_table_previews(ctx);
         self.poll_external_command(ctx);
         if self.shot.is_none() {
             if ctx.input(|i| i.viewport().close_requested()) {

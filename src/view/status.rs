@@ -38,6 +38,7 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     } else {
         "git-diff-readonly"
     });
+    let table_read_only = locale.text("table-read-only");
     let previous = locale.text("previous");
     let next = locale.text("next");
     let plain = locale.text("syntax-plain");
@@ -61,6 +62,8 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     let selected_chars;
     if app.comparison_active() {
         right.push(StatusItem::text(&diff_read_only));
+    } else if app.table_preview_active() {
+        right.push(StatusItem::text(&table_read_only));
     } else if let Some(tab) = app.tabs.get_mut(app.cur) {
         let count = tab.selected_char_count();
         let buffer = &tab.buf;

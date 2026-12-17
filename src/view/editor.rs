@@ -148,6 +148,17 @@ fn editor_pane(
 ) -> crate::ui::split::Pane {
     use crate::ui::split::Pane;
 
+    if app.tabs[index].table_preview.is_some() {
+        if super::table_preview::show(ui, &mut app.tabs[index], app.locale, app.pal) {
+            if index == app.cur {
+                app.run(Cmd::ToggleTablePreview, ctx);
+            } else {
+                app.close_table_preview(index, ctx);
+            }
+        }
+        return Pane { bounds: rect, ..Pane::default() };
+    }
+
     let locale = app.locale;
     let pal = app.pal;
     let plain = app.tabs[index].buf.fast_layout;

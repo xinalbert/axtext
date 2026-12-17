@@ -27,6 +27,7 @@ mod sidebar;
 mod status;
 mod tab_drag;
 mod tabs;
+mod table_preview;
 #[cfg(any(windows, test))]
 mod title_bar;
 #[cfg(test)]

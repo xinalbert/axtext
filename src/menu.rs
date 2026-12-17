@@ -70,6 +70,7 @@ pub(crate) const GROUPS: &[(&str, &[Cmd])] = &[
             Cmd::ToggleOutlineFollow,
             Cmd::ToggleRulers,
             Cmd::ToggleWordWrap,
+            Cmd::ToggleTablePreview,
             Cmd::ToggleWhitespace,
             Cmd::SelectWhitespace,
             Cmd::ToggleLineEndings,
