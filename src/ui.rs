@@ -51,7 +51,7 @@ pub(crate) use files::{file_name, FileDialog};
 pub(crate) use files::comparison::TAB_ID as FILE_COMPARISON_TAB;
 use fonts::install_fonts;
 pub(crate) use input::outline_id;
-pub use input::{console_id, edit_id, find_id, overlay_id, palette_id, prompt_id, replace_id};
+pub use input::{edit_id, find_id, overlay_id, palette_id, prompt_id, replace_id};
 pub use screenshot::{image_spread, write_png, Shot};
 pub use tab::Tab;
 
@@ -159,8 +159,7 @@ pub struct App {
     pub search: crate::search::Search,
     pub(crate) project_search: project_search::Panel,
     find_actions: Vec<Cmd>,
-    pub console_lines: Vec<String>,
-    pub console_text: String,
+    pub output_lines: Vec<String>,
     external_command: Option<external_commands::Job>,
     pub chord: Option<egui::Key>,
     pub drag_base: Option<Pt>,
@@ -276,8 +275,7 @@ impl App {
             search: crate::search::Search::default(),
             project_search: project_search::Panel::default(),
             find_actions: Vec::new(),
-            console_lines: Vec::new(),
-            console_text: String::new(),
+            output_lines: Vec::new(),
             external_command: None,
             chord: None,
             drag_base: None,
@@ -423,9 +421,9 @@ impl App {
     }
 
     pub fn log_line(&mut self, text: &str) {
-        self.console_lines.push(text.to_string());
-        if self.console_lines.len() > 400 {
-            self.console_lines.remove(0);
+        self.output_lines.push(text.to_string());
+        if self.output_lines.len() > 400 {
+            self.output_lines.remove(0);
         }
     }
 

@@ -1,8 +1,7 @@
 //! Keyboard shortcut dispatch and platform-specific editor bindings.
 
 use super::{
-    console_id, find_id, outline_id, overlay_id, project_search, prompt_id, replace_id, source_control,
-    App,
+    find_id, outline_id, overlay_id, project_search, prompt_id, replace_id, source_control, App,
 };
 use crate::cmd::{Cmd, Intent, PanelKind};
 use egui::{os::OperatingSystem, Context, Key, Modifiers};
@@ -75,7 +74,7 @@ impl App {
             return;
         }
 
-        if matches!(field, Some(id) if id == prompt_id() || id == console_id()) {
+        if field == Some(prompt_id()) {
             return;
         }
         if field.is_some_and(|id| source_control::field_ids().contains(&id)) {
@@ -360,8 +359,6 @@ impl App {
             (false, true, false, egui::Key::Backspace) => DeleteWordBack,
             (false, true, false, egui::Key::Delete) => DeleteToWordEnd,
             (false, true, false, egui::Key::G) => GotoLine,
-            (false, true, false, egui::Key::Backtick) => ShowConsole,
-            (false, false, false, egui::Key::Backtick) => ShowConsole,
             (false, false, true, egui::Key::PageUp) => PageUpSelect,
             (false, false, true, egui::Key::PageDown) => PageDownSelect,
             (false, false, false, egui::Key::PageUp) => PageUp,

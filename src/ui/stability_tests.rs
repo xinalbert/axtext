@@ -386,12 +386,12 @@ fn open_error_dialog_keeps_the_current_panel_and_retries_the_failed_path() {
     };
     let mut app = App::new(settings.clone(), &[], None, None);
     let original_tab = app.tabs[0].id;
-    let log_count = app.console_lines.len();
+    let log_count = app.output_lines.len();
 
     app.open_path(&broken, &ctx);
     assert!(matches!(app.file_dialog(), Some(FileDialog::OpenError { path, .. }) if path == broken));
     assert!(!app.panel_open);
-    assert_eq!(app.console_lines.len(), log_count);
+    assert_eq!(app.output_lines.len(), log_count);
     assert_eq!(app.tabs[app.cur].id, original_tab);
 
     app.finish_open_error(Some(crate::file_io::Encoding::Latin1), &ctx);

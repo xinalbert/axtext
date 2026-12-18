@@ -122,7 +122,7 @@ pub enum Cmd {
     ReplaceCurrent,
     ReplaceAll,
     ToggleCaseSensitive,
-    ShowConsole,
+    ShowOutput,
     RunExternalCommand,
     LaunchExternalCommand(String),
     StopExternalCommand,
@@ -249,7 +249,7 @@ impl Cmd {
             ToggleTheme => ("cmd-toggle-theme", ""),
             SelectSyntax | SetSyntax(_) => ("cmd-select-syntax", ""),
             SelectLanguage | SetLanguage(_) => ("cmd-select-language", ""),
-            TogglePanel => ("cmd-toggle-panel", "⌃`"),
+            TogglePanel => ("cmd-toggle-panel", ""),
             CopyPath => ("cmd-copy-path", ""),
             DeleteToWordEnd => ("cmd-delete-to-word-end", "⌘⌦"),
             DeleteWordBack => ("cmd-delete-word-back", "⌥⌫"),
@@ -274,7 +274,7 @@ impl Cmd {
             ReplaceCurrent => ("cmd-replace-current", ""),
             ReplaceAll => ("cmd-replace-all", "⌘⌥R"),
             ToggleCaseSensitive => ("cmd-toggle-case-sensitive", ""),
-            ShowConsole => ("cmd-show-console", "⌃`"),
+            ShowOutput => ("cmd-show-output", ""),
             RunExternalCommand | LaunchExternalCommand(_) => ("cmd-run-external", ""),
             StopExternalCommand => ("cmd-stop-external", ""),
         }
@@ -324,7 +324,7 @@ impl Cmd {
         !matches!(self,
             New | Open | CompareFiles | About | OpenSettings | OpenFolder(_) | OpenPath(_) | FileAction(_)
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
-                | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowConsole
+                | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowOutput
                 | RunExternalCommand | LaunchExternalCommand(_) | StopExternalCommand
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
                 | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
@@ -414,7 +414,7 @@ pub enum Intent {
 pub enum PanelKind {
     Find,
     Replace,
-    Console,
+    Output,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

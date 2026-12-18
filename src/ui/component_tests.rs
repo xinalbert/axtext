@@ -1068,6 +1068,28 @@ fn command_palette_executes_once_and_returns_editing_focus() {
 }
 
 #[test]
+fn backtick_inserts_text_without_opening_the_bottom_panel() {
+    let ctx = Context::default();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let mut app = App::new(Settings::default(), &[], None, None);
+    frame(&mut app, &ctx, vec![]);
+
+    frame(&mut app, &ctx, vec![key(Key::Backtick, Modifiers::CTRL)]);
+    assert!(!app.panel_open);
+    frame(&mut app, &ctx, vec![key(Key::Backtick, Modifiers::ALT)]);
+    assert!(!app.panel_open);
+    frame(
+        &mut app,
+        &ctx,
+        vec![key(Key::Backtick, Modifiers::NONE), Event::Text("`".into())],
+    );
+
+    assert_eq!(app.buf().unwrap().line_text(0), "`");
+    assert!(app.edit_focus);
+    assert!(!app.panel_open);
+}
+
+#[test]
 fn closing_an_inactive_tab_keeps_the_active_buffer() {
     let ctx = Context::default();
     let mut app = App::new(Settings::default(), &[], None, None);
@@ -1822,13 +1844,30 @@ fn external_command_uses_palette_context_and_streams_process_output() {
     assert_eq!(overlay.candidates.get(0).unwrap().label, "Check Python file");
     assert!(overlay.candidates.get(1).is_none());
     app.overlay_activate(Some(0), &ctx);
-    assert!(app.panel_open && matches!(app.panel, PanelKind::Console));
+    assert!(app.panel_open && matches!(app.panel, PanelKind::Output));
     finish_external_command(&mut app, &ctx);
-    assert!(app.console_lines.contains(&file.display().to_string()), "{:?}", app.console_lines);
-    assert!(app.console_lines.contains(&dir.path().canonicalize().unwrap().display().to_string())
-        || app.console_lines.contains(&dir.path().display().to_string()));
-    assert!(app.console_lines.contains(&"[stderr] fixture error".to_owned()));
-    assert!(app.console_lines.last().unwrap().contains("(7)"));
+    assert!(app.output_lines.contains(&file.display().to_string()), "{:?}", app.output_lines);
+    assert!(app.output_lines.contains(&dir.path().canonicalize().unwrap().display().to_string())
+        || app.output_lines.contains(&dir.path().display().to_string()));
+    assert!(app.output_lines.contains(&"[stderr] fixture error".to_owned()));
+    assert!(app.output_lines.last().unwrap().contains("(7)"));
+
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(!app.panel_open);
+    frame(
+        &mut app,
+        &ctx,
+        vec![key(Key::P, Modifiers::SHIFT | Modifiers::COMMAND)],
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::Text("Show Output".into()), key(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(app.panel_open && matches!(app.panel, PanelKind::Output));
+    frame(&mut app, &ctx, vec![Event::Text("edited".into())]);
+    assert!(app.buf().unwrap().line_text(0).contains("edited"));
 }
 
 #[cfg(unix)]
@@ -1861,7 +1900,7 @@ fn external_command_shortcut_respects_focus_and_can_stop_a_job() {
     assert!(app.external_command_running());
     app.run(Cmd::StopExternalCommand, &ctx);
     finish_external_command(&mut app, &ctx);
-    assert!(app.console_lines.last().unwrap().contains("stopped"), "{:?}", app.console_lines);
+    assert!(app.output_lines.last().unwrap().contains("stopped"), "{:?}", app.output_lines);
 }
 
 #[cfg(unix)]
@@ -1871,7 +1910,7 @@ fn finish_external_command(app: &mut App, ctx: &Context) {
         app.poll_external_command(ctx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(!app.external_command_running(), "{:?}", app.console_lines);
+    assert!(!app.external_command_running(), "{:?}", app.output_lines);
 }
 
 #[test]

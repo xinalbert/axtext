@@ -1,4 +1,4 @@
-//! Command palette, quick navigation prompts, and console command lookup.
+//! Command palette and quick navigation prompts.
 
 use crate::cmd::{Cmd, Item, Overlay, OverlayMode};
 use crate::grammars::Selection;
@@ -74,7 +74,7 @@ pub(crate) fn command_list() -> Vec<Cmd> {
         ToggleSideBar,
         ShowGit,
         TogglePanel,
-        ShowConsole,
+        ShowOutput,
         RunExternalCommand,
         StopExternalCommand,
         NextFile,
@@ -160,36 +160,6 @@ impl App {
                 }
             }
             Prompt::None => {}
-        }
-    }
-
-    pub fn console_submit(&mut self, ctx: &egui::Context) {
-        let line = self.console_text.trim().to_string();
-        self.console_text.clear();
-        if line.is_empty() {
-            return;
-        }
-        self.log_line(&format!("> {line}"));
-        if let Some(rest) = line.strip_prefix(':') {
-            if let Ok(n) = rest.trim().parse::<usize>() {
-                if n > 0 {
-                    self.goto_line(n - 1);
-                }
-                return;
-            }
-        }
-        let want = line.trim_start_matches('>');
-        let found = command_list().into_iter().find(|cmd| {
-            let (id, _) = cmd.describe();
-            [self.locale, crate::i18n::Locale::English].into_iter().any(|locale| {
-                let label = locale.text(id);
-                label.eq_ignore_ascii_case(want)
-                    || format!("{label}  ·  {}", locale.text(cmd.group())).eq_ignore_ascii_case(want)
-            })
-        });
-        match found {
-            Some(cmd) => self.run(cmd, ctx),
-            None => self.log_line(&self.locale.with("console-unknown", [("input", want.into())])),
         }
     }
 
@@ -297,6 +267,7 @@ impl App {
             .iter()
             .filter(|cmd| self.available_command(cmd))
             .filter(|cmd| **cmd != Cmd::StopExternalCommand || self.external_command_running())
+            .filter(|cmd| **cmd != Cmd::ShowOutput || !self.output_lines.is_empty())
             .map(|c| {
                 let (id, key) = c.describe();
                 let key = match (os, c) {

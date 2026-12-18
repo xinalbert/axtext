@@ -524,36 +524,22 @@ impl App {
                 self.refresh_side();
             }
             TogglePanel => {
-                if self.tabs.is_empty() {
-                    self.panel = PanelKind::Console;
+                if !self.panel_open && self.tabs.is_empty() {
+                    if self.output_lines.is_empty() {
+                        return;
+                    }
+                    self.panel = PanelKind::Output;
                 }
                 self.panel_open = !self.panel_open;
                 self.settings.panel_visible = self.panel_open;
-                if self.panel_open {
-                    let field = if matches!(self.panel, PanelKind::Console) {
-                        crate::ui::console_id()
-                    } else {
-                        crate::ui::find_id()
-                    };
-                    self.focus(ctx, field);
-                } else {
+                if !self.panel_open {
                     self.search.clear();
                     self.focus_editor(ctx);
+                } else if matches!(self.panel, PanelKind::Find | PanelKind::Replace) {
+                    self.focus(ctx, crate::ui::find_id());
                 }
             }
-            ShowConsole => {
-                self.search.clear();
-                self.panel_open = true;
-                self.panel = PanelKind::Console;
-                self.settings.panel_visible = true;
-                if let Some(tab) = self.tabs.get(self.cur) {
-                    self.log_line(&self.locale.with("console-view", [
-                        ("count", tab.buf.lines().len().into()),
-                        ("name", tab.display_name(self.locale).into()),
-                    ]));
-                }
-                self.focus(ctx, crate::ui::console_id());
-            }
+            ShowOutput => self.show_output(),
             NextFile | PrevFile | SelectTab(_) => {
                 let tabs: Vec<_> = self.visible_tabs().map(|(_, tab)| tab.id).collect();
                 let count = tabs.len();

@@ -1,4 +1,4 @@
-//! Find, Replace, Console, and the inline file and line prompts.
+//! Find, Replace, Output, and the inline file and line prompts.
 
 use super::mono;
 use crate::cmd::{Cmd, PanelKind};
@@ -21,14 +21,14 @@ pub(super) fn bottom_panel(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
     }
     let pal = app.pal;
     let response = match app.panel {
-        PanelKind::Console => egui::Panel::bottom("panel")
+        PanelKind::Output => egui::Panel::bottom("panel")
             .exact_size(PANEL_H)
             .frame(
                 Frame::new()
                     .fill(pal.panel_bg)
                     .inner_margin(Margin::symmetric(6, 4)),
             )
-            .show(ui, |ui| console(app, ui, ctx, pal)),
+            .show(ui, |ui| output(app, ui, pal)),
         PanelKind::Find | PanelKind::Replace => {
             if app.tabs.is_empty() || app.table_preview_active() {
                 return;
@@ -470,38 +470,17 @@ fn find_button(
         .clicked()
 }
 
-fn console(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, pal: Palette) {
+fn output(app: &App, ui: &mut egui::Ui, pal: Palette) {
     let font = mono(theme::UI_FONT);
-    let cid = crate::ui::console_id();
-    let lines = app.console_lines.clone();
-    let help = ["console-help-palette", "console-help-navigation"].map(|id| app.locale.text(id));
-    let h = (ui.available_size().y - 26.0).max(16.0);
     ScrollArea::vertical()
-        .id_salt("console_log")
+        .id_salt("output_log")
         .auto_shrink([false, false])
-        .max_height(h)
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            for l in help.into_iter().chain(lines.into_iter().map(std::borrow::Cow::Owned)) {
-                ui.label(RichText::new(l).font(font.clone()).color(pal.panel_fg));
+            for line in &app.output_lines {
+                ui.label(RichText::new(line).font(font.clone()).color(pal.panel_fg));
             }
         });
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(">").font(font.clone()).color(pal.caret));
-        let w = ui.available_width();
-        let te = TextEdit::singleline(&mut app.console_text)
-            .font(font.clone())
-            .desired_width(w)
-            .id(cid);
-        ui.add(te);
-    });
-    let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
-    if enter && ctx.memory(|m| m.had_focus_last_frame(cid) || m.focused() == Some(cid)) {
-        app.console_submit(ctx);
-        if app.overlay.is_none() && app.panel_open && matches!(app.panel, PanelKind::Console) {
-            app.focus(ctx, cid);
-        }
-    }
 }
 
 pub(super) fn prompt_line(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {

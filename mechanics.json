@@ -208,9 +208,9 @@
   {
    "name": "external_commands",
    "group": "behavior",
-   "value": {"commands": [], "jobs_per_window": 1, "output_line_bytes": 4096, "console_history_lines": 400},
+   "value": {"commands": [], "jobs_per_window": 1, "output_line_bytes": 4096, "output_history_lines": 400},
    "source": "data/Preferences.default.jsonc, src/prefs/external_commands.rs, src/ui/external_commands.rs and src/ui.rs",
-   "notes": "User-configured programs run from the palette or an editor shortcut, with path substitution in individual arguments and working directory. The console shows stdout, stderr and exit status. Standard input is closed. Stop targets the launched process."
+   "notes": "User-configured programs run from the palette or an editor shortcut, with path substitution in individual arguments and working directory. The read-only output panel shows stdout, stderr and exit status. Standard input is closed. Stop targets the launched process."
   },
   {
    "name": "find across file pages",

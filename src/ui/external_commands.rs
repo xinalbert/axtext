@@ -14,6 +14,13 @@ const OUTPUT_BATCH: usize = 64;
 const OUTPUT_LINE_BYTES: usize = 4096;
 
 impl App {
+    pub(crate) fn show_output(&mut self) {
+        self.search.clear();
+        self.panel = PanelKind::Output;
+        self.panel_open = true;
+        self.settings.panel_visible = true;
+    }
+
     pub(crate) fn external_command_items(&self, os: OperatingSystem) -> Vec<Item> {
         let file = self.buf().and_then(|buffer| buffer.path.as_deref());
         self.settings
@@ -70,10 +77,7 @@ impl App {
                 return;
             }
         };
-        self.search.clear();
-        self.panel = PanelKind::Console;
-        self.panel_open = true;
-        self.settings.panel_visible = true;
+        self.show_output();
         self.log_line(&self.locale.with("external-start", [("name", name.into())]));
         match Job::start(name, command, ctx.clone()) {
             Ok(job) => self.external_command = Some(job),

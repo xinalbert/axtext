@@ -127,8 +127,9 @@ by file suffix, ignoring ASCII case.
 
 An optional `shortcut` works with editor focus. `Primary` means Cmd on macOS
 and Ctrl elsewhere. `Cmd+` and `Ctrl+` in this setting are aliases for `Primary+`.
-Existing editor shortcuts take precedence on the same key. The console shows
-stdout, stderr and the exit status. Each window runs one command at a time with
+Existing editor shortcuts take precedence on the same key. The read-only output
+panel shows stdout, stderr and the exit status. Use **Show Output** from the
+palette to reopen recent output. Each window runs one command at a time with
 standard input closed. Use **Stop External Command** from the palette to stop
 the launched process and end its output capture. The program manages any child
 processes it starts.
@@ -505,7 +506,7 @@ Open **Help → About axtext**, the **About axtext** button in Settings, or
 and opens a new issue. **Copy diagnostics** copies the version, OS, architecture
 and build profile. **Open log folder** shows the local event log beside the
 session directory, under `logs/`. The log records timestamps and event types
-without document text, paths or console output. It rotates at 64 KiB and keeps
+without document text, paths or output panel content. It rotates at 64 KiB and keeps
 one previous file. Set **Log retention (days)** in Settings (`log_retention_days`,
 default 15, positive integers only). At startup axtext removes older events from
 both files. Rotation can remove events sooner. About shows the active limit.
@@ -532,7 +533,6 @@ the tabs inside the window.
 | ⌥⇧⌘F (Ctrl+Alt+Shift+F on Windows/Linux) | Find in Files |
 | ⌘P / ⌘⇧P / Ctrl G | Go to file, open the command palette or go to line |
 | ⌘K ⌘B | Toggle the sidebar |
-| Ctrl + backtick | Open the command console |
 | Tab | Insert a tab or spaces at the caret. Advance to the next stop within leading spaces in space indentation mode. Indent lines when text is selected. |
 | Shift + Tab | Outdent the current or selected lines |
 | Backspace | Delete the previous character or the selection. Return to the previous stop within leading spaces in space indentation mode. |

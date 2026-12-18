@@ -1,4 +1,4 @@
-//! Only typed events may enter a support report. Console output can contain user text.
+//! Only typed events may enter a support report. The output panel can contain user text.
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
