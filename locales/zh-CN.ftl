@@ -243,6 +243,7 @@ project-search-limited = 显示前 2,000 处匹配。可缩小搜索范围。
 project-search-skipped = 已跳过 { $files } 个无法读取的条目、非文本文件或超出大小限制的文件。
 project-search-stale = 文档已更改，请重新搜索以定位匹配项。
 find-placeholder = 在文档中查找
+find-options = 选项
 find-close = 关闭查找（Esc）
 find-select-all = 全选
 find-select-matches = 选中全部匹配项

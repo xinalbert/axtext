@@ -157,7 +157,9 @@ impl App {
                 | (egui::Key::G, true, false, true) => Some(FindPrev),
                 (egui::Key::E | egui::Key::F, true, false, true)
                 | (egui::Key::E, true, false, false) => Some(FindAll),
-                (egui::Key::Enter, true, true, false) if replacing => Some(ReplaceAll),
+                (egui::Key::Enter | egui::Key::R, true, true, false) if replacing => {
+                    Some(ReplaceAll)
+                }
                 (egui::Key::Enter, true, false, true) if replacing => Some(ReplaceCurrent),
                 _ => Option::None,
             };

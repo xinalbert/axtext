@@ -199,6 +199,50 @@ fn editor_highlights_regex_line_endings_including_empty_lines() {
 }
 
 #[test]
+fn find_and_replace_fields_align_when_the_editor_narrows() {
+    use crate::cmd::PanelKind;
+    use crate::i18n::Language;
+    use crate::ui::{find_id, replace_id};
+
+    for language in [Language::English, Language::SimplifiedChinese] {
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            interface_language: language,
+            side_bar_visible: true,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
+        app.panel_open = true;
+        app.panel = PanelKind::Replace;
+        app.find_text = "needle".into();
+        for width in [1000.0, 480.0, 320.0, 1000.0] {
+            ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 500.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.measure(&ctx);
+                    super::paint(&mut app, ui);
+                    let find = ctx.read_response(find_id()).unwrap().rect;
+                    let replace = ctx.read_response(replace_id()).unwrap().rect;
+                    assert_eq!(find.x_range(), replace.x_range(), "{language:?} at {width}");
+                    assert!(find.bottom() < replace.top());
+                    assert!(app.reg.panel.contains_rect(find));
+                    assert!(app.reg.panel.contains_rect(replace));
+                    assert!(
+                        app.reg.panel.right() <= width + 0.1,
+                        "{language:?} at {width}, panel: {:?}",
+                        app.reg.panel
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+        }
+    }
+}
+
+#[test]
 fn held_tab_previews_order_and_scrolls_before_release() {
     let ctx = egui::Context::default();
     let mut app = App::new(Settings::default(), &[], None, None);

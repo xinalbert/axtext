@@ -258,6 +258,7 @@ project-search-limited = Showing the first 2,000 matches. Narrow the search for 
 project-search-skipped = Skipped { $files } unreadable, non-text or oversized files or entries.
 project-search-stale = This document changed. Search again to locate the match.
 find-placeholder = Search document
+find-options = Options
 find-close = Close search (Esc)
 find-select-all = Select All
 find-select-matches = Select all matches

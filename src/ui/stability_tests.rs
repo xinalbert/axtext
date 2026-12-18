@@ -15,6 +15,44 @@ pub(super) fn wait_for_files(app: &mut App, ctx: &egui::Context) {
 }
 
 #[test]
+fn replace_all_shortcut_reads_the_focused_replacement_field_before_editing() {
+    let ctx = egui::Context::default();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let settings = Settings::default();
+    let mut app = App::new(settings.clone(), &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::from_text("foo bar foo", &settings));
+    app.find_text = "foo".into();
+    app.run(Cmd::Replace, &ctx);
+    app.focus(&ctx, replace_id());
+
+    for events in [
+        vec![],
+        vec![
+            egui::Event::Text("baz".into()),
+            egui::Event::Key {
+                key: egui::Key::R,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD | egui::Modifiers::ALT,
+            },
+        ],
+    ] {
+        ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            app.measure(&ctx);
+            app.process_input(&ctx);
+            view::paint(&mut app, ui);
+        })
+        .drop_without_applying_deltas();
+    }
+
+    assert_eq!(app.replace_text, "baz");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "baz bar baz");
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "foo bar foo");
+}
+
+#[test]
 #[ignore = "release stability sample with temporary files and large clipboard output"]
 fn editor_stability_samples() {
     let ctx = egui::Context::default();
