@@ -3,7 +3,7 @@ name = "axtext"
 version = "2026.12.16"
 edition = "2021"
 description = "An independent multi-tab code editor in the spirit of the studied target"
-license = "MIT"
+license-file = "LICENSE"
 
 [dependencies]
 csv = "1.4"

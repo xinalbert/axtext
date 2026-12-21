@@ -75,7 +75,8 @@ release. GitHub's generated notes follow the highlights.
 
 Each archive includes the axtext `LICENSE`, the file icon license under
 `licenses/`, and the notices in `grammars/` and `fonts/`. In the macOS bundle
-these files are under `Contents/Resources/`.
+these files are under `Contents/Resources/`. Cargo uses `license-file` to point
+to the project license, and the RPM `License` field uses `LicenseRef-MITNC-1.0`.
 
 The RPM installs the binary to `/usr/bin/axtext`, grammars and fonts under
 `/usr/share/axtext/`, and application and file icon licenses under

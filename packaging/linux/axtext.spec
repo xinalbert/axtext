@@ -4,7 +4,7 @@ Name:           axtext
 Version:        %{axtext_version}
 Release:        %{axtext_release}%{?dist}
 Summary:        Desktop text and code editor
-License:        MIT
+License:        LicenseRef-MITNC-1.0
 URL:            https://github.com/xinalbert/axtext
 
 # The Linux backend loads these libraries at runtime.

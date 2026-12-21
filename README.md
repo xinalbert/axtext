@@ -39,7 +39,7 @@ search and replace, code folding, and TextMate syntax highlighting.
 
 ## License
 
-axtext is licensed under the [MIT License](LICENSE). The bundled
+axtext is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). The bundled
 [TextMate grammars](grammars/README.md#sources-and-licenses),
 [file icons](assets/file-icons/LICENSE), and [fallback fonts](fonts/README.md#sources-and-licenses)
 carry their own license notices.
