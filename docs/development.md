@@ -16,6 +16,11 @@ Add `--offline` when the dependencies are already in the local Cargo cache.
 See the [local build paths](../.agents/references/local-build.md) for temporary
 outputs and the [CI workflow](../.github/workflows/ci.yml) for Ubuntu build dependencies.
 
+CI and release builds install Ubuntu dependencies with the [shared APT script](../.github/install-ubuntu-dependencies.sh).
+The runner's Microsoft repository returned HTTP 403 and stopped `apt-get update`.
+The script scopes updates and installs to the runner's `ubuntu.sources`, so APT
+uses the configured Ubuntu mirrors and checks their signatures as usual.
+
 ## Standalone builds and screenshots
 
 ```sh

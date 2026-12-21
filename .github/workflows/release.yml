@@ -97,10 +97,7 @@ jobs:
 
       - name: Install Ubuntu build dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+        run: sudo bash .github/install-ubuntu-dependencies.sh
 
       - name: Install Rust
         run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
