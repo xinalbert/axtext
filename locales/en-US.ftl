@@ -68,6 +68,7 @@ language-system = Follow System
 language-en-us = English (US)
 language-zh-cn = 简体中文
 preferences-not-saved = The setting changed for this session. Could not save the preference.
+preferences-not-reloaded = Could not reload Preferences.json. The last valid settings are still active.
 native-about = About axtext
 menu-help = Help
 about-issue = Open an issue

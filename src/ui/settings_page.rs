@@ -321,12 +321,52 @@ impl App {
 
     pub(super) fn save_settings(&mut self, ctx: &Context) -> bool {
         let Some(index) = self.user_settings_index() else { return true };
-        let error = save(&mut self.tabs[index]).err().map(|error| error_message(self.locale, error));
+        let error = self.write_preferences(index, ctx).err().map(|error| error_message(self.locale, error));
         let page = self.settings_page.as_mut().unwrap();
         page.feedback = None;
         page.pending = error.map(Pending::SaveError);
         ctx.request_repaint();
         page.pending.is_none()
+    }
+
+    fn write_preferences(&mut self, index: usize, ctx: &Context) -> io::Result<()> {
+        save(&mut self.tabs[index])?;
+        self.preferences_did_save(ctx);
+        Ok(())
+    }
+
+    pub(super) fn refresh_settings_draft(&mut self, path: &Path, stamp: Option<&FileStamp>) {
+        let Some(index) = self.user_settings_index() else { return };
+        let tab = &mut self.tabs[index];
+        if tab.buf.path.as_deref() != Some(path) || tab.buf.disk_stamp.as_ref() == stamp {
+            return;
+        }
+        if tab.buf.dirty {
+            tab.external_change = true;
+            return;
+        }
+        if let Ok(mut buffer) = open_preferences(path.to_owned(), &self.settings) {
+            if buffer.disk_stamp.as_ref() == stamp {
+                buffer.set_regions(tab.buf.regions().to_vec());
+                buffer.scroll_x = tab.buf.scroll_x;
+                buffer.scroll_y = tab.buf.scroll_y;
+                tab.replace_buffer(buffer, None);
+                self.settings_page.as_mut().unwrap().form.invalidate_draft();
+                self.layout_dirty = true;
+            }
+        }
+    }
+
+    pub(super) fn refresh_settings_panel_preference(&mut self) {
+        let visible = self.settings.panel_visible;
+        if let Some((open, _)) = self.settings_page.as_mut().and_then(|page| page.previous_panel.as_mut()) {
+            *open = visible;
+        } else {
+            self.panel_open = visible;
+            if !visible {
+                self.search.clear();
+            }
+        }
     }
 
     pub(crate) fn draw_settings_toolbar(&mut self, ui: &mut Ui) {
@@ -469,7 +509,7 @@ impl App {
                 self.save_settings(ctx);
                 Ok(())
             }
-            Action::SaveAndClose => save(&mut self.tabs[index]).map(|()| {
+            Action::SaveAndClose => self.write_preferences(index, ctx).map(|()| {
                 self.complete_settings_close(ctx);
             }),
             Action::Discard => {

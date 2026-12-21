@@ -145,6 +145,25 @@ impl Buffer {
         }
     }
 
+    pub(crate) fn refresh_preferences(
+        &mut self,
+        settings: &Settings,
+        indentation_changed: bool,
+        use_file_indentation: bool,
+    ) {
+        if !indentation_changed {
+            self.typing = super::typing::Options::from(settings);
+            return;
+        }
+        self.apply_settings(settings);
+        if let Some(path) = self.path.clone().filter(|_| use_file_indentation) {
+            if settings.detect_indentation {
+                self.detect_indent();
+            }
+            self.apply_file_rules(&crate::editorconfig::Rules::for_path(&path));
+        }
+    }
+
     pub fn set_encoding(&mut self, encoding: Encoding, now_ms: f64) {
         let bom = encoding.has_default_bom();
         if self.format.encoding != encoding

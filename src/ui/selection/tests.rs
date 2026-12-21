@@ -25,7 +25,7 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
 
 fn editor(text: &str, wrap: usize) -> (App, Context) {
     let ctx = Context::default();
-    crate::ui::install_fonts(&ctx);
+    crate::ui::install_fonts(&ctx, &Settings::default().font_face);
     // The headless Context does not install eframe's native system fallback.
     if cfg!(target_os = "macos") {
         let mut definitions = None;

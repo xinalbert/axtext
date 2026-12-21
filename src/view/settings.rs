@@ -25,6 +25,10 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(crate) fn invalidate_draft(&mut self) {
+        self.draft = None;
+    }
+
     pub(crate) fn search(&mut self, ui: &mut Ui, locale: Locale, palette: Palette, width: f32) {
         self.search_changed = add_input(
             ui,

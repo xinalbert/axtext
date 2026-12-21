@@ -20,6 +20,120 @@ fn finish_checkpoint(app: &mut Workspace) {
 }
 
 #[test]
+fn saving_settings_updates_every_window_without_replacing_documents() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Preferences.json");
+    let ctx = Context::default();
+    let mut root = App::new(Settings::default(), &[], None, None);
+    root.preferences_path = Some(path);
+    let mut other = root.fork();
+    other.tabs[0].buf.insert("unsaved document", 0.0);
+    let document = directory.path().join("project.txt");
+    fs::write(&document, "  indentation\n").unwrap();
+    fs::write(
+        directory.path().join(".editorconfig"),
+        "root = true\n[*]\nindent_style = space\nindent_size = 3\ntab_width = 3\n",
+    )
+    .unwrap();
+    other.tabs.push(Tab::new(Buffer::from_file(&document, &other.settings).unwrap()));
+    let version = other.tabs[0].document_version();
+    let selection = other.tabs[0].buf.regions().to_vec();
+    other.side_open = true;
+    let mut app = Workspace::new(root, None, None, false);
+    app.children.push(Child {
+        id: 1,
+        builder: viewport(&other),
+        editor: Arc::new(Mutex::new(other)),
+    });
+
+    app.root.run(Cmd::OpenSettings, &ctx);
+    let draft = &mut app.root.tabs[app.root.cur].buf;
+    draft.select_all();
+    draft.insert(
+        r#"{"word_wrap":"off","theme":"light","font_size":19,"tab_size":8,
+        "interface_language":"zh-CN","auto_close_brackets":false,
+        "key_bindings":{"F8":"cmd-duplicate-line"}}"#,
+        1.0,
+    );
+    app.root.run(Cmd::Save, &ctx);
+    assert!(app.root.preferences_saved);
+    app.refresh_preferences(&ctx, Instant::now());
+
+    app.for_editors(|_, editor| {
+        assert!(!editor.settings.wrap_enabled());
+        assert_eq!(editor.pal.appearance, crate::theme::Scheme::Light);
+        assert_eq!(editor.settings.font_size, 19.0);
+        assert!(editor.metrics_dirty);
+        assert_eq!(editor.tabs[0].buf.tab_size, 8);
+        assert!(!editor.settings.auto_close_brackets);
+        assert_eq!(editor.locale, crate::i18n::Locale::SimplifiedChinese);
+        assert_eq!(
+            editor.settings.key_bindings.command(egui::Key::F8, Default::default(), true),
+            Some(&Cmd::DuplicateLine)
+        );
+    });
+    let mut other = app.children[0].editor.lock().unwrap();
+    let tab = &other.tabs[0];
+    assert!(other.side_open);
+    assert_eq!(tab.document_version(), version);
+    assert_eq!(tab.buf.regions(), selection);
+    assert_eq!(tab.buf.line_text(0), "unsaved document");
+    assert!(tab.buf.dirty);
+    let project = &mut other.tabs[1].buf;
+    assert_eq!(project.tab_size, 3);
+    project.insert_tab(1.0);
+    assert_eq!(project.line_text(0), "     indentation");
+}
+
+#[test]
+fn external_preferences_preserve_the_last_valid_settings_and_dirty_draft() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Preferences.json");
+    let ctx = Context::default();
+    let initial = r#"{"word_wrap":"off"}"#;
+    fs::write(&path, initial).unwrap();
+    let start = std::env::current_dir().unwrap();
+    let settings = Settings::reload_user_preferences(&start, &path).unwrap();
+    let inherited_font = settings.font_size;
+    let mut root = App::new(settings, &[], None, None);
+    root.preferences_path = Some(path.clone());
+    let mut app = Workspace::new(root, None, None, false);
+    app.root.run(Cmd::OpenSettings, &ctx);
+    let index = app.root.cur;
+    let now = Instant::now();
+
+    for (seconds, invalid) in [r#"{"font_size":20,"show_rulers":"invalid"}"#, r#"{"font_size":1e300}"#]
+        .into_iter()
+        .enumerate()
+    {
+        fs::write(&path, invalid).unwrap();
+        app.refresh_preferences(&ctx, now + Duration::from_secs(seconds as u64));
+        assert!(!app.root.settings.wrap_enabled());
+        assert_eq!(app.root.settings.font_size, inherited_font);
+        assert_eq!(app.root.tabs[index].buf.line_text(0), initial);
+    }
+
+    let external = r#"{"font_size":20}"#;
+    fs::write(&path, external).unwrap();
+    app.refresh_preferences(&ctx, now + Duration::from_secs(2));
+    assert_eq!(app.root.settings.font_size, 20.0);
+    assert_eq!(app.root.tabs[index].buf.line_text(0), external);
+    assert!(app.root.settings.wrap_enabled());
+
+    app.root.tabs[index].buf.select_all();
+    let local = r#"{"font_size":22}"#;
+    app.root.tabs[index].buf.insert(local, 0.0);
+    fs::remove_file(&path).unwrap();
+    app.refresh_preferences(&ctx, now + Duration::from_secs(3));
+    assert_eq!(app.root.settings.font_size, inherited_font);
+    assert_eq!(app.root.tabs[index].buf.line_text(0), local);
+    assert!(app.root.tabs[index].buf.dirty);
+    assert!(app.root.tabs[index].external_change);
+    assert!(!app.root.save_settings(&ctx));
+    assert!(!path.exists());
+}
+
+#[test]
 fn broken_session_and_bad_draft_preserve_valid_drafts_and_original_data() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

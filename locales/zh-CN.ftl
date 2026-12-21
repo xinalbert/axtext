@@ -68,6 +68,7 @@ language-system = 跟随系统
 language-en-us = English (US)
 language-zh-cn = 简体中文
 preferences-not-saved = 当前会话已应用此设置，但无法保存。
+preferences-not-reloaded = 无法重新加载 Preferences.json，仍使用上一次有效的设置。
 native-about = 关于 axtext
 menu-help = 帮助
 about-issue = 提交 Issue

@@ -56,6 +56,7 @@ struct PendingLoad {
     path: PathBuf,
     replace: DocumentVersion,
     expected_page: Option<FileStamp>,
+    indentation: (usize, bool, bool),
     worker: Load,
 }
 
@@ -349,6 +350,7 @@ impl App {
             path,
             replace,
             expected_page,
+            indentation: self.settings.indentation(),
             worker,
         });
         ctx.request_repaint();
@@ -373,7 +375,7 @@ impl App {
                 continue;
             };
             match result {
-                Ok(loaded) => {
+                Ok(mut loaded) => {
                     if load
                         .expected_page
                         .as_ref()
@@ -384,6 +386,11 @@ impl App {
                     }
                     let view = tab.pending_view.take();
                     let restored = view.is_some();
+                    loaded.buffer.refresh_preferences(
+                        &self.settings,
+                        load.indentation != self.settings.indentation(),
+                        loaded.page.is_none(),
+                    );
                     tab.replace_buffer(loaded.buffer, loaded.page);
                     if let Some(view) = view {
                         view.restore_view(&mut tab.buf);
@@ -1188,6 +1195,31 @@ mod tests {
     use super::*;
     use crate::cmd::Cmd;
     use egui::Context;
+
+    #[test]
+    fn background_open_uses_preferences_changed_during_load() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("source.rs");
+        std::fs::write(&path, "fn example() {}\n").unwrap();
+        let mut app = App::new(Settings::default(), &[], None, None);
+
+        app.start_load(path, None, None, None, None, &ctx);
+        app.settings.tab_size = 7;
+        app.settings.detect_indentation = false;
+        app.settings.auto_close_brackets = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.is_loading() {
+            assert!(std::time::Instant::now() < deadline);
+            app.finish_loads(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        let buffer = &mut app.tabs[app.cur].buf;
+        assert_eq!(buffer.tab_size, 7);
+        buffer.type_text("(", 0.0);
+        assert_eq!(buffer.line_text(0), "(fn example() {}");
+    }
 
     #[test]
     fn save_as_outlives_background_reload() {

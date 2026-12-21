@@ -56,9 +56,12 @@ label or JSON key. **Reset** removes a
 user override and displays the inherited value. **Compare JSON** shows the
 read-only defaults beside the editable user draft. Paste JSON or JSONC into
 the user pane or copy it out directly. Both views share the same draft.
-Use **Save** or Cmd+S (Ctrl+S on Windows and Linux). A successful save clears
-the modified indicator. Restart axtext to apply saved changes. Closing the
-tab prompts to save or discard unsaved changes. The **Minimap** checkbox
+Use **Save** or Cmd+S (Ctrl+S on Windows and Linux). Saved changes apply to all
+open axtext windows. axtext also picks up valid changes saved to the user
+preferences file by another editor. If the file contains invalid JSON or
+invalid values, axtext keeps the last valid settings. Window dimensions set
+the initial size when no saved geometry exists. Log cleanup runs at startup.
+Closing the tab prompts to save or discard unsaved changes. The **Minimap** checkbox
 controls both JSON panes. The [commented defaults](data/Preferences.default.jsonc)
 list all keys. The [form rules](data/Preferences.ui.json) define category order,
 English and Chinese labels, optional descriptions and dropdown choices.
@@ -93,8 +96,8 @@ and serialize it as formatted JSON.
 
 ## External commands
 
-Add `external_commands` to the user pane in **Settings → Compare JSON**. Save
-and restart, then open the command palette and choose **Run External Command…**.
+Add `external_commands` to the user pane in **Settings → Compare JSON**. Save,
+then open the command palette and choose **Run External Command…**.
 
 ```json
 {
@@ -145,7 +148,7 @@ indentation. Snippet expansion uses a single caret in editable documents and
 skips comments, strings, and simplified large-file mode.
 
 Open **Settings → Compare JSON** and add a `snippets` object to customize the
-templates by language. Save and restart axtext. A user `snippets` object replaces
+templates by language, then save. A user `snippets` object replaces
 the bundled set. Copy the defaults you want to keep from the left pane or use
 `"snippets": {}` to disable expansion.
 
@@ -199,7 +202,7 @@ These defaults can be overridden independently in the user preferences pane:
 }
 ```
 
-Set a key to `false` to disable that behavior; save settings and restart to apply.
+Set a key to `false` and save to disable that behavior.
 Completion uses lexical context in the supported editing modes; language-server
 suggestions, automatic imports and HTML closing-tag completion are not included.
 
@@ -376,7 +379,6 @@ inherit the commented defaults on the left. For example:
 Ordinary whitespace defaults to `none`, line-ending markers to `false`, and the
 space/tab/Unicode type switches to `true`. The old `tracking` mode is accepted as
 `selection`. Colors accept `#RRGGBB` or `#RRGGBBAA`; `null` uses the active theme.
-As with other configuration-file edits, save the file and restart to load it.
 
 ## Compare files
 
@@ -498,7 +500,7 @@ use their own settings.
 In **Theme and colors**, choose the original dark (Default or dark) or light theme,
 midnight, forest or paper. Click a swatch or enter a hex color. Individual
 `ui_colors` entries override the preset across themes. Reset one row or the
-whole group to restore inherited colors. Save and restart to apply.
+whole group to restore inherited colors, then save.
 
 ## About and diagnostics
 
@@ -551,7 +553,7 @@ fold into **Menu** in narrow windows. On Linux, the menus sit above the tabs.
 
 Open **Settings → Shortcuts**. Select **Change shortcut** next to a command or
 choose a command and select **Add shortcut**. Press the key combination directly
-in the recording dialog, or press Esc to cancel. Save and restart axtext to apply
+in the recording dialog, or press Esc to cancel. Save to apply
 the changes. Use **Reset** to restore a default and **Remove** to delete an added
 shortcut.
 

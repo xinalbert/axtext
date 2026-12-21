@@ -685,6 +685,8 @@ impl App {
             if let Err(error) = self.settings.save_override(path, key) {
                 eprintln!("could not save {} to {}: {error}", key, path.display());
                 self.set_message("preferences-not-saved");
+            } else {
+                self.preferences_did_save(ctx);
             }
         }
         self.sync_split();

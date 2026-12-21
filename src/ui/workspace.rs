@@ -1,6 +1,7 @@
 //! Owns editor windows and commits one recovery snapshot for the application.
 
 mod persistence;
+mod preferences;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +84,7 @@ pub struct Workspace {
     next_window: u64,
     focused: u64,
     interface_language: crate::i18n::Language,
+    preferences: preferences::Reload,
     can_hide_root: bool,
     store: Option<WorkspaceStore>,
     committed: Option<SavedWorkspace>,
@@ -586,6 +588,7 @@ impl eframe::App for Workspace {
     }
 
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.refresh_preferences(ctx, std::time::Instant::now());
         if self.root_open || self.root.exit_approved {
             self.root.geometry.capture(ctx);
             self.root.tick(ctx);
@@ -598,6 +601,7 @@ impl eframe::App for Workspace {
         self.update_focus(ctx);
         #[cfg(target_os = "macos")]
         self.native_commands(ctx);
+        let time = ctx.input(|input| input.time);
         self.dispatch_requests(ctx);
         self.sync_language(ctx);
         if self.root.exit_approved {
@@ -612,7 +616,6 @@ impl eframe::App for Workspace {
                 ctx.request_repaint_of(self.viewport_id(self.focused));
             }
         }
-        let time = ctx.input(|input| input.time);
         if self.quit.is_none() && !self.root.exit_approved {
             let closed_tabs = !self.root.closed_tabs.is_empty()
                 || self

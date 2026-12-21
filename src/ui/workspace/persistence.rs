@@ -110,6 +110,7 @@ impl Workspace {
         #[cfg(target_os = "macos")]
         let menu_locale = root.locale;
         let interface_language = root.settings.interface_language;
+        let preferences = super::preferences::Reload::new(&root);
         Self {
             root,
             root_id,
@@ -118,6 +119,7 @@ impl Workspace {
             next_window,
             focused,
             interface_language,
+            preferences,
             can_hide_root: true,
             store,
             committed: saved,

@@ -119,6 +119,7 @@ pub struct App {
     started: bool,
     pub settings: Settings,
     pub(crate) preferences_path: Option<PathBuf>,
+    preferences_saved: bool,
     settings_page: Option<settings_page::SettingsPage>,
     pub(crate) split: Option<split::Split>,
     pub pal: Palette,
@@ -168,6 +169,7 @@ pub struct App {
     drag_press: Pos2,
     pub glyph_w: f32,
     pub row_h: f32,
+    metrics_dirty: bool,
     pub font_id: FontId,
     pub ui_font: FontId,
     pub status: String,
@@ -236,6 +238,7 @@ impl App {
             grammars: Arc::default(),
             settings,
             preferences_path: None,
+            preferences_saved: false,
             settings_page: None,
             split: None,
             pal,
@@ -285,6 +288,7 @@ impl App {
             glyph_w: 7.2,
             row_h: 18.0,
             font_id,
+            metrics_dirty: false,
             ui_font: FontId::new(theme::UI_FONT, egui::FontFamily::Proportional),
             status: String::new(),
             about: None,
@@ -328,7 +332,7 @@ impl App {
     pub fn start(mut self, cc: &eframe::CreationContext<'_>) -> Self {
         // The editor owns the font shortcuts, including Command/Ctrl + 0.
         cc.egui_ctx.options_mut(|options| options.zoom_with_keyboard = false);
-        install_fonts(&cc.egui_ctx);
+        install_fonts(&cc.egui_ctx, &self.settings.font_face);
         self.pal.apply(&cc.egui_ctx);
         #[cfg(target_os = "macos")]
         {
@@ -358,6 +362,7 @@ impl App {
     }
 
     pub fn measure(&mut self, ctx: &egui::Context) {
+        self.metrics_dirty = false;
         self.font_id = FontId::new(self.settings.font_size, egui::FontFamily::Monospace);
         self.glyph_w = paint::glyph_width(ctx, &self.font_id);
         let extra = self.settings.line_spacing.max(0.0)
@@ -405,6 +410,11 @@ impl App {
         self.status.clear();
         self.status_until = 0.0;
         self.refresh_side();
+    }
+
+    pub(crate) fn preferences_did_save(&mut self, ctx: &egui::Context) {
+        self.preferences_saved = true;
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 
     pub(crate) fn open_about(&mut self, ctx: &egui::Context) {
@@ -498,6 +508,8 @@ impl App {
             self.started = true;
             self.measure(&ctx);
             self.focus(&ctx, edit_id());
+        } else if self.metrics_dirty {
+            self.measure(&ctx);
         }
         // Background windows still poll disk changes and expire status messages.
         ctx.request_repaint_after(std::time::Duration::from_secs(1));

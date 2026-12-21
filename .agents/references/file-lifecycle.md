@@ -12,6 +12,10 @@
   in [`buffer/persistence.rs`](../../src/buffer/persistence.rs). Apply them after
   the write succeeds. A successful Save As can change the backing file without
   editing the text, so `commit_saved_tab` also cancels pending loads for that tab.
+- Reload saved user preferences once per workspace. Compare them with the last
+  valid disk settings so unrelated window state survives. Refresh a clean settings
+  tab when the file changes, and keep a dirty draft's original file stamp for
+  conflict detection. See the [workspace tests](../../src/ui/workspace/tests.rs).
 
 ## A pending reload can undo a Save As
 

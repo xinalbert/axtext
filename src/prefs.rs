@@ -37,9 +37,9 @@ pub struct Settings {
     // --- typography (Preferences.sublime-settings) ---
     #[serde(rename = "font_face")]
     pub font_face: String,
-    #[serde(rename = "font_size")]
+    #[serde(deserialize_with = "finite_float")]
     pub font_size: f32,
-    #[serde(rename = "line_spacing")]
+    #[serde(deserialize_with = "finite_float")]
     pub line_spacing: f32,
     #[serde(rename = "font_options")]
     pub font_options: Vec<String>,
@@ -78,19 +78,19 @@ pub struct Settings {
     pub outline_show_brackets: bool,
     #[serde(deserialize_with = "positive_width")]
     pub outline_width: f32,
-    #[serde(rename = "line_padding_top")]
+    #[serde(deserialize_with = "finite_float")]
     pub line_padding_top: f32,
-    #[serde(rename = "line_padding_bottom")]
+    #[serde(deserialize_with = "finite_float")]
     pub line_padding_bottom: f32,
 
     // --- caret ---
     #[serde(rename = "caret_style")]
     pub caret_style: String,
-    #[serde(rename = "caret_extra_width")]
+    #[serde(deserialize_with = "finite_float")]
     pub caret_extra_width: f32,
-    #[serde(rename = "caret_extra_top")]
+    #[serde(deserialize_with = "finite_float")]
     pub caret_extra_top: f32,
-    #[serde(rename = "caret_extra_bottom")]
+    #[serde(deserialize_with = "finite_float")]
     pub caret_extra_bottom: f32,
     #[serde(rename = "highlight_line")]
     pub highlight_line: bool,
@@ -140,11 +140,11 @@ pub struct Settings {
     #[serde(deserialize_with = "positive_width")]
     pub indent_guide_width: f32,
     pub indent_guide_color: Option<String>,
-    #[serde(rename = "scroll_speed")]
+    #[serde(deserialize_with = "finite_float")]
     pub scroll_speed: f32,
     #[serde(rename = "overlay_scroll_bars")]
     pub overlay_scroll_bars: String,
-    #[serde(rename = "incremental_find_delay")]
+    #[serde(deserialize_with = "finite_float")]
     pub incremental_find_delay: f32,
     #[serde(rename = "gpu_window")]
     pub gpu_window: bool,
@@ -166,9 +166,9 @@ pub struct Settings {
     pub color_scheme_light: String,
 
     // --- window, not a setting of the original: estimated ---
-    #[serde(rename = "window_width")]
+    #[serde(deserialize_with = "finite_float")]
     pub window_width: f32,
-    #[serde(rename = "window_height")]
+    #[serde(deserialize_with = "finite_float")]
     pub window_height: f32,
     #[serde(rename = "side_bar_visible")]
     pub side_bar_visible: bool,
@@ -202,6 +202,29 @@ impl Settings {
 
     pub(crate) fn inherited_values(start: &Path, user: &Path) -> Map<String, Value> {
         inherited_layers(&start.join("data").join(PREFERENCES_NAME), Some(user)).0
+    }
+
+    pub(crate) fn reload_user_preferences(start: &Path, user: &Path) -> io::Result<Self> {
+        let mut values = Self::inherited_values(start, user);
+        values.extend(read_overrides(user)?.unwrap_or_default());
+        serde_json::from_value(Value::Object(values)).map_err(io::Error::other)
+    }
+
+    pub(crate) fn changes_since(&self, previous: &Self) -> Map<String, Value> {
+        let previous = setting_values(previous);
+        let mut changed = setting_values(self);
+        changed.retain(|key, value| previous.get(key) != Some(value));
+        changed
+    }
+
+    pub(crate) fn with_changes(&self, changes: &Map<String, Value>) -> Self {
+        let mut values = setting_values(self);
+        values.extend(changes.clone());
+        serde_json::from_value(Value::Object(values)).expect("apply validated preference changes")
+    }
+
+    pub(crate) fn indentation(&self) -> (usize, bool, bool) {
+        (self.tab_size, self.translate_tabs_to_spaces, self.detect_indentation)
     }
 
     pub fn save_override(&self, path: &Path, key: &str) -> io::Result<()> {
@@ -245,6 +268,15 @@ fn inherited_layers(legacy: &Path, user: Option<&Path>) -> (Map<String, Value>, 
         }
     }
     (values, loaded)
+}
+
+fn finite_float<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let value = f32::deserialize(deserializer)?;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(serde::de::Error::custom("expected a finite number"))
+    }
 }
 
 fn positive_width<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {

@@ -14,12 +14,26 @@ const BUNDLED_FALLBACKS: &[&str] = &[
 ];
 
 /// Prefer a system monospace face over egui's built-in one (Menlo on macOS).
-pub(super) fn install_fonts(ctx: &egui::Context) {
+pub(super) fn install_fonts(ctx: &egui::Context, face: &str) {
+    set_primary_font(ctx, face);
+    let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    add_fallback_fonts(ctx, crate::asset_dirs::for_installation("fonts", &start).rev());
+}
+
+pub(super) fn set_primary_font(ctx: &egui::Context, face: &str) {
     let mut defs = FontDefinitions::default();
     let files = system_font_files();
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Ok(f) = std::env::var("AXTEXT_FONT") {
         paths.push(PathBuf::from(f));
+    }
+    let face = font_name(face);
+    if !face.is_empty() {
+        paths.extend(files.iter().filter_map(|(name, path)| {
+            let name = font_name(name.rsplit_once('.').map_or(name, |(stem, _)| stem));
+            (name == face || name.strip_suffix("regular") == Some(face.as_str()))
+                .then(|| path.clone())
+        }));
     }
     for pattern in ["menlo", "consola", "dejavusansmono", "mono", "courier"] {
         paths.extend(files.iter().filter(|(name, _)| name.contains(pattern)).map(|(_, path)| path.clone()));
@@ -42,8 +56,10 @@ pub(super) fn install_fonts(ctx: &egui::Context) {
         break;
     }
     ctx.set_fonts(defs);
-    let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    add_fallback_fonts(ctx, crate::asset_dirs::for_installation("fonts", &start).rev());
+}
+
+fn font_name(name: &str) -> String {
+    name.chars().filter(|ch| ch.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 fn add_fallback_fonts(ctx: &egui::Context, roots: impl IntoIterator<Item = PathBuf>) {
@@ -122,7 +138,9 @@ fn is_fallback_font_file(path: &Path) -> bool {
 
 fn system_font_files() -> Vec<(String, PathBuf)> {
     let roots = if cfg!(target_os = "macos") {
-        vec![PathBuf::from("/System/Library/Fonts"), PathBuf::from("/Library/Fonts")]
+        let mut roots = vec![PathBuf::from("/System/Library/Fonts"), PathBuf::from("/Library/Fonts")];
+        roots.extend(std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Fonts")));
+        roots
     } else if cfg!(target_os = "windows") {
         std::env::var_os("WINDIR").into_iter().map(|root| PathBuf::from(root).join("Fonts")).collect()
     } else {
