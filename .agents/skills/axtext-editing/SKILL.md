@@ -39,3 +39,9 @@ cargo test --locked buffer::tests
 For changes to event routing, verify typing in the editor and the affected
 field in a desktop session. For IME changes, exercise composition, commit and
 undo with the relevant input method.
+
+For palette navigation, narrow the results and clear the query before checking
+the arrow keys. The floating area can retain the height of the short list and
+clip the selected row. Keep the scroll area's minimum scrolled height aligned
+with the height used for keyboard navigation, and verify that the highlight is
+within the clip rectangle in the [component test](../../../src/ui/component_tests.rs).

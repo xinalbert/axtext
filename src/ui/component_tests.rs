@@ -81,6 +81,10 @@ fn cut_without_a_selection_cuts_each_caret_line_once_and_undo_restores_them() {
 }
 
 fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
+    render_frame(app, ctx, events).drop_without_applying_deltas();
+}
+
+fn render_frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> egui::FullOutput {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),
         events,
@@ -90,7 +94,6 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
         app.process_input(ctx);
         view::paint(app, ui);
     })
-    .drop_without_applying_deltas();
 }
 
 fn key(key: Key, modifiers: Modifiers) -> Event {
@@ -1065,6 +1068,62 @@ fn command_palette_executes_once_and_returns_editing_focus() {
         vec![Event::Text("typed in editor".to_owned())],
     );
     assert_eq!(app.buf().unwrap().line_text(0), "typed in editor");
+}
+
+#[test]
+fn command_palette_keeps_keyboard_selection_visible_after_clearing_search() {
+    use egui::epaint::Shape;
+
+    let ctx = Context::default();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.pal.apply(&ctx);
+    frame(&mut app, &ctx, vec![]);
+    let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    frame(
+        &mut app,
+        &ctx,
+        vec![key(Key::P, command | Modifiers::SHIFT)],
+    );
+    frame(&mut app, &ctx, vec![Event::Text("New File".into())]);
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![key(Key::A, command), key(Key::Backspace, Modifiers::NONE)],
+    );
+    assert_eq!(app.overlay.as_ref().unwrap().state.query(), "");
+
+    let items = app.command_items(ctx.os());
+    for (index, direction) in [
+        (1, Key::ArrowDown),
+        (0, Key::ArrowUp),
+        (items.len() - 1, Key::ArrowUp),
+    ] {
+        let output = render_frame(&mut app, &ctx, vec![key(direction, Modifiers::NONE)]);
+        let visible_selection = output.shapes.iter().any(|shape| {
+            let Shape::Rect(rect) = &shape.shape else {
+                return false;
+            };
+            rect.fill == app.pal.widget_button_active
+                && output.shapes.iter().any(|label| {
+                    matches!(&label.shape, Shape::Text(text)
+                        if text.galley.text() == items[index].label
+                            && rect.rect.contains(text.visual_bounding_rect().center())
+                            && label.clip_rect.contains_rect(text.visual_bounding_rect()))
+                })
+        });
+        output.drop_without_applying_deltas();
+        assert!(
+            visible_selection,
+            "{} should be visibly selected",
+            items[index].label,
+        );
+    }
 }
 
 #[test]
