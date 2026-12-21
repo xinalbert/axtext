@@ -11,6 +11,16 @@ destination. For a prebuilt macOS executable from the same package version, set
 `AXTEXT_BINARY_PATH` to its path. Run `sh packaging/macos/sign-app.sh dist/axtext.app`
 to sign and verify the bundle after changing its contents.
 
+## Finder integration
+
+Move the app to Applications and choose
+**Open With → axtext** in Finder. To set the default for a file type, use
+**Get Info → Open with → Change All**.
+
+The app registers `.txt`, `.md`, `.markdown`, `.json`, `.jsonc`, `.yaml`,
+`.yml`, `.toml`, `.ini`, `.log`, `.csv`, `.tsv` and `.xml`.
+Finder can open one or more files in the running editor or launch it with them.
+
 ## Release versions
 
 Use an annotated Git tag in `YYYY-MM-DD` format for the first release of a day

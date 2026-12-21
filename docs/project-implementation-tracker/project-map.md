@@ -3,7 +3,7 @@
 ## 项目概览
 
 - 用途：基于 Rust、eframe 和 egui 的多标签桌面文本编辑器。
-- 主要入口：[src/main.rs](../../src/main.rs) 解析命令行并启动窗口，[README.md](../../README.md) 记录构建方式和快捷键。
+- 主要入口：[src/main.rs](../../src/main.rs) 解析命令行并启动窗口，[开发指南](../development.md) 记录构建方式，[快捷键](../shortcuts.md) 列出平台键位。
 
 ## 索引范围
 

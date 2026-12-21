@@ -1,0 +1,263 @@
+# Editor guide
+
+[axtext](../README.md) · [Settings](settings.md) · [Keyboard shortcuts](shortcuts.md)
+
+[Files and recovery](#files-and-recovery) · [Find and replace](#find-and-replace) ·
+[Multiple carets](#multiple-carets-and-selections) · [Outline and minimap](#code-outline-and-minimap) ·
+[Split editing](#split-editing) · [Text tools](#text-tools) ·
+[Syntax highlighting](#syntax-highlighting) · [Compare files](#compare-files) ·
+[CSV and TSV](#csv-and-tsv-table-preview) · [Git](#git) · [Diagnostics](#about-and-diagnostics)
+
+## Files and recovery
+
+### Open and save
+
+- Use **File → Open Folder…** to add a root to the current window's sidebar.
+  Roots appear in the order they were added. Click a root to collapse it, or
+  right-click it and choose **Remove Folder from Sidebar**. In the tree, open
+  files have a subtle background and the active file has a stronger one.
+- Right-click a sidebar item to open it to the side, open it with the system's
+  default application, reveal it in the file manager, copy its full or relative
+  path, rename it, or move it to Trash. Under **File → File Browser**, the same
+  actions apply to the selected sidebar item or the active document.
+  Renaming a folder updates its open documents in every window. Moving an
+  item to Trash requires confirmation and saving or closing its unsaved documents.
+- Use **File → Open** to select one or more files, or pass paths on the command line. Multiple files load in the background and keep their requested tab order. Use **File → File Encoding and Line Endings** or click the encoding or line-ending button in the status bar to reopen or convert a document.
+- On macOS, Windows and X11, drop files from the file manager into an editor
+  window to open them there. A file already open in that window switches to
+  its tab. Dropping a folder opens it in the sidebar. On native Wayland,
+  use **File → Open** or **File → Open Folder**.
+- The editor detects UTF-8 and Unicode BOMs. Choose UTF-16 LE, UTF-16 BE, GBK, GB18030, Big5, Shift_JIS, EUC-KR, Windows-1252 or ISO-8859-1 explicitly, or set the fallback encoding in Settings for regular documents. Saving an opened document keeps its encoding and BOM unless you select a conversion. If a matching `.editorconfig` specifies a different encoding, the save status reports the difference. A new untitled document uses the destination's `charset` on its first save unless you choose an encoding. Saving preserves existing line endings, including mixed endings, unless you select a conversion or a matching `.editorconfig` specifies an ending.
+- The first save of an untitled document and **Save As** open the system save
+  dialog. On macOS, it appears as a sheet over the current editor window.
+  Saves replace the destination atomically. An existing Save As target or a
+  change on disk requires confirmation.
+- Files starting at 8 MiB open and save in the background. The **Background file load budget (MiB)** setting defaults to 256 MiB of source data across concurrent loads. A file larger than the budget loads on its own. Large documents and files with very long lines use a simpler layout. Files starting at 1 GiB open in a read-only preview with 1 MiB pages. Find and Go to Line apply to the current page there.
+
+Use the sidebar icon at the far left of the bottom status bar to expand or
+collapse the sidebar. It stays available when the sidebar is hidden or no files
+are open.
+
+### Tabs, windows and recovery
+
+Scroll over the tab list to reveal more tabs: a normal mouse wheel scrolls
+it horizontally, and trackpad horizontal scrolling also works. Drag tabs
+within the bar to change their order. Drag blank tab-bar space to move a
+macOS window.
+Use **Window → Move Tab to New Window**, or drag a tab out of the tab bar and
+release it. The tab keeps its current text, undo history and selection.
+**File → Close All Files** closes this window's documents (⌥⌘W on macOS,
+Ctrl+Alt+W on Windows/Linux). **Close File**, **Close All Files** and **Close
+Window** let you save, discard or cancel when there are unsaved changes.
+Closing the last file leaves an empty window; it does not create an Untitled
+document. The empty state is restored on restart. With `hot_exit` enabled,
+axtext checks for unsaved changes every two seconds and writes recovery drafts
+in the background. The status bar reports failed writes, which are retried on
+the next check. **Quit axtext** waits for the latest drafts. After a crash,
+edits made since the last completed write may be missing. Opening files at
+launch restores matching drafts in place and adds other drafts as separate
+tabs. If the session cannot be read, axtext still checks for drafts and backs
+up the unreadable session before replacing it. Launch without file arguments to
+restore the windows, sidebar roots, tab order, active tabs, selections and scroll positions.
+On Wayland, window placement is managed by the compositor. If the original
+window is closed while other editors are open, its native surface takes over
+one remaining editor.
+
+## Find and replace
+
+Find highlights matches as you type. Enter goes to the next match, Shift+Enter goes to the previous one, and Escape returns focus to the document. In Replace, Tab moves from Find to the replacement field. Enter in the replacement field replaces the current match and moves to the next. **Replace All** is one undo step. Enable `.*` for regex and use `$1` or `$name` for capture groups in replacement text.
+
+To restrict Find and Replace to one range, select text before opening the panel and enable **In Selection**. Matches and regex anchors are evaluated within that range. The range adjusts to replacements. After editing the document directly, select text and reopen Find or Replace to set a new range.
+
+Use the search icon or **Search → Find in Files…** to search all sidebar roots in the background. Enter a query, optionally filter filenames with `*.rs` or relative paths with `src/**/*.rs`, and press Enter or **Find**. Click a result under its filename to select the match. The search respects ignore files, skips hidden entries by default, and reads open files from the current window's buffers, including unsaved changes. It can be cancelled and skips symlinked entries and files over 32 MiB. Search results show up to 2,000 matches. Run the search again after changing a document or its file on disk.
+
+For a paged document, use **Search → Find Across File Pages** or the command
+palette to search across the file. Enter single-line literal text of up to
+4,096 characters. The search reads pages in the background and returns up
+to 2,000 matches. Click a result to open its page and select the visible
+part of the match. The command supports UTF-8, UTF-16, Windows-1252, and
+ISO-8859-1. Results show the page and the line within that page.
+
+## Multiple carets and selections
+
+Copy and Cut include all selected ranges in document order, separated by newlines. With `copy_with_empty_selection` enabled, Copy copies the current line, and Cut removes every caret line once and copies the lines with newline separators. Cut can be undone in one step.
+
+**Alt-click** (Option-click on macOS) adds or removes a caret. Hold **Alt/Option**
+and drag to select a rectangle across screen rows; **Alt+Shift-drag** also works.
+Type, paste, Backspace or Delete to edit every selection together, and Undo to
+restore the whole edit. **Escape** returns to one caret. The status bar displays
+the number of selections. Column selection follows the actual glyph positions,
+including tabs and Unicode grapheme boundaries; wrapped rows are independent and
+folded lines are excluded. Short lines stop at their ends without padding spaces.
+Dragging beyond the top or bottom edge scrolls the active pane. Use the gutter control or **Toggle Code Fold** in the command palette to fold a code block.
+
+## Code outline and minimap
+
+The right side shows a searchable **Code Outline** by default. It lists functions
+and classes, highlights the block in view, and scrolls the list to follow the editor.
+Click an entry to reveal its code, or hover to preview up to 24 lines. Enable
+**Include bracket blocks** to browse `{}`, `()` and `[]`. Filtering searches the
+entry names and signatures; the document's Find command searches its contents.
+The outline uses lexical rules for Rust, Python, JavaScript/TypeScript, C/C++, R
+and Shell. It is not a complete semantic parser; embedded languages, macros and
+some declarations can be missed. Large-file simplified mode hides right navigation.
+
+Use **View → Panels → Code Outline**, or the outline's **Minimap** button,
+to change the right-side view. Right-click the minimap to return to the outline.
+**View → Panels → Right Navigation** hides or shows it. In **Settings**, the user
+configuration can override these defaults:
+
+```json
+{
+  "hide_minimap": false,
+  "code_outline": true,
+  "outline_follow_editor": true,
+  "outline_show_brackets": false,
+  "outline_width": 240.0
+}
+```
+
+The outline's follow and bracket checkboxes save the corresponding preferences.
+Width is in logical pixels, clamped to 160–480 and at most 45% of the editor pane.
+Right navigation hides at 360 logical points of pane width and appears at 384.
+
+## Split editing
+
+Use **Window → Split Right** or **Window → Split Down** to show two documents in
+one window. Click a pane or use **Focus Other Pane** to switch. Selecting or
+opening a tab updates the focused pane, and you can drag the divider to
+resize the panes. **Close Split** returns to one pane and keeps the tabs open.
+The top tab bar identifies the focused document in both split directions.
+The Settings tab has its own left and right panes in JSON view.
+
+## Text tools
+
+The **Text** menu and command palette offer **Sort Lines**, **Remove Duplicate
+Lines**, **Remove Blank Lines**, and **Trim Line Whitespace**. A single caret
+with no selection applies the command to the entire document. Otherwise, each
+selection covers its touched lines and each standalone caret covers its own
+line. A selection ending at column one excludes that final line. Adjacent
+line ranges form one group. Sorting uses case-sensitive text order, duplicate
+removal keeps the first exact occurrence in each group, and blank lines may
+contain whitespace. One Undo restores the edit.
+
+## Syntax highlighting
+
+Open a supported file to use its TextMate grammar. Built-in grammars include
+Rust, Python, Go, Java, C#, Swift, SQL, TOML, Dockerfiles and Makefiles.
+Click the language in the status bar or run **Set Syntax…** in the command
+palette to choose a grammar, **Automatic**, or **Plain Text** for the current
+tab. The editor reads `.tmLanguage.json` files at startup. See the
+[grammar directory](../grammars/README.md) for how to add files and deploy them
+with a standalone executable.
+
+## Compare files
+
+Choose **File → Compare Files…** or search for **Compare Files** in the command
+palette. Select the left file and then the right file. The read-only tab compares
+the saved files, shows changed lines with synchronized vertical scrolling, and
+can switch to a unified view. Narrow windows use the unified view automatically.
+
+Use **Refresh** to reread both files, **Swap Sides** to reverse the comparison,
+or **Ignore Whitespace** to skip differences in whitespace within a line.
+Line ending styles are treated equally. A missing final newline is still shown
+as a difference. Each file can be up to 4 MiB and 100,000 lines, and the diff
+calculation has a two-second deadline. The tab closes with Escape or the
+close-tab shortcut and is temporary.
+
+## CSV and TSV table preview
+
+Open a `.csv` or `.tsv` file, then choose **View → CSV/TSV Table Preview**
+or look up **Toggle CSV/TSV Table Preview** in the command palette. The read-only table shows
+the current document, including unsaved edits. The first record is used as a
+fixed header by default. Clear **First Record as Header** to treat it as data.
+
+Click a column header to cycle through ascending, descending, and file order.
+Columns containing only numbers and blank cells sort numerically. Drag the
+column dividers to resize them. The filter matches text in any cell on a row
+without regard to case. Cell text is centered on a single line. Hover over
+abbreviated cells or headers to view wrapped text with its original line breaks.
+The tooltip shows up to 4 KiB and 16 display lines per field. **Edit Text**
+or Escape returns to the editor, where the full value is available.
+
+Preview supports up to 4 MiB of decoded text, 100,000 records including the
+header, and 256 columns. Files open in large-file paging mode stay in the
+text viewer for full-file navigation and search.
+
+## Git
+
+Click the branch icon in the left activity bar, press **Ctrl+Shift+G** (also on
+macOS), or choose **View → Panels → Source Control (Git)**. The activity bar switches
+between files, project search and Git. Clicking the active icon collapses its
+sidebar, and the bottom gear opens settings. Git's badge counts
+changed files. Git runs in background processes without opening a terminal.
+
+Open a project folder or choose one in the repository selector. A folder without
+a repository can be initialized after confirmation. Staged and working changes
+appear in collapsible groups with file icons, names, relative directories and
+colored status letters. Hover over a file for **Open**, **+** (stage) or **−**
+(unstage); group headers apply stage/unstage to all files. Click a file to open a
+read-only diff tab in the editor. It shows aligned old/new line numbers, red/green
+changes and synchronized vertical scrolling. Switch to **Unified** for an inline
+patch; narrow panes use that view automatically. Close the diff with its tab
+close button, Escape or the usual close-tab shortcut. Normal document tabs keep
+their edits and undo history while comparing.
+
+The file explorer also shows Git status letters (`M`, `A`, `U`, `R`, `D`, `!`)
+and colors. Parent folders show a dot, with the changed-file count in the tooltip.
+These decorations reflect `git status`, including staged changes; unsaved editor
+text keeps its normal dirty-tab indicator until it is saved. Each opened project
+folder is tracked, including multiple repositories, without first opening Git.
+
+Enter a commit message, then choose **Commit Staged** or press **Cmd+Enter**
+(**Ctrl+Enter** on Windows/Linux). The commit includes the index, preserving later
+unstaged edits. Unsaved editor content is not included until you save and stage
+it. The author fields use Git's configured identity by default; edits there
+apply to the commit without changing your global Git configuration.
+
+Use the branch selector to create or switch local branches. Switching requires a
+clean working tree and no unsaved repository documents in any axtext window.
+The **…** menu contains remote operations and **Remotes**, where you can add a
+remote URL or local path. **Fetch**, **Pull** and
+**Push** use existing Git credentials or an SSH agent. Pull accepts only a fast
+forward and protects ignored local files; a first push sets the upstream to
+`origin`, or to the only configured remote. Authentication errors and diverged
+histories appear in the interface. Interactive login, cloning and a dedicated
+merge-conflict resolver are not included yet; conflicted files can be opened and
+edited normally before staging their resolution.
+
+Git 2.23 or newer must be installed. These settings control the integration:
+
+```json
+{
+  "git_enabled": true,
+  "git_executable": "git"
+}
+```
+
+Use an absolute path for `git_executable` if Git is unavailable in the application's
+PATH. Native filesystem notifications are batched, with automatic Git checks spaced
+at least 250 ms apart, to check the affected paths. Editing a file does not reload branches or history;
+index changes refresh status, and ref/config changes refresh repository metadata.
+Unchanged results retain the current list and comparison data. Only an affected
+open diff is reloaded, preserving its tab, selection and scroll position.
+**Refresh** requests a full check. If native watching is unavailable, checks fall
+back to every 3 seconds; folders without a repository are retried after 30 seconds.
+Diff previews are limited to 4 MiB. A Git command times
+out after 45 seconds. Git writes are serialized across axtext windows.
+
+## About and diagnostics
+
+Open **Help → About axtext**, the **About axtext** button in Settings, or
+**axtext → About axtext** on macOS. The dialog links to the project on GitHub
+and opens a new issue. **Copy diagnostics** copies the version, OS, architecture
+and build profile. **Open log folder** shows the local event log beside the
+session directory, under `logs/`. The log records timestamps and event types
+without document text, paths or output panel content. It rotates at 64 KiB and keeps
+one previous file. Set **Log retention (days)** in Settings (`log_retention_days`,
+default 15, positive integers only). At startup axtext removes older events from
+both files. Rotation can remove events sooner. About shows the active limit.
+
+**Preview logs for issue** displays up to 12 recent events with the build
+summary. **Continue to GitHub** sends that preview in the browser URL, which
+may remain in browser history. Review and publish the issue on GitHub.

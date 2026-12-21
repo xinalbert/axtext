@@ -1,8 +1,8 @@
 # axtext repository instructions
 
 The repository root is the Rust Cargo package. Start from the
-[source map](README.md#source-map) when locating an owner. Open only the guides
-and sections relevant to the files or behavior you are changing.
+[source map](docs/development.md#source-map) when locating an owner. Open only
+the guides and sections relevant to the files or behavior you are changing.
 
 ## Build and test
 
