@@ -19,14 +19,9 @@ creating temporary files, follow the [local build paths](.agents/references/loca
 
 ## Project conventions
 
-- Pin `axeguiponent` to a Git revision from
-  `https://github.com/xinalbert/axeguiponent.git` in `Cargo.toml`. The dependency
-  must resolve without a sibling checkout.
-- Before changing `axeguiponent`, check whether an editable local Git
-  checkout exists. Use it to edit and commit the component changes. If no
-  editable checkout is available, clone the GitHub repository into the
-  parent directory of axtext and edit and commit there. If the usual clone
-  path is occupied, use an available sibling path.
+- Maintain the tab bar, command palette, and status bar widgets and their
+  interaction tests in `src/view/widgets/`. Widgets use caller-owned IDs
+  and return actions for the application to handle.
 - Track `Cargo.lock` with dependency changes. Keep Cargo output, local
   preferences, screenshots and Craft session files out of commits.
 - When changing a documented default or metric, reconcile both mechanics

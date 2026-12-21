@@ -1,11 +1,11 @@
 //! Tab strip layout, ordering gestures, and native title-bar drag regions.
 
 use super::tab_drag;
+use super::widgets::{TabBar, TabBarEvent, TabBarStyle, TabItem};
 use crate::cmd::Cmd;
 use crate::theme;
 use crate::ui::{App, FILE_COMPARISON_TAB};
 use crate::ui::source_control::DIFF_TAB;
-use axeguiponent::{TabBar, TabBarEvent, TabBarStyle, TabItem};
 use egui::{Color32, Frame, Id, Margin, Pos2, Rect, Sense, Sides};
 
 pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -66,7 +66,6 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         active_text: pal.foreground,
         inactive_text: pal.tab_fg_dim,
         accent: pal.caret,
-        border: pal.border,
         hover_border: pal.caret,
         button_fill: theme::blend(pal.tab_fg, 0.10, pal.tab_bar_bg),
     };
@@ -105,7 +104,9 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     let count = names.len();
                     let reorder = tab_drag::preview(ui, &mut tabs[..count], detach_bounds, tab_clip);
                     let font = style.font.clone();
-                    let bar = TabBar::new(Id::unique("axtext.tabs")).style(style).connected().detach_outside(detach_bounds);
+                    let bar = TabBar::new(Id::unique("axtext.tabs"))
+                        .style(style)
+                        .detach_outside(detach_bounds);
                     let event = bar.show(ui, &tabs, active);
                     if let Some(drag) = &reorder {
                         let right = tab_clip.right() - 28.0 - ui.spacing().item_spacing.x;

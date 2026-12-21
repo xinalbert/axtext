@@ -2,7 +2,7 @@
 
 use crate::buffer::{Pt, Region};
 use crate::grammars::Selection;
-use axeguiponent::{CommandPaletteState, PaletteItem};
+use crate::view::widgets::{CommandPaletteState, PaletteItem};
 
 /// A command the editor can run; the goto overlay lists these.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

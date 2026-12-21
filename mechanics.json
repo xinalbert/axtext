@@ -263,7 +263,7 @@
    "name": "tab and sidebar appearance",
    "group": "layout",
    "value": "Tabs fill the 34-point bar height with no top inset. Use rounded top corners and the editor background for the active tab. In the sidebar tree, open files use a subtle background and the active file uses a stronger one. Keyboard focus uses an accent outline.",
-   "source": "src/view/tabs.rs, src/view/sidebar.rs and axeguiponent::TabBar::connected"
+   "source": "src/view/tabs.rs, src/view/sidebar.rs and src/view/widgets/tab_bar.rs"
   },
   {
    "name": "tab inner margin",

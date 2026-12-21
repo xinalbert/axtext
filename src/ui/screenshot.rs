@@ -4,7 +4,7 @@ use super::App;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Screenshot mode: after a few painted frames the GL backend is asked for the
+/// Screenshot mode: after a few painted frames the renderer is asked for the
 /// window's own pixels; they land in `done`, `main` writes the PNG. This is
 /// eframe's real read-back path, so the picture proves what was drawn.
 pub struct Shot {
@@ -18,9 +18,8 @@ pub struct Shot {
 pub fn write_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
     use image::{ImageBuffer, Rgba};
     let (w, h) = (img.width() as u32, img.height() as u32);
-    let wide = img.width();
     let buf: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::from_fn(w, h, |x, y| {
-        let [r, g, b, a] = img.pixels[(y as usize) * wide + (x as usize)].to_array();
+        let [r, g, b, a] = img[(x as usize, y as usize)].to_array();
         Rgba([r, g, b, a])
     });
     if let Some(parent) = path.parent() {
@@ -37,7 +36,7 @@ pub fn image_spread(img: &egui::ColorImage) -> (usize, usize) {
     let mut min = [255u8; 4];
     let mut max = [0u8; 4];
     let mut distinct = std::collections::HashSet::new();
-    for c in img.pixels.iter() {
+    for c in img.pixels() {
         let a = c.to_array();
         for i in 0..4 {
             min[i] = min[i].min(a[i]);

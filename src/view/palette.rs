@@ -1,10 +1,10 @@
 //! Command palette presentation and activation.
 
 use super::mono;
+use super::widgets::{CommandPalette, CommandPaletteEvent, CommandPaletteStyle};
 use crate::cmd::OverlayMode;
 use crate::theme;
 use crate::ui::{App, OVERLAY_ROWS, OVERLAY_W};
-use axeguiponent::{CommandPalette, CommandPaletteEvent, CommandPaletteStyle};
 use egui::{Color32, Margin, Stroke};
 
 pub(super) fn overlay(app: &mut App, ctx: &egui::Context) {

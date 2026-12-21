@@ -7,10 +7,8 @@ It supports multi-caret editing, regex search and replace, code folding, and syn
 
 ## Quick start
 
-The egui dependencies require Rust 1.95 or newer. Cargo fetches the tab bar,
-command palette and status bar from the `axeguiponent` GitHub repository at the
-revision pinned in `Cargo.toml`. Run these commands from the axtext repository
-root. [axeguiponent](https://github.com/xinalbert/axeguiponent)
+The egui dependencies require Rust 1.95 or newer. Run these commands from
+the axtext repository root.
 
 ```sh
 cargo run --locked
@@ -620,6 +618,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | [`src/ui/workspace.rs`](src/ui/workspace.rs) | Native windows, tab transfers and workspace lifecycle |
 | `src/ui/split.rs` and `src/ui/settings_page.rs` | Split pane state and the settings documents |
 | [`src/view.rs`](src/view.rs), [`src/view/`](src/view/) | Window layout, editor panes, tab and status bars, panels and dialogs |
+| [`src/view/widgets/`](src/view/widgets/) | Built-in tab bar, command palette and status item rendering with interaction tests |
 | `src/menu.rs` and `src/menu/macos.rs` | Menu commands and macOS AppKit integration |
 | `src/i18n.rs` and `locales/` | Interface language resolution and Fluent resources |
 | [`src/buffer.rs`](src/buffer.rs), [`buffer/persistence.rs`](src/buffer/persistence.rs) | Text model, multi-caret edits and undo, document loading and save state |

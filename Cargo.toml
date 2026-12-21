@@ -6,15 +6,14 @@ description = "An independent multi-tab code editor in the spirit of the studied
 license = "MIT"
 
 [dependencies]
-axeguiponent = { git = "https://github.com/xinalbert/axeguiponent.git", rev = "ba818762f894e2b47806cac7b2d9f4f0622d5ba7" }
 csv = "1.4"
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "x11", "__screenshot"] }
 editorconfig-core = "0.1"
-egui = "0.37.0"
-egui_extras = { version = "0.37.0", default-features = false }
+egui = "0.38.1"
+egui_extras = { version = "0.38.1", default-features = false }
 encoding_rs = "0.8"
 fluent-bundle = "0.16"
-epaint = "0.37.0"
+epaint = "0.38.1"
 globset = "0.4"
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -44,10 +43,10 @@ libc = "0.2"
 xattr = "1.7"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["glow"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu"] }
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSAttributedString", "NSObject", "NSString", "NSURL", "std"] }

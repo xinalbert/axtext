@@ -1,5 +1,5 @@
 //! Preview the drop order without touching document state until release.
-use axeguiponent::TabItem;
+use super::widgets::TabItem;
 use egui::{Align2, CursorIcon, FontId, Id, PointerButton, Rect, Stroke, StrokeKind, Ui};
 
 pub(super) struct Drag {

@@ -18,8 +18,12 @@ description: Change or verify axtext visual behavior, including editor and panel
 
 ## Update rendering dependencies
 
+- Keep `eframe`, `egui`, `egui_extras`, and `epaint` on the same minor
+  release. Run `cargo tree --locked --target all -i egui` to verify a single
+  version. Use `cargo test --locked view::widgets` for the built-in tab bar,
+  command palette, and status item interaction tests.
 - With default features disabled, enable `std` on the direct `skrifa`
-  dependency. A different version in egui's dependency tree cannot
+  dependency. A different `skrifa` version in egui's dependency tree cannot
   supply the required `std` or `libm` feature.
 
 ## Verify a desktop frame

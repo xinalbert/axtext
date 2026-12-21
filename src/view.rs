@@ -30,6 +30,7 @@ mod tabs;
 mod table_preview;
 #[cfg(any(windows, test))]
 mod title_bar;
+pub(crate) mod widgets;
 #[cfg(test)]
 mod tests;
 

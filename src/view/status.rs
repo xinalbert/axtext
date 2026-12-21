@@ -1,15 +1,14 @@
 //! Full-width status bar and editor settings controls.
 
 use super::{icons, mono, outline_focused_button};
+use super::widgets::{StatusBarStyle, StatusItem};
 use crate::cmd::Cmd;
 use crate::git::Snapshot;
 use crate::theme;
 use crate::ui::{App, STATUS_H};
-use axeguiponent::{StatusBarStyle, StatusItem};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Button, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense, Sides, Stroke,
-    StrokeKind, UiBuilder, vec2,
+    Align, FontId, Frame, Id, Layout, Margin, Rect, Sense, Sides, Stroke, StrokeKind, UiBuilder, vec2,
 };
 
 #[derive(Clone, Copy, Debug, Hash)]
@@ -165,13 +164,13 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
                         ui,
                         |ui| {
                             ui.shrink_clip_rect(ui.max_rect());
-                            message.as_ref().and_then(|item| status_item(ui, item, &style))
+                            message.as_ref().and_then(|item| style.show_item(ui, item))
                         },
                         |ui| {
                             ui.shrink_clip_rect(ui.max_rect());
                             let mut action = None;
                             for item in right.iter().rev() {
-                                action = status_item(ui, item, &style).or(action);
+                                action = style.show_item(ui, item).or(action);
                             }
                             action
                         },
@@ -203,33 +202,6 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
             }
         }
         None => {}
-    }
-}
-
-fn status_item(
-    ui: &mut egui::Ui,
-    item: &StatusItem<'_, Action>,
-    style: &StatusBarStyle,
-) -> Option<Action> {
-    let text = RichText::new(item.label)
-        .font(style.font.clone())
-        .color(item.color.unwrap_or(style.text));
-    if let Some(action) = item.action {
-        let response = ui
-            .push_id(action, |ui| {
-                ui.add(
-                    Button::new(text)
-                        .truncate()
-                        .fill(style.button_fill)
-                        .stroke(Stroke::NONE)
-                        .min_size(vec2(30.0, style.item_height)),
-                )
-            })
-            .inner;
-        response.clicked().then_some(action)
-    } else {
-        ui.add(Label::new(text).truncate());
-        None
     }
 }
 

@@ -2,6 +2,7 @@
 
 use super::{project_search, source_control, App, BLINK_PERIOD};
 use crate::cmd::{Cmd, Intent, PanelKind};
+use crate::view::widgets::CommandPalette;
 use egui::{Color32, Id};
 
 pub fn edit_id() -> Id {
@@ -17,7 +18,7 @@ pub fn palette_id() -> Id {
     Id::unique("axtext.command_palette")
 }
 pub fn overlay_id() -> Id {
-    axeguiponent::CommandPalette::new(palette_id()).input_id()
+    CommandPalette::new(palette_id()).input_id()
 }
 pub fn prompt_id() -> Id {
     Id::unique("prompt_field")
