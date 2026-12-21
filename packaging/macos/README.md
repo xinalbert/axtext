@@ -21,6 +21,21 @@ The app registers `.txt`, `.md`, `.markdown`, `.json`, `.jsonc`, `.yaml`,
 `.yml`, `.toml`, `.ini`, `.log`, `.csv`, `.tsv` and `.xml`.
 Finder can open one or more files in the running editor or launch it with them.
 
+## Application icon
+
+The macOS bundle keeps its `axtext.icns` icon in the Dock while the app is
+running. The [viewport setup](../../src/ui/workspace.rs) passes an explicit
+empty icon to tell eframe to keep the system icon. Omitting the icon would
+select eframe's default image. A runtime PNG override can show a square Dock
+icon that reverts to the rounded bundle icon on quit.
+Compare the Dock icon before launch, while the packaged app runs, and after
+quitting. A breakpoint on `-[NSApplication setApplicationIconImage:]`
+can verify that the packaged app leaves the bundle icon in place.
+
+Standalone launches and desktop platforms that accept a window icon use
+[`axtext.png`](../../assets/app-icon/axtext.png). It has a rounded white
+background with transparent pixels outside the rounded shape.
+
 ## Release versions
 
 Use an annotated Git tag in `YYYY-MM-DD` format for the first release of a day

@@ -694,14 +694,31 @@ pub(crate) fn app_icon() -> &'static Arc<egui::IconData> {
     })
 }
 
+fn window_icon() -> Arc<egui::IconData> {
+    #[cfg(target_os = "macos")]
+    {
+        static HAS_BUNDLE_ICON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *HAS_BUNDLE_ICON.get_or_init(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|executable| crate::asset_dirs::macos_bundle_resources(&executable))
+                .is_some_and(|resources| resources.join("axtext.icns").is_file())
+        }) {
+            // An explicit empty icon tells eframe to keep the bundle icon.
+            return Arc::new(egui::IconData::default());
+        }
+    }
+
+    Arc::clone(app_icon())
+}
+
 fn viewport(editor: &App) -> ViewportBuilder {
-    let icon = app_icon();
     let size = editor
         .geometry
         .size
         .unwrap_or([editor.settings.window_width, editor.settings.window_height]);
     let mut builder = ViewportBuilder::default()
-        .with_icon(Arc::clone(icon))
+        .with_icon(window_icon())
         .with_inner_size([size[0].max(320.0), size[1].max(240.0)])
         .with_min_inner_size([320.0, 240.0])
         .with_maximized(editor.geometry.maximized)
