@@ -1,4 +1,4 @@
-use super::{Edit, Locale, Palette, Ui, Value};
+use super::{add_input, Edit, Locale, Palette, Ui, Value};
 use egui::{Color32, RichText};
 
 pub(super) fn show(ui: &mut Ui, locale: Locale, name: &str, value: &Value) -> Option<Edit> {
@@ -21,7 +21,7 @@ pub(super) fn show(ui: &mut Ui, locale: Locale, name: &str, value: &Value) -> Op
                 if !valid {
                     field = field.text_color(ui.visuals().error_fg_color);
                 }
-                if ui.add(field).changed() {
+                if add_input(ui, field).changed() {
                     values.insert(key.into(), Value::String(text));
                     changed = true;
                 }

@@ -15,6 +15,9 @@ description: Change or verify axtext visual behavior, including editor and panel
   buffer positions and visual rows. When a change affects geometry, verify
   cache invalidation, pointer hit testing, and caret and selection placement on
   wrapped lines. Measure fonts inside an active egui pass.
+- Use `add_input` in `src/view/settings.rs` for settings fields. A numeric
+  `DragValue` switches from a button to a text field while editing, so the
+  scoped style supplies both widget border strokes and the text focus stroke.
 
 ## Update rendering dependencies
 

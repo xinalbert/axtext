@@ -8,7 +8,7 @@ use crate::i18n::Locale;
 use crate::prefs::form::{self, Edit, Rule};
 use crate::prefs::{control_name, whitespace_kind, Invisible, WhitespaceKind};
 use crate::theme::{self, Palette};
-use egui::{Color32, Frame, Margin, RichText, Ui};
+use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 use serde_json::{Map, Value};
 
 pub(crate) enum Action {
@@ -26,12 +26,14 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn search(&mut self, ui: &mut Ui, locale: Locale, palette: Palette, width: f32) {
-        self.search_changed = ui.add(
+        self.search_changed = add_input(
+            ui,
             egui::TextEdit::singleline(&mut self.query)
                 .hint_text(locale.text("settings-search"))
                 .desired_width(width)
                 .background_color(palette.widget_bg),
-        ).changed();
+        )
+        .changed();
     }
 
     pub(crate) fn show(
@@ -450,12 +452,16 @@ fn scalar(ui: &mut Ui, locale: Locale, value: &Value, default: &Value) -> Option
         Value::Number(number) => {
             if default.is_u64() {
                 let mut number = number.as_u64()?;
-                ui.add(egui::DragValue::new(&mut number).update_while_editing(false))
-                    .changed()
-                    .then(|| Value::from(number))
+                add_input(
+                    ui,
+                    egui::DragValue::new(&mut number).update_while_editing(false),
+                )
+                .changed()
+                .then(|| Value::from(number))
             } else {
                 let mut number = number.as_f64()?;
-                ui.add(
+                add_input(
+                    ui,
                     egui::DragValue::new(&mut number)
                         .speed(0.1)
                         .update_while_editing(false),
@@ -477,13 +483,32 @@ fn scalar(ui: &mut Ui, locale: Locale, value: &Value, default: &Value) -> Option
 
 fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> bool {
     let id = ui.scope_id().with("value");
-    ui.add(
+    add_input(
+        ui,
         egui::TextEdit::singleline(value)
             .id(id)
             .hint_text(hint)
             .desired_width(width),
     )
     .changed()
+}
+
+fn add_input(ui: &mut Ui, widget: impl egui::Widget) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        let background = visuals.text_edit_bg_color();
+        let foreground = visuals.text_color();
+        let border = Stroke::new(1.0, theme::blend(foreground, 0.60, background));
+        let hovered = Stroke::new(1.0, theme::blend(foreground, 0.75, background));
+        let focused = Stroke::new(1.0, visuals.hyperlink_color);
+        visuals.widgets.noninteractive.bg_stroke = border;
+        visuals.widgets.inactive.bg_stroke = border;
+        visuals.widgets.hovered.bg_stroke = hovered;
+        visuals.widgets.active.bg_stroke = focused;
+        visuals.selection.stroke = focused;
+        ui.add(widget)
+    })
+    .inner
 }
 
 fn choice_label(locale: Locale, value: &Value) -> String {
@@ -495,4 +520,43 @@ fn choice_label(locale: Locale, value: &Value) -> String {
         _ => return value.to_string(),
     };
     locale.text(label).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_keeps_an_outline_at_rest_and_when_focused() {
+        for scheme in [theme::Scheme::Dark, theme::Scheme::Light] {
+            let ctx = egui::Context::default();
+            let palette = Palette::new(scheme);
+            palette.apply(&ctx);
+            let id = egui::Id::unique("settings-test-input");
+            let mut text = "Editable".to_owned();
+            for focused in [false, true] {
+                let mut rect = egui::Rect::NOTHING;
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    if focused {
+                        ui.memory_mut(|memory| memory.request_focus(id));
+                    }
+                    rect = add_input(ui, egui::TextEdit::singleline(&mut text).id(id)).rect;
+                });
+                let color = if focused {
+                    palette.support
+                } else {
+                    theme::blend(palette.foreground, 0.60, palette.background)
+                };
+                assert!(
+                    output.shapes.iter().any(|shape| matches!(
+                        &shape.shape,
+                        egui::Shape::Rect(frame) if frame.rect.contains(rect.center())
+                            && frame.stroke == Stroke::new(1.0, color)
+                    )),
+                    "{scheme:?}, focused = {focused}"
+                );
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
 }
