@@ -16,6 +16,12 @@ description: Change or verify axtext visual behavior, including editor and panel
   cache invalidation, pointer hit testing, and caret and selection placement on
   wrapped lines. Measure fonts inside an active egui pass.
 
+## Update rendering dependencies
+
+- With default features disabled, enable `std` on the direct `skrifa`
+  dependency. A different version in egui's dependency tree cannot
+  supply the required `std` or `libm` feature.
+
 ## Verify a desktop frame
 
 Build and test using the commands in the root `AGENTS.md`. Use the binary's
