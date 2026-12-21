@@ -31,6 +31,7 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         app.active_tab_id()
     };
     let locale = app.locale;
+    let new_label = locale.text("cmd-new");
     let names: Vec<_> = app
         .visible_tabs()
         .map(|(index, tab)| (index, tab, app.tab_label(tab)))
@@ -107,9 +108,11 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                     let bar = TabBar::new(Id::unique("axtext.tabs"))
                         .style(style)
                         .detach_outside(detach_bounds);
-                    let event = bar.show(ui, &tabs, active);
+                    let event = bar.show(ui, &tabs, active, &new_label);
                     if let Some(drag) = &reorder {
-                        let right = tab_clip.right() - 28.0 - ui.spacing().item_spacing.x;
+                        let right = tab_clip.right()
+                            - TabBar::NEW_BUTTON_WIDTH
+                            - ui.spacing().item_spacing.x;
                         drag.paint(ui, &tabs[drag.target], tab_clip.with_max_x(right), font, pal);
                     }
                     ((event, reorder), ui.min_rect().right().min(tabs_limit.right()))

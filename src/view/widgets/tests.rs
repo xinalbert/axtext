@@ -57,7 +57,9 @@ fn closing_an_inactive_tab_reports_its_stable_id() {
     let mut event = None;
     let mut frame = |events| {
         run_frame(&ctx, events, |ui| {
-            event = TabBar::new(id).show(ui, &tabs, Some(10)).or(event);
+            event = TabBar::new(id)
+                .show(ui, &tabs, Some(10), "New File")
+                .or(event);
         });
         let close_id = id.with(("tab", 20_i32)).with("close");
         ctx.read_response(close_id)
@@ -69,6 +71,37 @@ fn closing_an_inactive_tab_reports_its_stable_id() {
     frame(pointer(close, true));
     frame(pointer(close, false));
     assert_eq!(event, Some(TabBarEvent::Close(20)));
+}
+
+#[test]
+fn new_tab_button_uses_a_centered_full_height_hit_area() {
+    let ctx = Context::default();
+    let id = Id::unique("new-tab-button");
+    let tabs = [TabItem {
+        id: 10,
+        label: "First",
+        dirty: true,
+    }];
+    let frame = |events| {
+        let mut action = None;
+        run_frame(&ctx, events, |ui| {
+            action = TabBar::new(id).show(ui, &tabs, Some(10), "New File");
+        });
+        action
+    };
+    frame(vec![]);
+    let new_id = id.with("new");
+    let button = ctx.read_response(new_id).unwrap().interact_rect;
+    let tab = ctx.read_response(id.with(("tab", 10_i32))).unwrap().rect;
+    assert_eq!(button.y_range(), tab.y_range());
+    assert!(button.left() >= tab.right());
+
+    let top_edge = pos2(button.center().x, button.top() + 1.0);
+    assert_eq!(frame(pointer(top_edge, true)), None);
+    assert_eq!(frame(pointer(top_edge, false)), Some(TabBarEvent::New));
+
+    ctx.memory_mut(|memory| memory.request_focus(new_id));
+    assert_eq!(frame(vec![key(Key::Enter)]), Some(TabBarEvent::New));
 }
 
 #[test]
@@ -93,7 +126,7 @@ fn tab_drag_only_detaches_on_release_outside_the_bar() {
         run_frame(&ctx, events, |ui| {
             action = TabBar::new(id)
                 .detach_outside(bounds)
-                .show(ui, &tabs, Some(10))
+                .show(ui, &tabs, Some(10), "New File")
                 .or(action);
         });
         action
@@ -143,7 +176,9 @@ fn connected_tabs_keep_selection_and_outline_keyboard_focus() {
             let mut style = TabBarStyle::from_ui(ui);
             style.active_fill = active_fill;
             style.hover_border = focus_border;
-            TabBar::new(id).style(style).show(ui, &tabs, Some(10));
+            TabBar::new(id)
+                .style(style)
+                .show(ui, &tabs, Some(10), "New File");
         });
         let mut active_rects = 0;
         let mut focus_rects = 0;

@@ -1,6 +1,7 @@
+use super::super::icons::Icon;
 use egui::{
-    Align, Align2, Button, Color32, CornerRadius, FontId, Id, Pos2, Rect, Role, ScrollArea, Sense,
-    Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
+    Align, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Role, ScrollArea,
+    Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
 };
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -154,6 +155,36 @@ impl TabBarStyle {
             None
         }
     }
+
+    fn show_new_button(&self, ui: &mut Ui, id: Id, height: f32, label: &str) -> Response {
+        let (_, slot) = ui.allocate_space(Vec2::new(TabBar::NEW_BUTTON_WIDTH, height));
+        let response = ui.interact(slot, id, Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+
+        let highlighted = response.hovered() || response.is_pointer_button_down_on();
+        let focused = response.has_focus();
+        if highlighted || focused {
+            let background = Rect::from_center_size(slot.center(), Vec2::splat(height.min(22.0)));
+            let fill = if highlighted {
+                self.button_fill
+            } else {
+                Color32::TRANSPARENT
+            };
+            let stroke = if focused {
+                Stroke::new(1.0, self.hover_border)
+            } else {
+                Stroke::NONE
+            };
+            ui.painter().rect(background, 5.0, fill, stroke, StrokeKind::Inside);
+        }
+        let color = if highlighted || focused {
+            self.active_text
+        } else {
+            self.inactive_text
+        };
+        Icon::Plus.paint(ui, slot.center(), color, 20.0);
+        response.on_hover_text(label)
+    }
 }
 
 /// A horizontally scrolling document tab list with rounded top corners.
@@ -164,6 +195,8 @@ pub struct TabBar {
 }
 
 impl TabBar {
+    pub const NEW_BUTTON_WIDTH: f32 = 28.0;
+
     /// Give each tab bar instance a distinct egui ID.
     pub fn new(id: Id) -> Self {
         Self {
@@ -190,6 +223,7 @@ impl TabBar {
         ui: &mut Ui,
         tabs: &[TabItem<'_, T>],
         active: Option<T>,
+        new_label: &str,
     ) -> Option<TabBarEvent<T>> {
         let style = self
             .style
@@ -208,8 +242,7 @@ impl TabBar {
         });
 
         ui.horizontal(|ui| {
-            let new_width = 28.0;
-            let controls_width = new_width + ui.spacing().item_spacing.x;
+            let controls_width = Self::NEW_BUTTON_WIDTH + ui.spacing().item_spacing.x;
             let list_width = (ui.available_width() - controls_width).max(0.0);
             let event = ScrollArea::horizontal()
                 .id_salt(self.id.with("scroll"))
@@ -234,24 +267,7 @@ impl TabBar {
                 })
                 .inner;
 
-            let add = ui
-                .push_id(self.id.with("new"), |ui| {
-                    let button = Button::new("+")
-                        .frame_when_inactive(false)
-                        .stroke(Stroke::NONE);
-                    let response =
-                        ui.add_sized(Vec2::new(new_width, (height - 8.0).max(16.0)), button);
-                    if response.has_focus() {
-                        ui.painter().rect_stroke(
-                            response.rect,
-                            3.0,
-                            Stroke::new(1.0, style.hover_border),
-                            StrokeKind::Inside,
-                        );
-                    }
-                    response.on_hover_text("New tab")
-                })
-                .inner;
+            let add = style.show_new_button(ui, self.id.with("new"), height, new_label);
             if add.clicked() {
                 Some(TabBarEvent::New)
             } else {
