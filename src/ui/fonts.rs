@@ -1,12 +1,23 @@
-//! System monospace font discovery and window font registration.
+//! Primary monospace font selection and bundled glyph fallback.
 
 use egui::{FontData, FontDefinitions};
+use epaint::text::{FallbackRequest, FontInsert};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Prefer a system monospace face over egui's built-in one (Menlo on macOS,
-/// which is what the studied editor's own defaults name). No font file is
-/// shipped with this program; the system one is loaded at run time.
+const BUNDLED_FALLBACKS: &[(&str, &[u8])] = &[
+    (
+        "Symbols Nerd Font Mono",
+        include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
+    ),
+    (
+        "Noto Sans Symbols 2",
+        include_bytes!("../../assets/fonts/NotoSansSymbols2-Regular.ttf"),
+    ),
+];
+
+/// Prefer a system monospace face over egui's built-in one (Menlo on macOS).
 pub(super) fn install_fonts(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
     let files = system_font_files();
@@ -35,6 +46,21 @@ pub(super) fn install_fonts(ctx: &egui::Context) {
         break;
     }
     ctx.set_fonts(defs);
+    // eframe registers its native system provider before creating the app.
+    ctx.add_font_provider(Arc::new(bundled_fallback));
+}
+
+fn bundled_fallback(request: &FallbackRequest<'_>) -> Option<FontInsert> {
+    let character = request.cluster.chars().next()?;
+    BUNDLED_FALLBACKS.iter().find_map(|&(name, bytes)| {
+        let face = FontRef::new(bytes).ok()?;
+        let glyph = face.charmap().map(character)?;
+        if glyph == GlyphId::NOTDEF {
+            return None;
+        }
+        // egui adds the discovered face to the requesting family.
+        Some(FontInsert::new(name, FontData::from_static(bytes), vec![]))
+    })
 }
 
 fn system_font_files() -> Vec<(String, PathBuf)> {
@@ -67,4 +93,26 @@ fn system_font_files() -> Vec<(String, PathBuf)> {
         (styled(first), first, first_path).cmp(&(styled(second), second, second_path))
     });
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, FontId, RawInput};
+
+    #[test]
+    fn installed_font_provider_covers_nerd_icons_and_unicode_symbols() {
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |ui| {
+            ui.ctx().fonts_mut(|fonts| {
+                for id in [FontId::monospace(14.0), FontId::proportional(14.0)] {
+                    for character in ['\u{F09B}', '\u{F0001}', '\u{1FB00}', '\u{1FA00}'] {
+                        assert!(fonts.has_glyph(&id, character), "missing {character:?}");
+                    }
+                }
+            });
+        })
+        .drop_without_applying_deltas();
+    }
 }

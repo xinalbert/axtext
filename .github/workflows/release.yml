@@ -126,6 +126,7 @@ jobs:
           cp "target/$RELEASE_TARGET/release/axtext" "$PACKAGE_NAME/"
           cp LICENSE "$PACKAGE_NAME/"
           cp assets/file-icons/LICENSE "$PACKAGE_NAME/licenses/catppuccin-icons.txt"
+          cp -R assets/fonts/licenses "$PACKAGE_NAME/licenses/fonts"
           cp -R grammars "$PACKAGE_NAME/"
           "./$PACKAGE_NAME/axtext" --version
           tar -czf "$ARCHIVE" "$PACKAGE_NAME"
@@ -151,6 +152,7 @@ jobs:
           Copy-Item "target/$env:RELEASE_TARGET/release/axtext.exe" "$env:PACKAGE_NAME/"
           Copy-Item LICENSE "$env:PACKAGE_NAME/"
           Copy-Item assets/file-icons/LICENSE "$env:PACKAGE_NAME/licenses/catppuccin-icons.txt"
+          Copy-Item -Recurse assets/fonts/licenses "$env:PACKAGE_NAME/licenses/fonts"
           Copy-Item -Recurse grammars "$env:PACKAGE_NAME/"
           $versionFile = Join-Path $env:RUNNER_TEMP 'axtext-version.txt'
           $process = Start-Process -FilePath "./$env:PACKAGE_NAME/axtext.exe" -ArgumentList '--version' -RedirectStandardOutput $versionFile -Wait -PassThru

@@ -812,8 +812,14 @@
   {
    "name": "han glyph fallback font",
    "group": "typography",
-   "value": "system CJK face appended to families",
-   "source": "rebuild requirement; macOS fonts scanned at startup (/System/Library/Fonts…); original relies on OS-level fallback"
+   "value": "native system font fallback",
+   "source": "eframe native system font provider; src/ui/fonts.rs"
+  },
+  {
+   "name": "bundled symbol glyph fallback fonts",
+   "group": "typography",
+   "value": ["Symbols Nerd Font Mono", "Noto Sans Symbols 2"],
+   "source": "src/ui/fonts.rs registers the bundled font provider after the native system font provider"
   }
  ]
 }

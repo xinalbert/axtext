@@ -637,5 +637,6 @@ Project skills and development checks are listed in [AGENTS.md](AGENTS.md).
 ## License
 
 axtext is licensed under the [MIT License](LICENSE). The bundled
-[TextMate grammars](grammars/README.md#sources-and-licenses) and
-[file icons](assets/file-icons/LICENSE) carry their own license notices.
+[TextMate grammars](grammars/README.md#sources-and-licenses),
+[file icons](assets/file-icons/LICENSE), and [fallback fonts](assets/fonts/README.md)
+carry their own license notices.

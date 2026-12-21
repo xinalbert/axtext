@@ -178,9 +178,10 @@ input-method composition (Pinyin, Kana …) shows as marked text inline at the
 caret and commits as one unit. The rebuild matches this: it claims the input
 method for the text area (egui `output.ime`, which the integration turns into
 `set_ime_allowed(true)`), paints the in-progress text underlined at the caret,
-commits it as a single undo group, and appends a system CJK font so Han glyphs
-render instead of blank boxes (`src/ui/fonts.rs` font setup, `src/ui/input.rs` IME input,
-`src/view/editor.rs` preedit paint).
+and commits it as a single undo group (`src/ui/input.rs` IME input,
+`src/view/editor.rs` preedit paint). For glyphs missing from the active font
+family, egui queries the native system font provider, then the bundled
+Symbols Nerd Font Mono and Noto Sans Symbols 2 fallbacks (`src/ui/fonts.rs`).
 
 ## 4. Keybindings reproduced (macOS "super" = Cmd, "primary" = Ctrl)
 
