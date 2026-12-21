@@ -142,7 +142,7 @@ pub(crate) fn update(
     Ok(())
 }
 
-fn update_source(
+pub(super) fn update_source(
     before: &str,
     key: &str,
     edit: Edit,

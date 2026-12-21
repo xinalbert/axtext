@@ -17,7 +17,8 @@
   tab when the file changes, and keep a dirty draft's original file stamp for
   conflict detection. See the [workspace tests](../../src/ui/workspace/tests.rs).
 - Refresh translated default preference comments in the read-only Settings
-  buffer.
+  buffer. For single-key writes to the user file, use the settings form's JSONC
+  editor so that existing comments, formatting and unknown keys survive.
 
 ## A pending reload can undo a Save As
 

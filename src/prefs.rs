@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -231,14 +231,15 @@ impl Settings {
     pub fn save_override(&self, path: &Path, key: &str) -> io::Result<()> {
         let value = setting_values(self).remove(key).expect("known setting key");
         let expected = crate::file_io::FileStamp::at(path)?;
-        let mut overrides = read_overrides(path)?.unwrap_or_default();
+        let text = read_override_text(path)?.unwrap_or_else(|| "{\n}\n".to_owned());
+        let overrides = parse_overrides(&text)?;
         if overrides.get(key) == Some(&value) {
             return Ok(());
         }
-        overrides.insert(key.to_owned(), value);
+        let text = form::update_source(&text, key, form::Edit::Set(value), &Value::Null)?;
         crate::file_io::create_parent(path)?;
         crate::file_io::atomic_write(path, expected.as_ref(), |writer| {
-            serde_json::to_writer_pretty(writer, &overrides).map_err(io::Error::other)
+            writer.write_all(text.as_bytes())
         })?;
         Ok(())
     }
@@ -309,12 +310,18 @@ fn read_legacy_language(path: &Path) -> Option<Value> {
 }
 
 fn read_overrides(path: &Path) -> io::Result<Option<Map<String, Value>>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    parse_overrides(&text).map(Some)
+    read_override_text(path)?
+        .as_deref()
+        .map(parse_overrides)
+        .transpose()
+}
+
+fn read_override_text(path: &Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn parse_overrides(text: &str) -> io::Result<Map<String, Value>> {
@@ -533,7 +540,13 @@ mod tests {
     fn saving_one_override_preserves_other_keys_and_rejects_malformed_files() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(PREFERENCES_NAME);
-        fs::write(&path, r##"{"ruler_color": "#80aaff", "unknown": ",}"}"##).unwrap();
+        let original = concat!(
+            "\u{feff}{\r\n  // Keep this comment\r\n",
+            "  \"ruler_color\": \"#80aaff\",\r\n",
+            "  \"interface_language\": \"system\",\r\n",
+            "  \"unknown\": \",}\",\r\n}\r\n",
+        );
+        fs::write(&path, original).unwrap();
         for language in [
             Language::SimplifiedChinese,
             Language::English,
@@ -547,6 +560,10 @@ mod tests {
             let (loaded, _) = Settings::load_layers(&dir.path().join("legacy.json"), Some(&path));
             assert_eq!(loaded.interface_language, language);
             assert_eq!(loaded.ruler_color.as_deref(), Some("#80aaff"));
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                original.replace("system", language.tag())
+            );
         }
         let overrides = read_overrides(&path).unwrap().unwrap();
         assert_eq!(overrides.len(), 3);
