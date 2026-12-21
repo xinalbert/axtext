@@ -38,26 +38,7 @@ struct FilenamePattern {
 
 impl Catalog {
     pub fn for_installation(start: &Path) -> Self {
-        let executable = std::env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(Path::to_path_buf));
-        #[cfg(target_os = "macos")]
-        let bundled = executable
-            .as_deref()
-            .filter(|directory| directory.ends_with("Contents/MacOS"))
-            .and_then(Path::parent)
-            .map(|contents| contents.join("Resources/grammars"));
-        #[cfg(not(target_os = "macos"))]
-        let bundled = None;
-        let user = crate::session::session_dir()
-            .and_then(|path| path.parent().map(|parent| parent.join("grammars")));
-        Self::load(
-            bundled
-                .into_iter()
-                .chain(executable.map(|directory| directory.join("grammars")))
-                .chain([start.join("grammars")])
-                .chain(user),
-        )
+        Self::load(crate::asset_dirs::for_installation("grammars", start))
     }
 
     pub fn load(roots: impl IntoIterator<Item = PathBuf>) -> Self {

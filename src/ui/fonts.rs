@@ -1,20 +1,16 @@
-//! Primary monospace font selection and bundled glyph fallback.
+//! Primary monospace font selection and glyph fallback from installation directories.
 
 use egui::{FontData, FontDefinitions};
 use epaint::text::{FallbackRequest, FontInsert};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
-const BUNDLED_FALLBACKS: &[(&str, &[u8])] = &[
-    (
-        "Symbols Nerd Font Mono",
-        include_bytes!("../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
-    ),
-    (
-        "Noto Sans Symbols 2",
-        include_bytes!("../../assets/fonts/NotoSansSymbols2-Regular.ttf"),
-    ),
+const BUNDLED_FALLBACKS: &[&str] = &[
+    "SymbolsNerdFontMono-Regular.ttf",
+    "NotoSansSymbols2-Regular.ttf",
 ];
 
 /// Prefer a system monospace face over egui's built-in one (Menlo on macOS).
@@ -46,21 +42,82 @@ pub(super) fn install_fonts(ctx: &egui::Context) {
         break;
     }
     ctx.set_fonts(defs);
-    // eframe registers its native system provider before creating the app.
-    ctx.add_font_provider(Arc::new(bundled_fallback));
+    let start = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    add_fallback_fonts(ctx, crate::asset_dirs::for_installation("fonts", &start).rev());
 }
 
-fn bundled_fallback(request: &FallbackRequest<'_>) -> Option<FontInsert> {
-    let character = request.cluster.chars().next()?;
-    BUNDLED_FALLBACKS.iter().find_map(|&(name, bytes)| {
-        let face = FontRef::new(bytes).ok()?;
+fn add_fallback_fonts(ctx: &egui::Context, roots: impl IntoIterator<Item = PathBuf>) {
+    let fonts = fallback_fonts(roots);
+    // eframe registers its native system provider before creating the app.
+    ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
+        let character = request.cluster.chars().next()?;
+        fonts.iter().find_map(|font| font.for_character(character))
+    }));
+}
+
+struct FallbackFont {
+    name: String,
+    paths: Vec<PathBuf>,
+    data: OnceLock<Option<FontData>>,
+}
+
+impl FallbackFont {
+    fn for_character(&self, character: char) -> Option<FontInsert> {
+        let data = self.data.get_or_init(|| {
+            self.paths.iter().find_map(|path| {
+                let bytes = fs::read(path).ok()?;
+                FontRef::new(&bytes).ok()?;
+                Some(FontData::from_owned(bytes))
+            })
+        });
+        let data = data.as_ref()?;
+        let face = FontRef::new(data.bytes()).ok()?;
         let glyph = face.charmap().map(character)?;
-        if glyph == GlyphId::NOTDEF {
-            return None;
-        }
         // egui adds the discovered face to the requesting family.
-        Some(FontInsert::new(name, FontData::from_static(bytes), vec![]))
-    })
+        (glyph != GlyphId::NOTDEF).then(|| FontInsert::new(&self.name, data.clone(), vec![]))
+    }
+}
+
+fn fallback_fonts(roots: impl IntoIterator<Item = PathBuf>) -> Vec<FallbackFont> {
+    let mut visited = BTreeSet::new();
+    let mut indices = BTreeMap::new();
+    let mut fonts = Vec::<FallbackFont>::new();
+    for root in roots {
+        let Ok(root) = root.canonicalize() else { continue };
+        if !visited.insert(root.clone()) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(root) else { continue };
+        let mut files: Vec<_> = entries
+            .flatten()
+            .filter(|entry| is_fallback_font_file(&entry.path()))
+            .collect();
+        files.sort_by_cached_key(|entry| {
+            let name = entry.file_name();
+            let priority = BUNDLED_FALLBACKS.iter().position(|known| name == *known);
+            (priority.unwrap_or(BUNDLED_FALLBACKS.len()), name)
+        });
+        for entry in files {
+            let name = entry.file_name();
+            let index = *indices.entry(name.clone()).or_insert_with(|| {
+                let index = fonts.len();
+                fonts.push(FallbackFont {
+                    name: format!("axtext-fallback:{index}:{}", name.to_string_lossy()),
+                    paths: Vec::new(),
+                    data: OnceLock::new(),
+                });
+                index
+            });
+            fonts[index].paths.push(entry.path());
+        }
+    }
+    fonts
+}
+
+fn is_fallback_font_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf")
+    }) && path.is_file()
 }
 
 fn system_font_files() -> Vec<(String, PathBuf)> {
@@ -100,10 +157,14 @@ mod tests {
     use super::*;
     use egui::{Context, FontId, RawInput};
 
+    fn bundled_fonts_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts")
+    }
+
     #[test]
     fn installed_font_provider_covers_nerd_icons_and_unicode_symbols() {
         let ctx = Context::default();
-        install_fonts(&ctx);
+        add_fallback_fonts(&ctx, [bundled_fonts_dir()]);
         ctx.run_ui(RawInput::default(), |ui| {
             ui.ctx().fonts_mut(|fonts| {
                 for id in [FontId::monospace(14.0), FontId::proportional(14.0)] {
@@ -114,5 +175,27 @@ mod tests {
             });
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn directories_support_font_overrides_and_skip_invalid_files() {
+        let custom = tempfile::tempdir().unwrap();
+        let bundled = bundled_fonts_dir();
+        let [nerd_name, noto_name] = BUNDLED_FALLBACKS else { unreachable!() };
+        let nerd = bundled.join(nerd_name);
+        let noto = bundled.join(noto_name);
+        // Replace the Nerd face with Noto and provide the Nerd face under a new name.
+        fs::copy(&noto, custom.path().join(nerd_name)).unwrap();
+        fs::copy(&nerd, custom.path().join("custom.TTF")).unwrap();
+        fs::write(custom.path().join(noto_name), b"invalid font").unwrap();
+        fs::create_dir(custom.path().join("directory.ttf")).unwrap();
+
+        let fonts = fallback_fonts([custom.path().to_path_buf(), bundled]);
+        assert_eq!(fonts.len(), 3);
+        assert!(fonts.iter().all(|font| font.data.get().is_none()));
+        assert!(fonts[0].for_character('\u{F09B}').is_none());
+        assert!(fonts[0].for_character('\u{1FB00}').is_some());
+        assert!(fonts[1].for_character('\u{1FB00}').is_some());
+        assert!(fonts[2].for_character('\u{F09B}').is_some());
     }
 }

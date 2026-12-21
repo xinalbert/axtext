@@ -43,8 +43,8 @@ The tagged commit must include the release workflow. Keep its matrix aligned
 with CI for x86_64 and ARM64 on Windows, macOS, and Linux. The release workflow
 verifies the tag and version metadata, then builds and tests all six targets
 from the tagged commit with `--locked`. It runs the existing macOS app bundle
-script and includes the TextMate grammars in every distribution. Once all six
-archives are present, the tag-triggered workflow publishes a GitHub Release
+script and includes the TextMate grammars and fallback fonts in every distribution.
+Once all six archives are present, the tag-triggered workflow publishes a GitHub Release
 with generated release notes and `SHA256SUMS`.
 [Release workflow](../../.github/workflows/release.yml) · [CI workflow](../../.github/workflows/ci.yml)
 
@@ -56,12 +56,12 @@ release. GitHub's generated notes follow the highlights.
 
 | Platform | Files in the release |
 | --- | --- |
-| Windows | ZIP archives containing `axtext.exe` and `grammars/` |
-| macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with bundled grammars |
-| Linux | `tar.gz` archives containing `axtext` and `grammars/`, built on Ubuntu 24.04 |
+| Windows | ZIP archives containing `axtext.exe`, `grammars/` and `fonts/` |
+| macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with `Contents/Resources/grammars/` and `Contents/Resources/fonts/` |
+| Linux | `tar.gz` archives containing `axtext`, `grammars/` and `fonts/`, built on Ubuntu 24.04 |
 
 Each archive includes the axtext `LICENSE`, the file icon license under
-`licenses/`, and the notices in `grammars/`. In the macOS bundle these files
-are under `Contents/Resources/`.
+`licenses/`, and the notices in `grammars/` and `fonts/`. In the macOS bundle
+these files are under `Contents/Resources/`.
 
 The local macOS build script also verifies the version metadata before packaging.

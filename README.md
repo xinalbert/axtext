@@ -27,10 +27,12 @@ cargo run --locked -- --screenshot /tmp/axtext-preview.png
 cargo build --release --locked
 ```
 
-The release executable is `target/release/axtext`. Screenshot mode opens a
+The release executable is `target/release/axtext`. When copying it out of the
+repository, put `grammars/` and `fonts/` beside it. Screenshot mode opens a
 window, saves a rendered frame as a PNG and exits.
 
 The editor loads an available system monospace font such as Menlo on macOS.
+Extra glyphs can come from the [fallback font directories](fonts/README.md).
 The layout metrics, colors and keybindings are documented in the
 [editor mechanics](MECHANICS.md) and [machine-readable values](mechanics.json).
 
@@ -38,8 +40,9 @@ The layout metrics, colors and keybindings are documented in the
 
 Run `sh packaging/macos/build-app.sh` with Rust and Python 3 installed. The
 script verifies the version, builds and signs `dist/axtext.app`, and includes the
-TextMate grammars. Move the app to Applications and choose **Open With → axtext**
-in Finder. To set the default for a file type, use **Get Info → Open with → Change All**.
+TextMate grammars and fallback fonts. Move the app to Applications and choose
+**Open With → axtext** in Finder. To set the default for a file type, use
+**Get Info → Open with → Change All**.
 
 The app registers `.txt`, `.md`, `.markdown`, `.json`, `.jsonc`, `.yaml`,
 `.yml`, `.toml`, `.ini`, `.log`, `.csv`, `.tsv` and `.xml`.
@@ -629,6 +632,7 @@ The command definitions live in [src/cmd.rs](src/cmd.rs).
 | `src/search.rs` and `src/code.rs` | Search jobs, folding and bracket handling |
 | `src/paint.rs` | Glyph layout, soft wrapping and hit testing |
 | `src/grammars.rs` and `src/grammars/highlight.rs` | TextMate file loading, language detection, and incremental highlighting |
+| `src/asset_dirs.rs` and `src/ui/fonts.rs` | Installation asset search paths, font selection and glyph fallback |
 | `src/theme.rs` and `src/syntax.rs` | Palette, layout metrics, and lexical checks for code editing |
 | `src/prefs.rs` and `src/session.rs` | Settings and session persistence |
 
@@ -638,5 +642,5 @@ Project skills and development checks are listed in [AGENTS.md](AGENTS.md).
 
 axtext is licensed under the [MIT License](LICENSE). The bundled
 [TextMate grammars](grammars/README.md#sources-and-licenses),
-[file icons](assets/file-icons/LICENSE), and [fallback fonts](assets/fonts/README.md)
+[file icons](assets/file-icons/LICENSE), and [fallback fonts](fonts/README.md#sources-and-licenses)
 carry their own license notices.

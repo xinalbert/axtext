@@ -29,3 +29,10 @@ blank. Open the resulting PNG and inspect the affected area. Account for the
 display scale when comparing egui logical sizes with PNG pixel positions. For
 text rendering changes, use sample text that exercises the affected script,
 wrapping, and selection behavior.
+
+To verify release font discovery, launch the packaged executable from a
+temporary working directory with an empty user configuration directory. This
+exercises the installed resource path listed in the [font guide](../../../fonts/README.md).
+Allow enough time for 60 rendered frames. A macOS capture took about 50 seconds
+and saved a valid PNG after a frame warning. Check the exit status and open the
+PNG before treating the warning as a rendering failure.

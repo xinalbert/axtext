@@ -9,6 +9,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod accessibility;
+mod asset_dirs;
 mod buffer;
 mod cmd;
 mod code;

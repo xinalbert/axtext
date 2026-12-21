@@ -180,8 +180,9 @@ method for the text area (egui `output.ime`, which the integration turns into
 `set_ime_allowed(true)`), paints the in-progress text underlined at the caret,
 and commits it as a single undo group (`src/ui/input.rs` IME input,
 `src/view/editor.rs` preedit paint). For glyphs missing from the active font
-family, egui queries the native system font provider, then the bundled
-Symbols Nerd Font Mono and Noto Sans Symbols 2 fallbacks (`src/ui/fonts.rs`).
+family, egui queries the native system font provider, then the fallback font
+directories. The release ships Symbols Nerd Font Mono and Noto Sans Symbols 2
+in `fonts/`. The [font guide](fonts/README.md) lists the search order.
 
 ## 4. Keybindings reproduced (macOS "super" = Cmd, "primary" = Ctrl)
 
