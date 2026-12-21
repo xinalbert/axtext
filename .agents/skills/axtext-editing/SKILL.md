@@ -12,6 +12,8 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   Follow `Cmd` or `Intent` in `src/cmd.rs` to the dispatch in
   `src/commands.rs`. Keep find, replace, palette and prompt fields able to
   consume their own text and navigation input.
+- For changes that can switch tabs or focus within one frame, see the
+  [input order regression](references/input-order.md).
 - Keep document changes in `src/buffer.rs`. Reuse buffer operations so
   editing from a shortcut and editing from a command share the same behavior.
   For IME work, check where composing text is displayed and where committed

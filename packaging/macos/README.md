@@ -14,9 +14,9 @@ to sign and verify the bundle after changing its contents.
 ## Release versions
 
 Use an annotated Git tag in `YYYY-MM-DD` format for the first release of a day
-and append `-N` for later revisions on the same day. Choose the next unused
-revision across local and remote tags before preparing a release. Keep published
-tags fixed.
+and append `-N` with a positive integer for later releases on the same day.
+Choose the next unused revision across local and remote tags before preparing
+a release. Keep published tags fixed.
 
 | Git tag | Cargo and `axtext --version` | macOS display version | macOS build |
 | --- | --- | --- | --- |
@@ -39,12 +39,18 @@ git tag -a "$release_tag" -m "axtext $release_tag"
 git push github "refs/tags/$release_tag"
 ```
 
-The tagged commit must include the [Release workflow](../../.github/workflows/release.yml).
-The workflow verifies the tag and version metadata, then builds and tests x86_64
-and ARM64 on Windows, macOS, and Linux. When all six builds succeed, it publishes
-a GitHub Release with `SHA256SUMS`. The release notes open with **Highlights**,
-a full changelog link, and changes grouped by topic with links to individual
-commits. The workflow starts the highlights after the most recently published
+The tagged commit must include the release workflow. Keep its matrix aligned
+with CI for x86_64 and ARM64 on Windows, macOS, and Linux. The release workflow
+verifies the tag and version metadata, then builds and tests all six targets
+from the tagged commit with `--locked`. It runs the existing macOS app bundle
+script and includes the TextMate grammars in every distribution. Once all six
+archives are present, the tag-triggered workflow publishes a GitHub Release
+with generated release notes and `SHA256SUMS`.
+[Release workflow](../../.github/workflows/release.yml) · [CI workflow](../../.github/workflows/ci.yml)
+
+The release notes open with **Highlights**, a full changelog link, and changes
+grouped by topic with links to individual commits. The workflow starts the
+highlights after the most recently published
 release in the tagged commit's history, or uses that history for the first
 release. GitHub's generated notes follow the highlights.
 

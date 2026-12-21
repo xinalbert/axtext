@@ -36,4 +36,4 @@ Use the project's established checks first. If formatting or lint checks already
 - For documentation, put concise, stable rules in the repository's existing contributor instructions. Put a staged migration or open decisions in its existing plan when applicable.
 - For implementation, change the owning API and affected callers together. Verify behavior through normal entry points and cover a focused regression when existing checks miss the failure.
 
-When reusing this skill, derive the rules from the target project. Read the [axtext example](references/axtext.md) for a worked example of tying constraints to evidence and tests.
+Derive the rules from the target project. If you need an example of tying a proposed constraint to evidence and tests, open the [axtext review example](references/axtext.md).

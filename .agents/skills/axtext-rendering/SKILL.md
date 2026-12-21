@@ -21,7 +21,8 @@ description: Change or verify axtext visual behavior, including editor and panel
 Build and test using the commands in the root `AGENTS.md`. Use the binary's
 `--screenshot <output.png> [file]` mode in a graphical desktop session when the
 change affects rendering. For a reproducible capture, use a temporary working
-directory, an explicit sample file, and an output path outside the checkout.
+directory, an explicit sample file, and a PNG path under the
+[selected temporary directory](../../references/local-build.md).
 
 The process exits with an error if the captured frame is missing or looks
 blank. Open the resulting PNG and inspect the affected area. Account for the
