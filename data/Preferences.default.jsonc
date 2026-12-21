@@ -1,94 +1,94 @@
 {
-  // axtext defaults. Add only the keys you want to change to your Preferences.json.
-  // Remove a key from Preferences.json to inherit its default on the next launch.
+  // @fluent settings-defaults-intro
+  // @fluent settings-defaults-inherit
 
-  // Interface and text
-  "interface_language": "system", // system, en-US, or zh-CN
-  "key_bindings": {}, // Editor shortcut overrides, for example {"F8":"cmd-sort-lines"}. See Settings → Shortcuts for the default bindings.
-  "external_commands": [], // User-defined programs. See Settings → External Commands and the README.
+  // @fluent settings-group-interface
+  "interface_language": "system", // @fluent settings-defaults-interface-language
+  "key_bindings": {}, // @fluent settings-defaults-key-bindings
+  "external_commands": [], // @fluent settings-defaults-external-commands
   "snippets": {
     "python": {"def": "def ${1:name}(${2:args}):\n\t${3:pass}$0"},
     "rust": {"fn": "fn ${1:name}(${2:args}) {\n\t$0\n}"}
   },
-  "git_enabled": true, // Native Git sidebar; no embedded terminal
-  "git_executable": "git", // System Git executable, or an absolute executable path
-  "theme": "Default", // Default, dark, light, midnight, forest, paper
-  "ui_colors": {}, // Individual palette overrides, for example {"caret":"#FF8040"}
-  "font_size": 12.0, // Editor text size in logical points
-  "line_spacing": 1.0, // Extra spacing between rows, in logical points
-  "line_padding_top": 0.0, // Extra padding above text, in logical points
-  "line_padding_bottom": 0.0, // Extra padding below text, in logical points
+  "git_enabled": true, // @fluent settings-defaults-git-enabled
+  "git_executable": "git", // @fluent settings-defaults-git-executable
+  "theme": "Default", // @fluent settings-defaults-theme
+  "ui_colors": {}, // @fluent settings-defaults-ui-colors
+  "font_size": 12.0, // @fluent settings-defaults-font-size
+  "line_spacing": 1.0, // @fluent settings-defaults-line-spacing
+  "line_padding_top": 0.0, // @fluent settings-defaults-line-padding-top
+  "line_padding_bottom": 0.0, // @fluent settings-defaults-line-padding-bottom
 
-  // Column rulers
-  "show_rulers": true, // Show or hide the column rulers together
-  "rulers": [80], // Columns to mark, for example [80, 100, 120]
-  "ruler_width": 1.0, // Positive line thickness in logical points
-  "ruler_color": null, // null uses the theme. Example: "#8B949E" or "#8B949E80" (with alpha)
-  "draw_centered": false, // Show a viewport-center guide using the ruler style
+  // @fluent settings-defaults-section-rulers
+  "show_rulers": true, // @fluent settings-defaults-show-rulers
+  "rulers": [80], // @fluent settings-defaults-rulers
+  "ruler_width": 1.0, // @fluent settings-defaults-ruler-width
+  "ruler_color": null, // @fluent settings-defaults-ruler-color
+  "draw_centered": false, // @fluent settings-defaults-draw-centered
 
-  // Editor display
-  "show_line_numbers": true, // Show line numbers in the gutter
-  "hide_minimap": false, // Hide the right-side outline or minimap
-  "code_outline": true, // true: searchable function/class outline; false: minimap
-  "outline_follow_editor": true, // Scroll the outline to the current code block as you navigate the editor
-  "outline_show_brackets": false, // Include {}, () and [] in addition to functions/classes
-  "outline_width": 240.0, // Right-side outline width in logical pixels
-  "highlight_line": true, // Highlight the line at the primary caret
-  "highlight_line_color": null, // null uses the theme. Example: "#6389B330"
-  "word_wrap": "auto", // auto enables soft wrap, off disables it
-  "wrap_width": 0, // Maximum wrap column, or 0 to use the available editor width
-  "scroll_speed": 1.0, // Scroll distance multiplier
+  // @fluent settings-group-editor-display
+  "show_line_numbers": true, // @fluent settings-defaults-show-line-numbers
+  "hide_minimap": false, // @fluent settings-defaults-hide-minimap
+  "code_outline": true, // @fluent settings-defaults-code-outline
+  "outline_follow_editor": true, // @fluent settings-defaults-outline-follow-editor
+  "outline_show_brackets": false, // @fluent settings-defaults-outline-show-brackets
+  "outline_width": 240.0, // @fluent settings-defaults-outline-width
+  "highlight_line": true, // @fluent settings-defaults-highlight-line
+  "highlight_line_color": null, // @fluent settings-defaults-highlight-line-color
+  "word_wrap": "auto", // @fluent settings-defaults-word-wrap
+  "wrap_width": 0, // @fluent settings-defaults-wrap-width
+  "scroll_speed": 1.0, // @fluent settings-defaults-scroll-speed
 
-  // Invisible characters. These affect display only; file bytes stay unchanged.
-  "draw_white_space": "none", // none, selection, boundary, trailing, or all. Old tracking means selection.
-  "show_spaces": true, // Mark ordinary spaces as centered dots when the mode includes them
-  "show_tabs": true, // Mark tabs with arrows spanning their displayed width
-  "show_unicode_whitespace": true, // Mark NBSP, narrow NBSP and other Unicode spaces in the selected mode
-  "show_line_endings": false, // Show actual line separators independently of the whitespace mode
-  "line_ending_style": "symbol", // symbol: end-of-line arrow; name: LF, CRLF or CR
-  "show_control_characters": true, // Show C0/C1, zero-width space, BOM, soft hyphen and bidi format controls
-  "invisible_character_visibility": {}, // Individual overrides. For example: {"U+0020":true,"U+FEFF":false,"CRLF":true}
-  "control_character_style": "name", // name: NUL, ZWSP, RLO etc.; codepoint: U+0000 etc.
-  "whitespace_color": null, // null uses the theme. Accepts #RRGGBB or #RRGGBBAA
-  "trailing_whitespace_color": null, // null uses the theme accent for trailing spaces/tabs
-  "control_character_color": null, // null uses the theme accent for control labels
+  // @fluent settings-defaults-invisibles
+  "draw_white_space": "none", // @fluent settings-defaults-draw-white-space
+  "show_spaces": true, // @fluent settings-defaults-show-spaces
+  "show_tabs": true, // @fluent settings-defaults-show-tabs
+  "show_unicode_whitespace": true, // @fluent settings-defaults-show-unicode-whitespace
+  "show_line_endings": false, // @fluent settings-defaults-show-line-endings
+  "line_ending_style": "symbol", // @fluent settings-defaults-line-ending-style
+  "show_control_characters": true, // @fluent settings-defaults-show-control-characters
+  "invisible_character_visibility": {}, // @fluent settings-defaults-invisible-character-visibility
+  "control_character_style": "name", // @fluent settings-defaults-control-character-style
+  "whitespace_color": null, // @fluent settings-defaults-whitespace-color
+  "trailing_whitespace_color": null, // @fluent settings-defaults-trailing-whitespace-color
+  "control_character_color": null, // @fluent settings-defaults-control-character-color
 
-  // Indentation
-  "tab_size": 4, // Tab width in columns
-  "translate_tabs_to_spaces": false, // Insert spaces when indenting
-  "detect_indentation": true, // Detect the indentation already used by a file
-  "show_indent_guides": null, // true or false. null follows indent_guide_options
-  "indent_guide_options": ["draw_normal"], // Existing configs can use [] to hide the guides
-  "indent_guide_width": 1.0, // Positive line thickness in logical points
-  "indent_guide_color": null, // null uses the theme. Accepts the same hex formats as ruler_color
+  // @fluent settings-defaults-indentation
+  "tab_size": 4, // @fluent settings-defaults-tab-size
+  "translate_tabs_to_spaces": false, // @fluent settings-defaults-translate-tabs-to-spaces
+  "detect_indentation": true, // @fluent settings-defaults-detect-indentation
+  "show_indent_guides": null, // @fluent settings-defaults-show-indent-guides
+  "indent_guide_options": ["draw_normal"], // @fluent settings-defaults-indent-guide-options
+  "indent_guide_width": 1.0, // @fluent settings-defaults-indent-guide-width
+  "indent_guide_color": null, // @fluent settings-defaults-indent-guide-color
 
-  // Editing and saving
-  "auto_close_brackets": true, // Complete (), [] and {} in code; skip a matching closing bracket
-  "auto_close_quotes": true, // Complete language-appropriate quotes outside comments/strings
-  "auto_surround": true, // Wrap selected text in a typed bracket/quote, keeping the inner selection
-  "auto_delete_pairs": true, // Backspace between an empty code pair removes both characters
-  "auto_indent": true, // Continue indentation; expand empty bracket pairs and indent code blocks
-  "remove_bidi_controls_on_paste": true, // Remove invisible bidirectional formatting controls from pasted text
-  "hot_exit": true, // Save recovery drafts on quit and restore them on launch
-  "log_retention_days": 15, // Maximum diagnostic log age in days
-  "copy_with_empty_selection": true, // Let Copy and Cut act on whole lines when nothing is selected
-  "find_selected_text": true, // Start Find with the current selection
-  "trim_trailing_white_space_on_save": false, // Remove trailing whitespace on save
-  "ensure_newline_at_eof_on_save": false, // Add a final newline on save
-  "default_line_ending": "LF", // Line ending for new documents. LF, CRLF, or CR
-  "fallback_encoding": "UTF-8", // Encoding used when automatic detection needs a fallback
-  "background_load_budget_mib": 256, // Total source size for concurrent background loads in MiB
+  // @fluent settings-group-editing-and-saving
+  "auto_close_brackets": true, // @fluent settings-defaults-auto-close-brackets
+  "auto_close_quotes": true, // @fluent settings-defaults-auto-close-quotes
+  "auto_surround": true, // @fluent settings-defaults-auto-surround
+  "auto_delete_pairs": true, // @fluent settings-defaults-auto-delete-pairs
+  "auto_indent": true, // @fluent settings-defaults-auto-indent
+  "remove_bidi_controls_on_paste": true, // @fluent settings-defaults-remove-bidi-controls-on-paste
+  "hot_exit": true, // @fluent settings-defaults-hot-exit
+  "log_retention_days": 15, // @fluent settings-defaults-log-retention-days
+  "copy_with_empty_selection": true, // @fluent settings-defaults-copy-with-empty-selection
+  "find_selected_text": true, // @fluent settings-defaults-find-selected-text
+  "trim_trailing_white_space_on_save": false, // @fluent settings-defaults-trim-trailing-white-space-on-save
+  "ensure_newline_at_eof_on_save": false, // @fluent settings-defaults-ensure-newline-at-eof-on-save
+  "default_line_ending": "LF", // @fluent settings-defaults-default-line-ending
+  "fallback_encoding": "UTF-8", // @fluent settings-defaults-fallback-encoding
+  "background_load_budget_mib": 256, // @fluent settings-defaults-background-load-budget-mib
 
-  // Window defaults. Restored windows use their workspace geometry and sidebar state.
+  // @fluent settings-defaults-window
   "window_width": 1100.0,
   "window_height": 700.0,
   "side_bar_visible": true,
   "panel_visible": false,
 
-  // Compatibility keys. Retained when reading older files.
-  "font_face": "Menlo", // Font selection uses installed fonts or the AXTEXT_FONT environment variable
+  // @fluent settings-defaults-compatibility
+  "font_face": "Menlo", // @fluent settings-defaults-font-face
   "font_options": [],
-  "draw_whitespace_options": ["selection"], // Active whitespace setting is draw_white_space
+  "draw_whitespace_options": ["selection"], // @fluent settings-defaults-draw-whitespace-options
   "margin": 4,
   "word_wrap_at_preceding_space": false,
   "caret_style": "smooth",
@@ -100,7 +100,7 @@
   "gpu_window": false,
   "show_tab_close_buttons": true,
   "tab_overdraw": true,
-  "color_scheme": "Mariana", // Active palette setting is theme
+  "color_scheme": "Mariana", // @fluent settings-defaults-color-scheme
   "color_scheme_dark": "Mariana",
   "color_scheme_light": "Breakers"
 }

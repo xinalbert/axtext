@@ -406,7 +406,11 @@ impl App {
 
     pub fn apply_language(&mut self, language: crate::i18n::Language) {
         self.settings.interface_language = language;
+        let previous = self.locale;
         self.locale = language.resolve();
+        if self.locale != previous {
+            self.refresh_settings_defaults();
+        }
         self.status.clear();
         self.status_until = 0.0;
         self.refresh_side();

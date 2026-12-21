@@ -8,7 +8,7 @@ use crate::buffer::Buffer;
 use crate::cmd::{Cmd, PanelKind};
 use crate::file_io::{self, Encoding, FileStamp};
 use crate::i18n::Locale;
-use crate::prefs::{self, form, Settings, DEFAULT_PREFERENCES};
+use crate::prefs::{self, form, Settings};
 use crate::syntax::Lang;
 use egui::{Context, Id, RichText, Ui};
 use serde_json::{Map, Value};
@@ -77,30 +77,7 @@ impl App {
                 return;
             }
         };
-        let default_path = std::env::current_dir()
-            .ok()
-            .map(|dir| dir.join("data").join(DEFAULT_NAME))
-            .filter(|path| path.is_file())
-            .or_else(|| {
-                let path = std::env::current_exe()
-                    .ok()?
-                    .parent()?
-                    .join("data")
-                    .join(DEFAULT_NAME);
-                path.is_file().then_some(path)
-            });
-        let mut defaults = Tab::new(
-            default_path
-                .as_deref()
-                .and_then(|path| Buffer::open(path, &self.settings, Some(Encoding::Utf8)).ok())
-                .unwrap_or_else(|| {
-                    named_buffer(
-                        DEFAULT_PREFERENCES,
-                        PathBuf::from(DEFAULT_NAME),
-                        &self.settings,
-                    )
-                }),
-        );
+        let mut defaults = Tab::new(defaults_buffer(self.locale, &self.settings));
         defaults.locked = true;
         let ids = [defaults.id, user.id];
         self.settings_page = Some(SettingsPage {
@@ -357,6 +334,21 @@ impl App {
         }
     }
 
+    pub(super) fn refresh_settings_defaults(&mut self) {
+        let Some([defaults, _]) = self.settings_tab_ids() else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == defaults) else {
+            return;
+        };
+        let mut buffer = defaults_buffer(self.locale, &self.settings);
+        buffer.set_regions(tab.buf.regions().to_vec());
+        buffer.scroll_x = tab.buf.scroll_x;
+        buffer.scroll_y = tab.buf.scroll_y;
+        tab.replace_buffer(buffer, None);
+        self.layout_dirty = true;
+    }
+
     pub(super) fn refresh_settings_panel_preference(&mut self) {
         let visible = self.settings.panel_visible;
         if let Some((open, _)) = self.settings_page.as_mut().and_then(|page| page.previous_panel.as_mut()) {
@@ -377,10 +369,19 @@ impl App {
         let view = if page.json { "settings-view-form" } else { "settings-view-json" };
         let [save, toggle_view, about] =
             ["cmd-save", view, "native-about"].map(|key| locale.text(key));
-        let button = |label| egui::Button::new(label).wrap_mode(egui::TextWrapMode::Extend);
+        let button = |label| {
+            egui::Button::new(label)
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .corner_radius(6.0)
+        };
         let window_bottom = ui.clip_rect().bottom();
-        let panel = egui::Panel::top("axtext.settings.actions").show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+        let frame = egui::Frame::new()
+            .fill(self.pal.side_bar_bg)
+            .inner_margin(egui::Margin::symmetric(10, 7));
+        let panel = egui::Panel::top("axtext.settings.actions").frame(frame).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+            ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+            ui.spacing_mut().interact_size.y = 30.0;
             let mut action = None;
             ui.horizontal_wrapped(|ui| {
                 if !page.json {
@@ -405,17 +406,17 @@ impl App {
                         ui.add_space((width - actions_width).max(0.0));
                     }
                 }
-                if ui.add_enabled(editable, button(save.as_ref())).clicked() {
-                    action = Some(Action::Save);
+                if ui.add(button(about.as_ref()).frame_when_inactive(false)).clicked() {
+                    action = Some(Action::About);
                 }
-                if ui.add(button(toggle_view.as_ref())).clicked() {
+                if ui.add(button(toggle_view.as_ref()).frame_when_inactive(false)).clicked() {
                     action = Some(Action::ToggleView);
                 }
                 if page.json {
                     ui.checkbox(&mut page.show_minimap, locale.text("settings-minimap"));
                 }
-                if ui.add(button(about.as_ref())).clicked() {
-                    action = Some(Action::About);
+                if crate::view::dialog::primary(ui, self.pal, save.as_ref(), editable) {
+                    action = Some(Action::Save);
                 }
             });
             if let Some(message) = &page.feedback {
@@ -553,6 +554,14 @@ impl App {
 
 }
 
+fn defaults_buffer(locale: Locale, settings: &Settings) -> Buffer {
+    named_buffer(
+        &prefs::localized_defaults(locale),
+        PathBuf::from(DEFAULT_NAME),
+        settings,
+    )
+}
+
 fn named_buffer(text: &str, path: PathBuf, settings: &Settings) -> Buffer {
     let mut buffer = Buffer::from_text(text, settings);
     buffer.lang = Lang::from_path(&path.to_string_lossy());
@@ -648,20 +657,20 @@ mod tests {
                 let save = control_rect("cmd-save");
                 let about = control_rect("native-about");
                 if wrapped {
-                    assert!(search.bottom() < save.top(), "{locale:?}");
+                    assert!(search.bottom() < about.top(), "{locale:?}");
                     assert!(search.right() >= width - 12.0, "{locale:?}");
                 } else {
-                    assert!(search.right() < save.left(), "{locale:?}");
-                    assert!(search.intersects(save.expand(12.0)), "{locale:?}");
+                    assert!(search.right() < about.left(), "{locale:?}");
+                    assert!((search.center().y - save.center().y).abs() < 2.0, "{locale:?}");
                 }
-                assert!((width - 12.0..=width).contains(&about.right()), "{locale:?}");
+                assert!((width - 12.0..=width).contains(&save.right()), "{locale:?}");
                 output.drop_without_applying_deltas();
             }
         }
     }
 
     #[test]
-    fn form_search_and_checkbox_edit_the_same_draft_as_json() {
+    fn form_search_and_switch_edit_the_same_draft_as_json() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Preferences.json");
         let original = "{\n  \"show_line_numbers\": true, // keep\n  \"unknown\": 12,\n}";
@@ -709,9 +718,17 @@ mod tests {
         let output = pass(&mut app, vec![]);
         assert!(find(&output, "Line numbers").is_some());
         assert!(find(&output, "Font size").is_none());
-        let checkbox = find(&output, "Enabled").unwrap();
         output.drop_without_applying_deltas();
-        click(&mut app, checkbox);
+        app.apply_language(crate::i18n::Language::SimplifiedChinese);
+        let output = pass(&mut app, vec![]);
+        assert!(find(&output, "行号").is_some());
+        assert!(find(&output, "Line numbers").is_none());
+        let switch = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Circle(thumb) if thumb.radius == 6.0 => Some(thumb.center),
+            _ => None,
+        }).expect("line numbers switch");
+        output.drop_without_applying_deltas();
+        click(&mut app, switch);
         assert!(app.settings_dirty());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         app.settings_action(Action::ToggleView, &ctx);
@@ -745,22 +762,26 @@ mod tests {
                 },
             )
         };
-        let output = pass(&mut app, vec![]);
-        let change = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == "Change shortcut" => {
-                Some(text.visual_bounding_rect().center())
+        let click_label = |app: &mut App, label: &str| {
+            let output = pass(app, vec![]);
+            let position = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            }).unwrap_or_else(|| panic!("missing settings control {label}"));
+            output.drop_without_applying_deltas();
+            for pressed in [true, false] {
+                pass(app, vec![
+                    Event::PointerMoved(position),
+                    Event::PointerButton {
+                        pos: position, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                    },
+                ]).drop_without_applying_deltas();
             }
-            _ => None,
-        }).expect("first default shortcut has a Change shortcut button");
-        output.drop_without_applying_deltas();
-        for pressed in [true, false] {
-            pass(&mut app, vec![
-                Event::PointerMoved(change),
-                Event::PointerButton {
-                    pos: change, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
-                },
-            ]).drop_without_applying_deltas();
-        }
+        };
+        click_label(&mut app, "Shortcuts");
+        click_label(&mut app, "Change shortcut");
         assert!(app.settings_form_open());
         assert!(app.shortcut_capture_open());
         assert!(ctx.memory(|memory| memory.focused().is_none()));
@@ -949,6 +970,42 @@ mod tests {
             fs::read_to_string(path).unwrap(),
             r#" {"show_rulers": true}"#
         );
+    }
+
+    #[test]
+    fn switching_language_refreshes_default_comments_and_keeps_the_user_draft() {
+        use crate::i18n::Language;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Preferences.json");
+        let original = "{\n  // My ruler preference\n  \"show_rulers\": true\n}\n";
+        fs::write(&path, original).unwrap();
+        let ctx = Context::default();
+        let settings = Settings {
+            interface_language: Language::English,
+            ..Settings::default()
+        };
+        let mut app = App::new(settings, &[], None, None);
+        app.preferences_path = Some(path.clone());
+        app.run(Cmd::OpenSettings, &ctx);
+        app.settings_action(Action::ToggleView, &ctx);
+        let ids = app.settings_tab_ids().unwrap();
+        let index = app.user_settings_index().unwrap();
+        app.tabs[index].buf.insert(" ", 0.0);
+        let draft = form::source(&app.tabs[index].buf);
+        assert!(app.settings_dirty());
+        let default_text = |app: &App| {
+            let tab = app.tabs.iter().find(|tab| tab.id == ids[0]).unwrap();
+            assert!(tab.is_read_only());
+            form::source(&tab.buf)
+        };
+        assert!(default_text(&app).contains("Add only the keys you want to change"));
+        app.apply_language(Language::SimplifiedChinese);
+        assert_eq!(app.settings_tab_ids(), Some(ids));
+        assert!(default_text(&app).contains("仅将要修改的键加入"));
+        assert!(app.settings_dirty());
+        assert_eq!(form::source(&app.tabs[index].buf), draft);
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
     }
 
     #[test]

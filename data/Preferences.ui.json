@@ -1,118 +1,118 @@
 [
   {
-    "title": ["Shortcuts","快捷键"],
+    "title": "settings-group-interface",
     "settings": [
-      {"key":"key_bindings","title":["Editor shortcuts","编辑器快捷键"],"description":["Change a default shortcut or record one for another command. Save to apply.","可更改默认快捷键，也可为其他命令录入快捷键。保存后生效。"]}
+      {"key":"interface_language","title":"settings-field-interface-language"},
+      {"key":"font_size","title":"settings-field-font-size","description":"settings-field-font-size-description"},
+      {"key":"line_spacing","title":"settings-field-line-spacing"},
+      {"key":"line_padding_top","title":"settings-field-line-padding-top"},
+      {"key":"line_padding_bottom","title":"settings-field-line-padding-bottom"}
     ]
   },
   {
-    "title": ["External commands","外部命令"],
+    "title": "settings-group-theme",
     "settings": [
-      {"key":"external_commands","title":["External commands","外部命令"],"description":["Add commands in Compare JSON. Save, then select Run External Command in the command palette.","在「对照文本」中添加命令。保存后，在命令面板中选择「运行外部命令」。"]}
+      {"key":"theme","title":"settings-field-theme","enum":[{"value":"Default","label":"settings-theme-default"},{"value":"dark","label":"settings-theme-dark"},{"value":"light","label":"settings-theme-light"},{"value":"midnight","label":"settings-theme-midnight"},{"value":"forest","label":"settings-theme-forest"},{"value":"paper","label":"settings-theme-paper"}]},
+      {"key":"ui_colors","title":"settings-field-ui-colors","description":"settings-field-ui-colors-description"}
     ]
   },
   {
-    "title": ["Interface and text","界面与文字"],
+    "title": "settings-group-editor-display",
     "settings": [
-      {"key":"interface_language","title":["Interface language","界面语言"],"enum":["system","en-US","zh-CN"]},
-      {"key":"font_size","title":["Font size","字号"],"description":["Size of document text in logical points.","正文文字大小，单位为逻辑点。"]},
-      {"key":"line_spacing","title":["Line spacing","行间距"]},
-      {"key":"line_padding_top","title":["Top line padding","行顶部留白"]},
-      {"key":"line_padding_bottom","title":["Bottom line padding","行底部留白"]}
+      {"key":"show_line_numbers","title":"settings-field-show-line-numbers"},
+      {"key":"highlight_line","title":"settings-field-highlight-line"},
+      {"key":"highlight_line_color","title":"settings-field-highlight-line-color"},
+      {"key":"word_wrap","title":"settings-field-word-wrap","enum":[{"value":"auto","label":"settings-wrap-auto"},{"value":"off","label":"settings-wrap-off"}],"description":"settings-field-word-wrap-description"},
+      {"key":"wrap_width","title":"settings-field-wrap-width","description":"settings-field-wrap-width-description"},
+      {"key":"hide_minimap","title":"settings-field-hide-minimap"},
+      {"key":"code_outline","title":"settings-field-code-outline"},
+      {"key":"outline_follow_editor","title":"settings-field-outline-follow-editor"},
+      {"key":"outline_show_brackets","title":"settings-field-outline-show-brackets"},
+      {"key":"outline_width","title":"settings-field-outline-width"},
+      {"key":"scroll_speed","title":"settings-field-scroll-speed"}
     ]
   },
   {
-    "title": ["Theme and colors","主题与配色"],
+    "title": "settings-group-rulers-and-indentation",
     "settings": [
-      {"key":"theme","title":["Theme preset","主题预设"],"enum":["Default","dark","light","midnight","forest","paper"]},
-      {"key":"ui_colors","title":["Custom colors","自定义颜色"],"description":["Overrides apply across presets. Save to apply.","自定义颜色优先于预设。保存后生效。"]}
+      {"key":"show_rulers","title":"settings-field-show-rulers"},
+      {"key":"rulers","title":"settings-field-rulers","description":"settings-field-rulers-description"},
+      {"key":"ruler_width","title":"settings-field-ruler-width"},
+      {"key":"ruler_color","title":"settings-field-ruler-color"},
+      {"key":"draw_centered","title":"settings-field-draw-centered"},
+      {"key":"tab_size","title":"settings-field-tab-size"},
+      {"key":"translate_tabs_to_spaces","title":"settings-field-translate-tabs-to-spaces"},
+      {"key":"detect_indentation","title":"settings-field-detect-indentation"},
+      {"key":"show_indent_guides","title":"settings-field-show-indent-guides","enum":[{"value":null,"label":"settings-inherit"},{"value":true,"label":"settings-enabled"},{"value":false,"label":"settings-disabled"}]},
+      {"key":"indent_guide_options","title":"settings-field-indent-guide-options"},
+      {"key":"indent_guide_width","title":"settings-field-indent-guide-width"},
+      {"key":"indent_guide_color","title":"settings-field-indent-guide-color"}
     ]
   },
   {
-    "title": ["Editor display","编辑器显示"],
+    "title": "settings-group-invisibles",
     "settings": [
-      {"key":"show_line_numbers","title":["Line numbers","行号"]},
-      {"key":"highlight_line","title":["Highlight current line","高亮当前行"]},
-      {"key":"highlight_line_color","title":["Current line color","当前行颜色"]},
-      {"key":"word_wrap","title":["Word wrap","自动折行"],"enum":["auto","off"],"description":["Wrap long lines within the editor width.","长行在编辑器宽度内自动换行。"]},
-      {"key":"wrap_width","title":["Wrap column","折行列数"],"description":["Use 0 to wrap at the available editor width.","设为 0 时按编辑器可用宽度折行。"]},
-      {"key":"hide_minimap","title":["Hide right navigation","隐藏右侧导航"]},
-      {"key":"code_outline","title":["Show code outline","显示代码大纲"]},
-      {"key":"outline_follow_editor","title":["Follow editor in outline","大纲跟随编辑位置"]},
-      {"key":"outline_show_brackets","title":["Include bracket blocks","大纲包含括号块"]},
-      {"key":"outline_width","title":["Outline width","大纲宽度"]},
-      {"key":"scroll_speed","title":["Scroll speed","滚动速度"]}
+      {"key":"invisible_character_visibility","title":"settings-field-invisible-character-visibility","description":"settings-field-invisible-character-visibility-description"},
+      {"key":"draw_white_space","title":"settings-field-draw-white-space","enum":[{"value":"none","label":"whitespace-none"},{"value":"selection","label":"whitespace-selection"},{"value":"boundary","label":"whitespace-boundary"},{"value":"trailing","label":"whitespace-trailing"},{"value":"all","label":"whitespace-all"}]},
+      {"key":"show_spaces","title":"settings-field-show-spaces"},
+      {"key":"show_tabs","title":"settings-field-show-tabs"},
+      {"key":"show_unicode_whitespace","title":"settings-field-show-unicode-whitespace"},
+      {"key":"show_line_endings","title":"settings-field-show-line-endings"},
+      {"key":"line_ending_style","title":"settings-field-line-ending-style","enum":[{"value":"symbol","label":"settings-line-ending-symbol"},{"value":"name","label":"settings-style-name"}]},
+      {"key":"show_control_characters","title":"settings-field-show-control-characters"},
+      {"key":"control_character_style","title":"settings-field-control-character-style","enum":[{"value":"name","label":"settings-style-name"},{"value":"codepoint","label":"settings-control-codepoint"}]},
+      {"key":"whitespace_color","title":"settings-field-whitespace-color"},
+      {"key":"trailing_whitespace_color","title":"settings-field-trailing-whitespace-color"},
+      {"key":"control_character_color","title":"settings-field-control-character-color"}
     ]
   },
   {
-    "title": ["Rulers and indentation","标尺与缩进"],
+    "title": "settings-group-editing-and-saving",
     "settings": [
-      {"key":"show_rulers","title":["Column rulers","列标尺"]},
-      {"key":"rulers","title":["Ruler columns","标尺列数"],"description":["Columns to mark with a vertical line.","在指定列绘制竖线。"]},
-      {"key":"ruler_width","title":["Ruler stroke width","标尺线宽"]},
-      {"key":"ruler_color","title":["Ruler color","标尺颜色"]},
-      {"key":"draw_centered","title":["Center guide","居中参考线"]},
-      {"key":"tab_size","title":["Tab size","制表符宽度"]},
-      {"key":"translate_tabs_to_spaces","title":["Indent with spaces","用空格缩进"]},
-      {"key":"detect_indentation","title":["Detect indentation","检测已有缩进"]},
-      {"key":"show_indent_guides","title":["Indent guides","缩进参考线"],"enum":[null,true,false]},
-      {"key":"indent_guide_options","title":["Indent guide options","缩进参考线选项"]},
-      {"key":"indent_guide_width","title":["Indent guide width","缩进线宽"]},
-      {"key":"indent_guide_color","title":["Indent guide color","缩进线颜色"]}
+      {"key":"auto_close_brackets","title":"settings-field-auto-close-brackets"},
+      {"key":"auto_close_quotes","title":"settings-field-auto-close-quotes"},
+      {"key":"snippets","title":"settings-field-snippets","description":"settings-field-snippets-description"},
+      {"key":"auto_surround","title":"settings-field-auto-surround"},
+      {"key":"auto_delete_pairs","title":"settings-field-auto-delete-pairs"},
+      {"key":"auto_indent","title":"settings-field-auto-indent"},
+      {"key":"remove_bidi_controls_on_paste","title":"settings-field-remove-bidi-controls-on-paste","description":"settings-field-remove-bidi-controls-on-paste-description"},
+      {"key":"hot_exit","title":"settings-field-hot-exit","description":"settings-field-hot-exit-description"},
+      {"key":"log_retention_days","title":"settings-field-log-retention-days","description":"settings-field-log-retention-days-description"},
+      {"key":"copy_with_empty_selection","title":"settings-field-copy-with-empty-selection"},
+      {"key":"find_selected_text","title":"settings-field-find-selected-text"},
+      {"key":"trim_trailing_white_space_on_save","title":"settings-field-trim-trailing-white-space-on-save"},
+      {"key":"ensure_newline_at_eof_on_save","title":"settings-field-ensure-newline-at-eof-on-save"},
+      {"key":"default_line_ending","title":"settings-field-default-line-ending","enum":[{"value":"LF"},{"value":"CRLF"},{"value":"CR"}]},
+      {"key":"fallback_encoding","title":"settings-field-fallback-encoding","description":"settings-field-fallback-encoding-description"},
+      {"key":"background_load_budget_mib","title":"settings-field-background-load-budget-mib","description":"settings-field-background-load-budget-mib-description"}
     ]
   },
   {
-    "title": ["Invisible characters","隐藏字符"],
+    "title": "settings-group-window",
     "settings": [
-      {"key":"invisible_character_visibility","title":["Invisible characters shown by default","默认显示的隐藏字符"],"description":["A checked marker appears throughout the document. Toggle each independently or reset the list to follow the display modes.","勾选后在整篇正文中显示。可独立开关，也可重置清单以恢复按显示模式处理。"]},
-      {"key":"draw_white_space","title":["Show whitespace","显示空白字符"],"enum":["none","selection","boundary","trailing","all"]},
-      {"key":"show_spaces","title":["Show spaces","显示空格"]},
-      {"key":"show_tabs","title":["Show tabs","显示制表符"]},
-      {"key":"show_unicode_whitespace","title":["Show Unicode whitespace","显示 Unicode 空白"]},
-      {"key":"show_line_endings","title":["Show line endings","显示换行符"]},
-      {"key":"line_ending_style","title":["Line ending markers","换行标记"],"enum":["symbol","name"]},
-      {"key":"show_control_characters","title":["Show control characters","显示控制字符"]},
-      {"key":"control_character_style","title":["Control character labels","控制字符标签"],"enum":["name","codepoint"]},
-      {"key":"whitespace_color","title":["Whitespace color","空白字符颜色"]},
-      {"key":"trailing_whitespace_color","title":["Trailing whitespace color","尾部空白颜色"]},
-      {"key":"control_character_color","title":["Control character color","控制字符颜色"]}
+      {"key":"window_width","title":"settings-field-window-width"},
+      {"key":"window_height","title":"settings-field-window-height"},
+      {"key":"side_bar_visible","title":"settings-field-side-bar-visible"},
+      {"key":"panel_visible","title":"settings-field-panel-visible"}
     ]
   },
   {
-    "title": ["Editing and saving","编辑与保存"],
+    "title": "settings-group-git",
     "settings": [
-      {"key":"auto_close_brackets","title":["Auto-close brackets","自动闭合括号"]},
-      {"key":"auto_close_quotes","title":["Auto-close quotes","自动闭合引号"]},
-      {"key":"snippets","title":["Code snippets","代码片段"],"description":["Edit snippets by language in Compare JSON. Save to apply.","在「对照文本」中按语言配置片段。保存后生效。"]},
-      {"key":"auto_surround","title":["Surround selection","包裹选区"]},
-      {"key":"auto_delete_pairs","title":["Delete empty pairs","成对删除"]},
-      {"key":"auto_indent","title":["Auto-indent","自动缩进"]},
-      {"key":"remove_bidi_controls_on_paste","title":["Remove bidirectional controls on paste","粘贴时清理双向文本控制符"],"description":["Remove invisible directional formatting characters from pasted text.","从粘贴内容中移除不可见的文字方向控制符。"]},
-      {"key":"hot_exit","title":["Restore unsaved changes","恢复未保存的修改"],"description":["Keep recovery drafts for unsaved documents.","为未保存的文档保留恢复草稿。"]},
-      {"key":"log_retention_days","title":["Log retention (days)","日志保留天数"],"description":["Enter a positive whole number. Older events are cleared on restart. Size limits may remove events sooner.","请输入正整数。重启后清理过期日志，达到容量上限时可能提前清理。"]},
-      {"key":"copy_with_empty_selection","title":["Copy or cut whole lines when unselected","无选区时复制或剪切整行"]},
-      {"key":"find_selected_text","title":["Find selected text","查找时带入选中文本"]},
-      {"key":"trim_trailing_white_space_on_save","title":["Trim trailing whitespace on save","保存时去除尾部空白"]},
-      {"key":"ensure_newline_at_eof_on_save","title":["Add final newline on save","保存时补齐末尾换行"]},
-      {"key":"default_line_ending","title":["Default line ending","默认换行符"],"enum":["LF","CRLF","CR"]},
-      {"key":"fallback_encoding","title":["Fallback encoding","后备编码"],"description":["Used when the file encoding cannot be detected automatically.","无法自动识别文件编码时使用。"]},
-      {"key":"background_load_budget_mib","title":["Background file load budget (MiB)","后台文件加载预算（MiB）"],"description":["Combined file size for concurrent background loads. A file above the budget loads on its own.","同时后台加载的文件大小总量。超过预算的单个文件会单独加载。"]}
+      {"key":"git_enabled","title":"settings-field-git-enabled"},
+      {"key":"git_executable","title":"settings-field-git-executable","description":"settings-field-git-executable-description"}
     ]
   },
   {
-    "title": ["Window","窗口"],
+    "title": "settings-group-shortcuts",
     "settings": [
-      {"key":"window_width","title":["Window width","窗口宽度"]},
-      {"key":"window_height","title":["Window height","窗口高度"]},
-      {"key":"side_bar_visible","title":["Show sidebar","显示侧边栏"]},
-      {"key":"panel_visible","title":["Show bottom panel","显示底部面板"]}
+      {"key":"key_bindings","title":"settings-field-key-bindings","description":"settings-field-key-bindings-description"}
     ]
   },
   {
-    "title": ["Git","Git"],
+    "title": "settings-group-external-commands",
     "settings": [
-      {"key":"git_enabled","title":["Enable Git","启用 Git"]},
-      {"key":"git_executable","title":["Git executable","Git 可执行文件"],"description":["A command on PATH or an absolute executable path.","填写 PATH 中的命令或可执行文件的绝对路径。"]}
+      {"key":"external_commands","title":"settings-field-external-commands","description":"settings-field-external-commands-description"}
     ]
   }
 ]

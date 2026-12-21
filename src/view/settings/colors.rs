@@ -5,7 +5,7 @@ pub(super) fn show(ui: &mut Ui, locale: Locale, name: &str, value: &Value) -> Op
     let mut preset = Palette::preset(name);
     let mut values = value.as_object()?.clone();
     let mut changed = false;
-    for (key, en, zh, base) in preset.colors() {
+    for (key, label, base) in preset.colors() {
         ui.push_id(key, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let custom = values.get(key).and_then(Value::as_str);
@@ -25,11 +25,7 @@ pub(super) fn show(ui: &mut Ui, locale: Locale, name: &str, value: &Value) -> Op
                     values.insert(key.into(), Value::String(text));
                     changed = true;
                 }
-                ui.label(RichText::new(match locale {
-                    Locale::English => en,
-                    Locale::SimplifiedChinese => zh,
-                }))
-                .on_hover_text(key);
+                ui.label(RichText::new(locale.text(label))).on_hover_text(key);
                 if values.contains_key(key)
                     && ui.small_button(locale.text("settings-reset")).clicked()
                 {

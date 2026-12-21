@@ -18,6 +18,8 @@ description: Change or verify axtext visual behavior, including editor and panel
 - Use `add_input` in `src/view/settings.rs` for settings fields. A numeric
   `DragValue` switches from a button to a text field while editing, so the
   scoped style supplies both widget border strokes and the text focus stroke.
+  Verify settings categories in both sidebar and dropdown layouts. Keep the
+  selected category in the shared form state so resizing preserves it.
 - Center tab-bar icons in their full-height layout slots. A smaller control
   added to the horizontal layout can sit low beside a full-height tab. The
   [new-tab button](../../../src/view/widgets/tab_bar.rs) paints its icon and

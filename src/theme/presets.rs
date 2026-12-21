@@ -76,7 +76,7 @@ impl Palette {
 
     pub(crate) fn configured(settings: &crate::prefs::Settings) -> Self {
         let mut palette = Self::preset(&settings.theme);
-        for (key, _, _, color) in palette.colors() {
+        for (key, _, color) in palette.colors() {
             if let Some(value) = settings
                 .ui_colors
                 .get(key)
@@ -88,137 +88,117 @@ impl Palette {
         palette
     }
 
-    pub(crate) fn colors(
-        &mut self,
-    ) -> [(&'static str, &'static str, &'static str, &mut Color32); 37] {
+    pub(crate) fn colors(&mut self) -> [(&'static str, &'static str, &mut Color32); 37] {
         [
             (
                 "background",
-                "Editor background",
-                "编辑区背景",
+                "settings-color-background",
                 &mut self.background,
             ),
             (
                 "foreground",
-                "Editor text",
-                "编辑区文字",
+                "settings-color-foreground",
                 &mut self.foreground,
             ),
-            ("caret", "Caret and accent", "光标与强调色", &mut self.caret),
-            (
-                "gutter_bg",
-                "Gutter background",
-                "行号区背景",
-                &mut self.gutter_bg,
-            ),
-            ("gutter_fg", "Line numbers", "行号", &mut self.gutter_fg),
-            ("selection", "Selection", "选区", &mut self.selection),
+            ("caret", "settings-color-caret", &mut self.caret),
+            ("gutter_bg", "settings-color-gutter-bg", &mut self.gutter_bg),
+            ("gutter_fg", "settings-color-gutter-fg", &mut self.gutter_fg),
+            ("selection", "settings-color-selection", &mut self.selection),
             (
                 "selection_inactive",
-                "Inactive selection",
-                "非活动选区",
+                "settings-color-selection-inactive",
                 &mut self.selection_inactive,
             ),
             (
                 "selection_border",
-                "Selection border",
-                "选区边框",
+                "settings-color-selection-border",
                 &mut self.selection_border,
             ),
             (
                 "selection_match_border",
-                "Matching selections",
-                "相同文本边框",
+                "settings-color-selection-match-border",
                 &mut self.selection_match_border,
             ),
             (
                 "find_match",
-                "Search match",
-                "搜索匹配",
+                "settings-color-find-match",
                 &mut self.find_match,
             ),
             (
                 "find_staged",
-                "Current match",
-                "当前匹配",
+                "settings-color-find-staged",
                 &mut self.find_staged,
             ),
-            ("bracket", "Brackets", "括号", &mut self.bracket),
-            ("tab_bar_bg", "Tab bar", "标签栏背景", &mut self.tab_bar_bg),
+            ("bracket", "settings-color-bracket", &mut self.bracket),
+            (
+                "tab_bar_bg",
+                "settings-color-tab-bar-bg",
+                &mut self.tab_bar_bg,
+            ),
             (
                 "tab_active_bg",
-                "Active tab",
-                "活动标签背景",
+                "settings-color-tab-active-bg",
                 &mut self.tab_active_bg,
             ),
             (
                 "tab_fg_dim",
-                "Inactive tab text",
-                "非活动标签文字",
+                "settings-color-tab-fg-dim",
                 &mut self.tab_fg_dim,
             ),
-            ("tab_fg", "Interface text", "界面文字", &mut self.tab_fg),
+            ("tab_fg", "settings-color-tab-fg", &mut self.tab_fg),
             (
                 "side_bar_bg",
-                "Sidebar background",
-                "侧栏背景",
+                "settings-color-side-bar-bg",
                 &mut self.side_bar_bg,
             ),
             (
                 "side_bar_fg",
-                "Sidebar text",
-                "侧栏文字",
+                "settings-color-side-bar-fg",
                 &mut self.side_bar_fg,
             ),
-            (
-                "panel_bg",
-                "Panel background",
-                "面板背景",
-                &mut self.panel_bg,
-            ),
-            ("panel_fg", "Panel text", "面板文字", &mut self.panel_fg),
+            ("panel_bg", "settings-color-panel-bg", &mut self.panel_bg),
+            ("panel_fg", "settings-color-panel-fg", &mut self.panel_fg),
             (
                 "overlay_bg",
-                "Popup background",
-                "弹窗背景",
+                "settings-color-overlay-bg",
                 &mut self.overlay_bg,
             ),
-            ("overlay_fg", "Popup text", "弹窗文字", &mut self.overlay_fg),
             (
-                "widget_bg",
-                "Input background",
-                "输入框背景",
-                &mut self.widget_bg,
+                "overlay_fg",
+                "settings-color-overlay-fg",
+                &mut self.overlay_fg,
             ),
-            ("widget_fg", "Input text", "输入框文字", &mut self.widget_fg),
-            ("widget_button", "Button", "按钮", &mut self.widget_button),
+            ("widget_bg", "settings-color-widget-bg", &mut self.widget_bg),
+            ("widget_fg", "settings-color-widget-fg", &mut self.widget_fg),
+            (
+                "widget_button",
+                "settings-color-widget-button",
+                &mut self.widget_button,
+            ),
             (
                 "widget_button_hover",
-                "Hovered button",
-                "按钮悬停",
+                "settings-color-widget-button-hover",
                 &mut self.widget_button_hover,
             ),
             (
                 "widget_button_active",
-                "Pressed button",
-                "按钮按下",
+                "settings-color-widget-button-active",
                 &mut self.widget_button_active,
             ),
-            ("border", "Borders", "边框", &mut self.border),
-            ("text_dim", "Secondary text", "次要文字", &mut self.text_dim),
+            ("border", "settings-color-border", &mut self.border),
+            ("text_dim", "settings-color-text-dim", &mut self.text_dim),
             (
                 "minimap_viewport",
-                "Minimap viewport",
-                "缩略图视口",
+                "settings-color-minimap-viewport",
                 &mut self.minimap_viewport,
             ),
-            ("comment", "Comments", "注释", &mut self.comment),
-            ("keyword", "Keywords", "关键字", &mut self.keyword),
-            ("string", "Strings", "字符串", &mut self.string),
-            ("number", "Numbers", "数字", &mut self.number),
-            ("support", "Built-ins", "内置符号", &mut self.support),
-            ("entity", "Entities", "实体名称", &mut self.entity),
-            ("invalid", "Errors", "错误", &mut self.invalid),
+            ("comment", "settings-color-comment", &mut self.comment),
+            ("keyword", "settings-color-keyword", &mut self.keyword),
+            ("string", "settings-color-string", &mut self.string),
+            ("number", "settings-color-number", &mut self.number),
+            ("support", "settings-color-support", &mut self.support),
+            ("entity", "settings-color-entity", &mut self.entity),
+            ("invalid", "settings-color-invalid", &mut self.invalid),
         ]
     }
 }

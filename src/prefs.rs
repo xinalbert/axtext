@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+mod defaults;
 mod invisibles;
 pub(crate) mod key_bindings;
 pub(crate) mod external_commands;
@@ -18,11 +19,11 @@ pub(crate) use invisibles::{
     control_name, is_bidi_control, whitespace_kind, Invisible, InvisibleVisibility, WhitespaceKind,
 };
 
-pub(crate) const DEFAULT_PREFERENCES: &str = include_str!("../data/Preferences.default.jsonc");
+pub(crate) use defaults::localized as localized_defaults;
 const PREFERENCES_NAME: &str = "Preferences.json";
 
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(|| {
-    let defaults = serde_json_lenient(DEFAULT_PREFERENCES).expect("parse bundled preferences");
+    let defaults = serde_json_lenient(defaults::SOURCE).expect("parse bundled preferences");
     serde_json::from_value(defaults).expect("decode bundled preferences")
 });
 

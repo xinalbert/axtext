@@ -2,7 +2,7 @@
 
 use crate::buffer::{Buffer, Pt};
 use crate::file_io::Encoding;
-use crate::i18n::Locale;
+use crate::i18n::Language;
 use jsonc_parser::cst::{CstInputValue, CstLeafNode, CstNode, CstRootNode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -10,45 +10,53 @@ use std::io;
 use std::sync::LazyLock;
 
 #[derive(Deserialize)]
-pub(crate) struct Label(pub(crate) String, pub(crate) String);
-
-impl Label {
-    pub(crate) fn get(&self, locale: Locale) -> &str {
-        match locale {
-            Locale::English => &self.0,
-            Locale::SimplifiedChinese => &self.1,
-        }
-    }
-}
-
-#[derive(Deserialize)]
 pub(crate) struct Group {
-    pub(crate) title: Label,
+    pub(crate) title: String,
     pub(crate) settings: Vec<Rule>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct Rule {
     pub(crate) key: String,
-    pub(crate) title: Label,
-    pub(crate) description: Option<Label>,
+    pub(crate) title: String,
+    pub(crate) description: Option<String>,
     #[serde(default, rename = "enum")]
-    pub(crate) choices: Vec<Value>,
+    pub(crate) choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Choice {
+    pub(crate) value: Value,
+    pub(crate) label: Option<String>,
 }
 
 pub(crate) static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
     let mut groups: Vec<Group> =
         serde_json::from_str(include_str!("../../data/Preferences.ui.json"))
             .expect("read bundled settings UI rules");
-    let fallback = groups
-        .iter_mut()
-        .flat_map(|group| &mut group.settings)
-        .find(|rule| rule.key == "fallback_encoding")
-        .expect("fallback encoding setting");
-    fallback.choices = Encoding::ALL
-        .into_iter()
-        .map(|encoding| Value::from(encoding.label()))
-        .collect();
+    for rule in groups.iter_mut().flat_map(|group| &mut group.settings) {
+        match rule.key.as_str() {
+            "interface_language" => {
+                rule.choices = Language::CHOICES
+                    .iter()
+                    .map(|language| Choice {
+                        value: Value::from(language.tag()),
+                        label: Some(language.label().to_owned()),
+                    })
+                    .collect();
+            }
+            "fallback_encoding" => {
+                rule.choices = Encoding::ALL
+                    .into_iter()
+                    .map(|encoding| Choice {
+                        value: Value::from(encoding.label()),
+                        label: None,
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+    }
     groups
 });
 
@@ -97,7 +105,53 @@ pub(crate) fn update(
     time: f64,
 ) -> io::Result<()> {
     let before = source(buffer);
-    let root = CstRootNode::parse(&before, &Default::default()).map_err(io::Error::other)?;
+    let after = update_source(&before, key, edit, inherited)?;
+    super::validate_user_preferences(&after)?;
+    if after == before {
+        return Ok(());
+    }
+
+    // Keep the change inside the existing editor buffer and its undo history.
+    // A local replacement also keeps mixed line endings outside the edited span.
+    let prefix: usize = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum();
+    let suffix: usize = before[prefix..]
+        .chars()
+        .rev()
+        .zip(after[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum();
+    let point = |byte| {
+        let text: &str = &before[..byte];
+        let (line, tail) = text.as_bytes().iter().fold((0, 0), |(line, tail), byte| {
+            if *byte == b'\n' {
+                (line + 1, 0)
+            } else {
+                (line, tail + 1)
+            }
+        });
+        Pt::new(line, text[text.len() - tail..].chars().count())
+    };
+    let range = point(prefix)..point(before.len() - suffix);
+    buffer.replace_ranges([(range, &after[prefix..after.len() - suffix])], time);
+    Ok(())
+}
+
+fn update_source(
+    before: &str,
+    key: &str,
+    edit: Edit,
+    inherited: &Value,
+) -> io::Result<String> {
+    let (bom, before) = before
+        .strip_prefix('\u{feff}')
+        .map_or(("", before), |text| ("\u{feff}", text));
+    let root = CstRootNode::parse(before, &Default::default()).map_err(io::Error::other)?;
     let object = root
         .object_value()
         .ok_or_else(|| io::Error::other("expected an object"))?;
@@ -176,41 +230,7 @@ pub(crate) fn update(
             }
         }
     }
-    let after = root.to_string();
-    super::validate_user_preferences(&after)?;
-    if after == before {
-        return Ok(());
-    }
-
-    // Keep the change inside the existing editor buffer and its undo history.
-    // A local replacement also keeps mixed line endings outside the edited span.
-    let prefix: usize = before
-        .chars()
-        .zip(after.chars())
-        .take_while(|(a, b)| a == b)
-        .map(|(ch, _)| ch.len_utf8())
-        .sum();
-    let suffix: usize = before[prefix..]
-        .chars()
-        .rev()
-        .zip(after[prefix..].chars().rev())
-        .take_while(|(a, b)| a == b)
-        .map(|(ch, _)| ch.len_utf8())
-        .sum();
-    let point = |byte| {
-        let text: &str = &before[..byte];
-        let (line, tail) = text.as_bytes().iter().fold((0, 0), |(line, tail), byte| {
-            if *byte == b'\n' {
-                (line + 1, 0)
-            } else {
-                (line, tail + 1)
-            }
-        });
-        Pt::new(line, text[text.len() - tail..].chars().count())
-    };
-    let range = point(prefix)..point(before.len() - suffix);
-    buffer.replace_ranges([(range, &after[prefix..after.len() - suffix])], time);
-    Ok(())
+    Ok(format!("{bom}{root}"))
 }
 
 #[cfg(test)]
@@ -230,17 +250,24 @@ mod tests {
                 .unwrap_or_else(|| panic!("unknown setting {}", rule.key));
             if !rule.choices.is_empty() {
                 assert!(
-                    rule.choices.contains(default),
+                    rule.choices.iter().any(|choice| &choice.value == default),
                     "missing default for {}",
                     rule.key
                 );
             }
             if rule.key == "fallback_encoding" {
                 let choices = Encoding::ALL.map(|encoding| json!(encoding.label()));
-                assert_eq!(rule.choices, choices);
+                assert!(rule.choices.iter().map(|choice| &choice.value).eq(&choices));
+            }
+            if rule.key == "interface_language" {
+                assert_eq!(rule.choices.len(), Language::CHOICES.len());
+                for (choice, language) in rule.choices.iter().zip(Language::CHOICES) {
+                    assert_eq!(choice.value, json!(language));
+                    assert_eq!(choice.label.as_deref(), Some(language.label()));
+                }
             }
             for choice in &rule.choices {
-                let user = json!({ &rule.key: choice });
+                let user = json!({ &rule.key: choice.value });
                 super::super::validate_user_preferences(&user.to_string()).unwrap();
             }
         }

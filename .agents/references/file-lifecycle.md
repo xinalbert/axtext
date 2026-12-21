@@ -16,6 +16,8 @@
   valid disk settings so unrelated window state survives. Refresh a clean settings
   tab when the file changes, and keep a dirty draft's original file stamp for
   conflict detection. See the [workspace tests](../../src/ui/workspace/tests.rs).
+- Refresh translated default preference comments in the read-only Settings
+  buffer.
 
 ## A pending reload can undo a Save As
 

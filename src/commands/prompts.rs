@@ -204,8 +204,8 @@ impl App {
                 cmd: Cmd::SetWhitespace(mode),
             }).collect(),
             OverlayMode::Language => crate::i18n::Language::CHOICES
-                .into_iter()
-                .map(|language| Item {
+                .iter()
+                .map(|&language| Item {
                     label: self.locale.text(language.label()).into_owned(),
                     detail: if self.settings.interface_language == language {
                         self.locale.text("language-current").into_owned()

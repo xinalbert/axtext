@@ -51,8 +51,9 @@ See the [macOS packaging and version guide](packaging/macos/README.md).
 
 Open **axtext → Settings…** on macOS or **File → Settings…** on Windows and
 Linux. Settings opens at the end of the document tabs. Switch tabs to resume
-editing and return to the same settings draft. Browse categories or search by
-label or JSON key. **Reset** removes a
+editing and return to the same settings draft. Browse the category list (a
+dropdown in narrow windows) or search across categories by label or JSON key.
+Hover a setting's label to see its JSON key. **Reset** removes a
 user override and displays the inherited value. **Compare JSON** shows the
 read-only defaults beside the editable user draft. Paste JSON or JSONC into
 the user pane or copy it out directly. Both views share the same draft.
@@ -62,11 +63,14 @@ preferences file by another editor. If the file contains invalid JSON or
 invalid values, axtext keeps the last valid settings. Window dimensions set
 the initial size when no saved geometry exists. Log cleanup runs at startup.
 Closing the tab prompts to save or discard unsaved changes. The **Minimap** checkbox
-controls both JSON panes. The [commented defaults](data/Preferences.default.jsonc)
-list all keys. The [form rules](data/Preferences.ui.json) define category order,
-English and Chinese labels, optional descriptions and dropdown choices.
-Other controls follow the default JSON value type. Unlisted keys can be edited
-in the JSON view.
+controls both JSON panes. The read-only defaults pane shows the bundled
+[preference values](data/Preferences.default.jsonc) with Fluent comments in the
+current interface language. The user pane shows the original `Preferences.json`
+text. The [form rules](data/Preferences.ui.json) define category order,
+preference keys, dropdown values and Fluent message IDs. The form displays and
+searches translated category names, field names and descriptions. Searches also
+match preference keys. Other controls follow the default JSON value type.
+Unlisted keys can be edited in the JSON view.
 
 | Platform | User preferences file |
 | --- | --- |
@@ -496,6 +500,16 @@ The application's messages live in [en-US.ftl](locales/en-US.ftl) and
 [zh-CN.ftl](locales/zh-CN.ftl). Windows, Linux, and macOS use the same message
 IDs for axtext's menus. Document encoding, fonts, and input methods continue to
 use their own settings.
+
+To add a bundled language, add `locales/<tag>.ftl` and register its preference
+tag and display message ID in [`src/i18n.rs`](src/i18n.rs). Add the display name
+to `en-US.ftl` and `zh-CN.ftl`. The settings dropdown, command palette and system
+locale matching use the same registry. For new settings fields, use the same
+message IDs in the form rules and the Fluent resources, and keep values saved
+in `Preferences.json` independent of locale.
+In `Preferences.default.jsonc`, mark a translatable comment with
+`// @fluent <message-id>` and put its text in the Fluent resources. The parser
+uses the JSON values and the read-only pane resolves the comment IDs.
 
 In **Theme and colors**, choose the original dark (Default or dark) or light theme,
 midnight, forest or paper. Click a swatch or enter a hex color. Individual
