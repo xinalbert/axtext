@@ -48,7 +48,9 @@ mod tests {
             assert!(!rendered.contains("// settings-defaults-"));
             assert!(rendered.contains(r#"{"F8":"cmd-sort-lines"}"#));
         }
-        assert!(localized(Locale::English).contains("// Column rulers\n"));
+        assert!(localized(Locale::English)
+            .lines()
+            .any(|line| line.trim_start() == "// Column rulers"));
         assert!(localized(Locale::SimplifiedChinese).contains("仅将要修改的键加入"));
     }
 }

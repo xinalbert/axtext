@@ -75,3 +75,8 @@ in `Preferences.json` independent of locale.
 In `Preferences.default.jsonc`, mark a translatable comment with
 `// @fluent <message-id>` and put its text in the Fluent resources. The parser
 uses the JSON values and the read-only pane resolves the comment IDs.
+
+The defaults localizer preserves line endings from the checkout. A CRLF
+checkout reproduced the Windows failure when the comment assertion expected
+LF. The [localization test](../src/prefs/defaults.rs) checks comment text with
+`str::lines()` and passes with either checkout format.
