@@ -518,10 +518,14 @@ may remain in browser history. Review and publish the issue on GitHub.
 
 ## Keyboard shortcuts
 
-On macOS, the system menu bar contains File, Edit, and View. The window buttons
-sit beside the tabs. On Windows, the menus share the title bar with the window
-buttons and fold into **Menu** in narrow windows. On Linux, the menus sit above
-the tabs inside the window.
+The menus are **File**, **Edit**, **Search**, **View**, **Text**, **Window**, and
+**Help**. **View** puts **Word Wrap** and **Column Rulers** at the top level and
+groups related controls under **Panels**, **Text Markers**, and **Font Size**.
+A checkmark shows when a toggle is on.
+
+On macOS, axtext uses the system menu bar and the window buttons sit beside
+the tabs. On Windows, the menus share the title bar with the window buttons and
+fold into **Menu** in narrow windows. On Linux, the menus sit above the tabs.
 
 | Keys | Action |
 | --- | --- |

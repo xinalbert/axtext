@@ -48,7 +48,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu"] }
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSEvent", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSCell", "NSEvent", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSAttributedString", "NSObject", "NSString", "NSURL", "std"] }
 winit = { version = "0.30.13", default-features = false }
 

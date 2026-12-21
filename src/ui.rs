@@ -199,7 +199,7 @@ pub struct App {
     #[cfg(target_os = "macos")]
     native_commands: Vec<Cmd>,
     #[cfg(target_os = "macos")]
-    native_field_focused: bool,
+    pub(crate) native_field_focused: bool,
     #[cfg(target_os = "macos")]
     pub traffic_lights_width: f32,
 }
@@ -554,7 +554,7 @@ impl App {
 
 #[cfg(target_os = "macos")]
 impl App {
-    fn menu_commands_active(&self) -> bool {
+    pub(crate) fn menu_commands_active(&self) -> bool {
         self.shot.is_none() && !self.exit_approved && !self.suspended
             && !self.file_modal_visible() && !self.settings_prompt_open() && !self.shortcut_capture_open()
     }

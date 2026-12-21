@@ -25,7 +25,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, ctx: &Context) {
         }))
         .show(ui, |ui| {
             let height = HEIGHT - RESIZE_EDGE;
-            let compact = ui.available_width() < 370.0;
+            let compact = ui.available_width() < 540.0;
             let (_, close) = Sides::new().height(height).shrink_left().show(
                 ui,
                 |ui| {

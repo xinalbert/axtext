@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_right_click_and_edit_menu_use_the_selected_path() {
+    fn sidebar_right_click_and_file_menu_use_the_selected_path() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let first = root.join("a.txt");
@@ -618,12 +618,12 @@ mod tests {
         paint(&mut app, &ctx, vec![button(false)]).drop_without_applying_deltas();
         assert_eq!(app.file_action_target().unwrap().path, second);
         assert_eq!(app.buf().unwrap().path.as_ref(), Some(&first));
-        assert!(crate::menu::GROUPS
+        let (_, entries) = crate::menu::GROUPS
             .iter()
-            .find(|(id, _)| *id == "menu-edit")
-            .unwrap()
-            .1
-            .contains(&Cmd::FileAction(FileAction::CopyRelativePath)));
+            .find(|(id, _)| *id == "menu-file")
+            .unwrap();
+        assert!(crate::menu::commands(entries)
+            .any(|cmd| *cmd == Cmd::FileAction(FileAction::CopyRelativePath)));
         let output = ctx.run_ui(RawInput::default(), |_| {
             app.run(Cmd::FileAction(FileAction::CopyRelativePath), &ctx);
         });

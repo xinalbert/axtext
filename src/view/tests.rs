@@ -5,6 +5,53 @@ use crate::theme;
 use crate::ui::{App, Tab};
 use egui::{Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportCommand, ViewportId};
 
+#[test]
+fn word_wrap_menu_mark_follows_the_setting_after_clicking() {
+    let ctx = egui::Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        word_wrap: "off".into(),
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let frame = |app: &mut App, events, suffix: &str| {
+        let output = ctx.run_ui(
+            RawInput { events, ..RawInput::default() },
+            |ui| { super::menu_items(app, ui, &ctx, false); },
+        );
+        let item = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text().ends_with(suffix) => Some((
+                text.galley.text().to_string(),
+                text.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        item
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let click = |app: &mut App, pos| {
+        frame(app, vec![Event::PointerMoved(pos), button(pos, true)], "");
+        frame(app, vec![button(pos, false)], "");
+    };
+
+    let (_, view) = frame(&mut app, vec![], "View").unwrap();
+    click(&mut app, view);
+    let (label, word_wrap) = frame(&mut app, vec![], "Word Wrap").unwrap();
+    assert!(!label.starts_with('✓'));
+    click(&mut app, word_wrap);
+    assert!(app.settings.wrap_enabled());
+    assert!(frame(&mut app, vec![], "Word Wrap").is_none());
+    click(&mut app, view);
+    let (label, _) = frame(&mut app, vec![], "Word Wrap").unwrap();
+    assert!(label.starts_with('✓'));
+}
+
 struct TabFrame {
     window_drag: bool,
     rects: std::collections::HashMap<u64, Rect>,

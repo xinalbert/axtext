@@ -157,6 +157,12 @@
    "source": "src/menu/macos.rs, src/view.rs and src/view/title_bar.rs"
   },
   {
+   "name": "menu groups and toggles",
+   "group": "layout",
+   "value": {"groups": ["File", "Edit", "Search", "View", "Text", "Window", "Help"], "toggle_state": "checkmark based on the active window"},
+   "source": "src/menu.rs, src/menu/macos.rs and src/view.rs"
+  },
+  {
    "name": "macOS window controls",
    "group": "layout",
    "value": "AppKit buttons centered in the tab bar of each editor window with a measured leading inset, removed in fullscreen",

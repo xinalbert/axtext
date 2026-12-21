@@ -660,27 +660,20 @@ impl eframe::App for Workspace {
             );
         }
         #[cfg(target_os = "macos")]
-        {
-            let focused = self.focused;
-            let status = self.with_editor(focused, |editor| {
-                (
-                    editor.locale,
-                    editor.menu_commands_active(),
-                    editor.tabs.get(editor.cur).is_some_and(Tab::is_read_only),
-                    !editor.tabs.is_empty(),
-                    editor.comparison_active(),
-                    (editor.table_preview_active(), editor.can_toggle_table_preview()),
-                    editor.native_field_focused,
-                    editor.settings_active(),
-                    editor.file_action_mask(),
-                )
-            });
-            if let (Some(menu), Some((locale, active, read_only, has_document, comparison, table_preview, field, settings, file_actions))) = (&self.menu, status) {
-                if locale != self.menu_locale {
-                    menu.localize(locale);
-                    self.menu_locale = locale;
+        if let Some(menu) = &self.menu {
+            let child = self.children.iter().find(|child| child.id == self.focused);
+            let child = child.map(|child| child.editor.lock().unwrap());
+            let editor = if self.root_open && self.focused == self.root_id {
+                Some(&self.root)
+            } else {
+                child.as_deref()
+            };
+            if let Some(editor) = editor {
+                if editor.locale != self.menu_locale {
+                    menu.localize(editor.locale);
+                    self.menu_locale = editor.locale;
                 }
-                menu.update(active, read_only, has_document, comparison, table_preview, field, settings, file_actions);
+                menu.update(editor);
             }
         }
     }

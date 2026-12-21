@@ -45,3 +45,8 @@ the arrow keys. The floating area can retain the height of the short list and
 clip the selected row. Keep the scroll area's minimum scrolled height aligned
 with the height used for keyboard navigation, and verify that the highlight is
 within the clip rectangle in the [component test](../../../src/ui/component_tests.rs).
+
+For menu toggles, keep labels and state shared in `src/menu.rs`. The AppKit
+checkmark uses `NSMenuItem::setState`, which needs the `objc2-app-kit` `NSCell`
+feature. Verify that the native menu reads the focused editor's state and that
+clicking the in-window item updates its checkmark.

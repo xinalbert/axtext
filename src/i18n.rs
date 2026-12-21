@@ -144,11 +144,18 @@ mod tests {
 
     #[test]
     fn native_and_window_menu_ids_exist_in_both_languages() {
-        for (id, commands) in crate::menu::GROUPS {
+        use crate::menu::{commands, label, Entry, GROUPS};
+
+        for (id, entries) in GROUPS {
             for locale in [Locale::English, Locale::SimplifiedChinese] {
                 assert!(locale.lookup(id, None).is_some(), "{id} in {locale:?}");
-                for cmd in *commands {
-                    let (id, _) = cmd.describe();
+                for entry in *entries {
+                    if let Entry::Submenu(id, _) = entry {
+                        assert!(locale.lookup(id, None).is_some(), "{id} in {locale:?}");
+                    }
+                }
+                for cmd in commands(entries) {
+                    let id = label(cmd);
                     assert!(locale.lookup(id, None).is_some(), "{id} in {locale:?}");
                 }
             }

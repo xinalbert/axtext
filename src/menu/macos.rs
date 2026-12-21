@@ -1,14 +1,15 @@
 //! AppKit menu actions are queued for the editor's event loop.
 
-use super::GROUPS;
+use super::{check_label, commands, is_checked, label, Entry, GROUPS};
 use crate::cmd::Cmd;
 use crate::i18n::Locale;
+use crate::ui::{App, Tab};
 use egui::{Event, Key, Modifiers};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags as Flags, NSMenu, NSMenuItem, NSMenuItemValidation,
-    NSPasteboard, NSPasteboardTypeString,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags as Flags,
+    NSMenu, NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardTypeString,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 use std::cell::{Cell, RefCell};
@@ -16,6 +17,7 @@ use std::cell::{Cell, RefCell};
 struct MenuState {
     ctx: egui::Context,
     commands: Vec<Cmd>,
+    checked: RefCell<Vec<Option<bool>>>,
     pending: RefCell<Vec<usize>>,
     active: Cell<bool>,
     read_only: Cell<bool>,
@@ -81,7 +83,12 @@ define_class!(
     unsafe impl NSMenuItemValidation for MenuTarget {
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
-            self.ivars().allows(item.tag() as usize)
+            let state = self.ivars();
+            let index = item.tag() as usize;
+            if let Some(Some(checked)) = state.checked.borrow().get(index).copied() {
+                item.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
+            }
+            state.allows(index)
         }
     }
 );
@@ -105,13 +112,14 @@ impl NativeMenu {
 
         let commands: Vec<_> = GROUPS
             .iter()
-            .flat_map(|(_, commands)| commands.iter().cloned())
+            .flat_map(|(_, entries)| commands(entries).cloned())
             .collect();
         let quit_index = commands.iter().position(|cmd| matches!(cmd, Cmd::Quit))?;
         let about_index = commands.iter().position(|cmd| matches!(cmd, Cmd::About))?;
         let target = MenuTarget::alloc(mtm).set_ivars(MenuState {
             ctx: ctx.clone(),
             commands,
+            checked: RefCell::default(),
             pending: RefCell::default(),
             active: Cell::new(true),
             read_only: Cell::new(false),
@@ -148,39 +156,49 @@ impl NativeMenu {
         }
         bind(&quit, &target, quit_index);
 
-        let mut index = 0;
-        for &(id, commands) in GROUPS {
-            let title = NSString::from_str(&locale.text(id));
-            let menu = NSMenu::initWithTitle(mtm.alloc(), &title);
-            let heading = NSMenuItem::new(mtm);
-            heading.setTitle(&title);
-            for cmd in commands {
-                if matches!(cmd, Cmd::FileAction(crate::ui::file_actions::FileAction::Open)) {
-                    menu.addItem(&NSMenuItem::separatorItem(mtm));
-                }
-                if !matches!(cmd, Cmd::Quit) {
-                    let (key, flags) = key_equivalent(cmd);
-                    // SAFETY: The menu item's action takes one NSMenuItem argument.
-                    let item = unsafe {
-                        NSMenuItem::initWithTitle_action_keyEquivalent(
-                            mtm.alloc(),
-                            &NSString::from_str(&locale.text(cmd.describe().0)),
-                            Some(sel!(axtextPerformMenuCommand:)),
-                            &NSString::from_str(key),
-                        )
-                    };
-                    item.setKeyEquivalentModifierMask(flags);
-                    bind(&item, &target, index);
-                    if matches!(cmd, Cmd::OpenSettings) {
-                        app_menu.insertItem_atIndex(&item, 1);
-                    } else {
-                        menu.addItem(&item);
+        let make_command = |cmd: &Cmd| {
+            let index = target.ivars().commands.iter().position(|entry| entry == cmd).unwrap();
+            let (key, flags) = key_equivalent(cmd);
+            // SAFETY: The menu item's action takes one NSMenuItem argument.
+            let item = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    mtm.alloc(),
+                    &NSString::from_str(&locale.text(label(cmd))),
+                    Some(sel!(axtextPerformMenuCommand:)),
+                    &NSString::from_str(key),
+                )
+            };
+            item.setKeyEquivalentModifierMask(flags);
+            bind(&item, &target, index);
+            item
+        };
+        for &(id, entries) in GROUPS {
+            let (heading, menu) = submenu(mtm, locale, id);
+            for entry in entries {
+                match entry {
+                    Entry::Command(Cmd::Quit) => {}
+                    Entry::Command(cmd) => {
+                        let item = make_command(cmd);
+                        if matches!(cmd, Cmd::OpenSettings) {
+                            app_menu.insertItem_atIndex(&item, 1);
+                        } else {
+                            menu.addItem(&item);
+                        }
+                        labels.push((item, label(cmd)));
                     }
-                    labels.push((item, cmd.describe().0));
+                    Entry::Separator => menu.addItem(&NSMenuItem::separatorItem(mtm)),
+                    Entry::Submenu(id, commands) => {
+                        let (item, children) = submenu(mtm, locale, id);
+                        for cmd in *commands {
+                            let child = make_command(cmd);
+                            children.addItem(&child);
+                            labels.push((child, label(cmd)));
+                        }
+                        menu.addItem(&item);
+                        labels.push((item, *id));
+                    }
                 }
-                index += 1;
             }
-            heading.setSubmenu(Some(&menu));
             menubar.addItem(&heading);
             labels.push((heading, id));
         }
@@ -220,18 +238,33 @@ impl NativeMenu {
         pending.drain(..edits);
     }
 
-    pub(crate) fn update(&self, active: bool, read_only: bool, has_document: bool, comparison_active: bool, table_preview: (bool, bool), text_field_focused: bool, settings_open: bool, file_actions: u16) {
+    pub(crate) fn update(&self, editor: &App) {
         let state = self.target.ivars();
-        state.active.set(active);
-        state.read_only.set(read_only);
-        state.has_document.set(has_document);
-        state.comparison_active.set(comparison_active);
-        state.table_preview_active.set(table_preview.0);
-        state.can_toggle_table_preview.set(table_preview.1);
-        state.text_field_focused.set(text_field_focused);
-        state.settings_open.set(settings_open);
-        state.file_actions.set(file_actions);
+        state.active.set(editor.menu_commands_active());
+        state.read_only.set(editor.tabs.get(editor.cur).is_some_and(Tab::is_read_only));
+        state.has_document.set(!editor.tabs.is_empty());
+        state.comparison_active.set(editor.comparison_active());
+        state.table_preview_active.set(editor.table_preview_active());
+        state.can_toggle_table_preview.set(editor.can_toggle_table_preview());
+        state.text_field_focused.set(editor.native_field_focused);
+        state.settings_open.set(editor.settings_active());
+        state.file_actions.set(editor.file_action_mask());
+
+        let mut checked = state.checked.borrow_mut();
+        checked.clear();
+        checked.extend(state.commands.iter().map(|cmd| {
+            check_label(cmd).map(|_| is_checked(editor, cmd))
+        }));
     }
+}
+
+fn submenu(mtm: MainThreadMarker, locale: Locale, id: &'static str) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
+    let title = NSString::from_str(&locale.text(id));
+    let menu = NSMenu::initWithTitle(mtm.alloc(), &title);
+    let heading = NSMenuItem::new(mtm);
+    heading.setTitle(&title);
+    heading.setSubmenu(Some(&menu));
+    (heading, menu)
 }
 
 fn bind(item: &NSMenuItem, target: &MenuTarget, index: usize) {
@@ -334,6 +367,7 @@ mod tests {
                 Cmd::CloseWindow,
             ],
             pending: RefCell::default(),
+            checked: RefCell::default(),
             active: Cell::new(true),
             read_only: Cell::new(false),
             has_document: Cell::new(false),

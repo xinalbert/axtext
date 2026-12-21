@@ -662,8 +662,8 @@ fn closing_the_last_file_leaves_an_empty_window_that_can_create_open_and_configu
     assert!(!app.reg.text.is_positive());
     assert!(view::caret_rect(&app).is_none());
     assert!(!app.editor_has_input(&ctx));
-    for (_, commands) in crate::menu::GROUPS {
-        for cmd in commands.iter().filter(|cmd| cmd.requires_document()) {
+    for (_, entries) in crate::menu::GROUPS {
+        for cmd in crate::menu::commands(entries).filter(|cmd| cmd.requires_document()) {
             app.run(cmd.clone(), &ctx);
         }
     }
