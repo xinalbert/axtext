@@ -173,9 +173,67 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  build-rocky-rpm:
+    name: Build and test RPM (Rocky Linux 9 x86_64)
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ROCKY_IMAGE: quay.io/rockylinux/rockylinux:9
+      RUSTUP_TOOLCHAIN: 1.95.0
+      RPM_ASSET: axtext-${{ github.ref_name }}-rocky9-x86_64.rpm
+    steps:
+      - name: Check out verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+
+      - name: Build RPM on Rocky Linux
+        shell: bash
+        run: |
+          mkdir -p dist
+          docker run --rm \
+            --mount "type=bind,src=$PWD,dst=/source,readonly" \
+            --mount "type=bind,src=$PWD/dist,dst=/dist" \
+            --env RELEASE_TAG --env RUSTUP_TOOLCHAIN --env RPM_ASSET \
+            --env CARGO_TARGET_DIR=/build/target \
+            "$ROCKY_IMAGE" bash -euc '
+              dnf install -y gcc git-core pkgconf-pkg-config fontconfig-devel wayland-devel \
+                libxkbcommon-devel python3 redhat-rpm-config rpm-build
+              curl --fail --show-error --silent --retry 3 https://sh.rustup.rs -o /root/rustup-init.sh
+              sh /root/rustup-init.sh -y --profile minimal --default-toolchain "$RUSTUP_TOOLCHAIN"
+              export PATH="/root/.cargo/bin:$PATH"
+              bash /source/packaging/linux/build-rpm.sh "$RELEASE_TAG" "/dist/$RPM_ASSET"
+            '
+
+      - name: Install and launch RPM on clean Rocky Linux
+        shell: bash
+        run: |
+          docker run --rm \
+            --mount "type=bind,src=$PWD/dist,dst=/dist,readonly" \
+            --env RPM_ASSET "$ROCKY_IMAGE" bash -euc '
+              dnf install -y "/dist/$RPM_ASSET" xorg-x11-server-Xvfb xorg-x11-xauth dejavu-sans-mono-fonts
+              axtext --version
+              test -s /usr/share/axtext/grammars/rust/package.json
+              test -s /usr/share/axtext/fonts/NotoSansSymbols2-Regular.ttf
+              cd /tmp
+              timeout 120s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 axtext --screenshot axtext.png
+              test -s axtext.png
+            '
+
+      - name: Upload Rocky Linux RPM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-rocky9-x86_64
+          path: dist/${{ env.RPM_ASSET }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
   publish:
     name: Publish GitHub Release
-    needs: [verify, build]
+    needs: [verify, build, build-rocky-rpm]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -188,14 +246,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Download release archives
+      - name: Download release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: dist
           merge-multiple: true
 
-      - name: Verify archives and publish
+      - name: Verify release assets and publish
         shell: bash
         working-directory: dist
         env:
@@ -207,10 +265,11 @@ jobs:
             "$prefix-linux-x86_64.tar.gz" "$prefix-linux-arm64.tar.gz"
             "$prefix-macos-x86_64.zip" "$prefix-macos-arm64.zip"
             "$prefix-windows-x86_64.zip" "$prefix-windows-arm64.zip"
+            "$prefix-rocky9-x86_64.rpm"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
-              echo "Missing or empty release archive: $asset" >&2
+              echo "Missing or empty release asset: $asset" >&2
               exit 1
             fi
           done

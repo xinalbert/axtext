@@ -54,8 +54,10 @@ with CI for x86_64 and ARM64 on Windows, macOS, and Linux. The release workflow
 verifies the tag and version metadata, then builds and tests all six targets
 from the tagged commit with `--locked`. It runs the existing macOS app bundle
 script and includes the TextMate grammars and fallback fonts in every distribution.
-Once all six archives are present, the tag-triggered workflow publishes a GitHub Release
-with generated release notes and `SHA256SUMS`.
+A separate job builds the x86_64 RPM on Rocky Linux 9 and installs and launches
+it in a clean Rocky Linux 9 container. Once all six archives and the RPM are
+present, the workflow publishes a GitHub Release with generated release notes
+and `SHA256SUMS`.
 [Release workflow](../../.github/workflows/release.yml) · [CI workflow](../../.github/workflows/ci.yml)
 
 The release notes open with **Highlights**, a full changelog link, and changes
@@ -69,9 +71,21 @@ release. GitHub's generated notes follow the highlights.
 | Windows | ZIP archives containing `axtext.exe`, `grammars/` and `fonts/` |
 | macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with `Contents/Resources/grammars/` and `Contents/Resources/fonts/` |
 | Linux | `tar.gz` archives containing `axtext`, `grammars/` and `fonts/`, built on Ubuntu 24.04 |
+| Rocky Linux 9 | `axtext-<tag>-rocky9-x86_64.rpm`, installable with `sudo dnf install ./axtext-<tag>-rocky9-x86_64.rpm` |
 
 Each archive includes the axtext `LICENSE`, the file icon license under
 `licenses/`, and the notices in `grammars/` and `fonts/`. In the macOS bundle
 these files are under `Contents/Resources/`.
+
+The RPM installs the binary to `/usr/bin/axtext`, grammars and fonts under
+`/usr/share/axtext/`, and application and file icon licenses under
+`/usr/share/licenses/axtext/`. RPM `Version` is the release date with dots and
+unpadded month and day. RPM `Release` starts at `1.el9` and increases with each
+same-day tag suffix. Build the RPM on Rocky Linux so its library requirements
+match the installation target. On Docker Desktop, keep `TMPDIR` on the Linux
+filesystem so the file persistence tests use native timestamps and attributes.
+
+The Xvfb check allows up to two minutes for `--screenshot`. Screenshot mode
+waits for 60 frames, and an idle editor can repaint only once per second.
 
 The local macOS build script also verifies the version metadata before packaging.

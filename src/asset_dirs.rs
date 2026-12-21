@@ -1,4 +1,4 @@
-//! Search paths for assets shipped beside the executable or in an app bundle.
+//! Search paths for assets shipped with axtext.
 
 use std::path::{Path, PathBuf};
 
@@ -15,9 +15,14 @@ pub fn for_installation(name: &str, start: &Path) -> impl DoubleEndedIterator<It
         .map(|contents| contents.join("Resources").join(name));
     #[cfg(not(target_os = "macos"))]
     let bundled = None;
+    #[cfg(target_os = "linux")]
+    let system = Some(Path::new("/usr/share/axtext").join(name));
+    #[cfg(not(target_os = "linux"))]
+    let system = None;
     let user = crate::session::session_dir()
         .and_then(|path| path.parent().map(|parent| parent.join(name)));
     [
+        system,
         bundled,
         executable.map(|directory| directory.join(name)),
         Some(start.join(name)),
