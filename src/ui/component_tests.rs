@@ -253,6 +253,7 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
             ":plugin.text-tools.tidy",
             &[("plugin.text-tools.tidy", pal.support)][..],
         ),
+        (":help :clean", &[("help", pal.keyword), ("clean", pal.support)][..]),
     ] {
         frame(&mut app, &ctx, vec![Event::Text(input.into())]);
         assert_eq!(app.console.input, input);
@@ -469,6 +470,9 @@ fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
         ("cmd-remove-blank-lines", ":remove-blank-lines"),
         ("trim-lines", ":trim-lines"),
         ("cmd-trim-lines", ":trim-lines"),
+        ("uppercase", ":uppercase"),
+        ("lowercase", ":lowercase"),
+        ("remove-bidi-controls", ":remove-bidi-controls"),
         ("select-all", ":select-all"),
         ("cmd-select-all", ":select-all"),
         ("u", ":u"),
@@ -522,7 +526,7 @@ fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
 }
 
 #[test]
-fn console_loads_declarative_plugins_and_rejects_external_commands() {
+fn console_loads_starlark_plugins_and_rejects_external_commands() {
     let ctx = Context::default();
     let settings = Settings {
         interface_language: crate::i18n::Language::English,
@@ -534,9 +538,10 @@ fn console_loads_declarative_plugins_and_rejects_external_commands() {
     let plugins = directory.path().join("plugins");
     std::fs::create_dir(&plugins).unwrap();
     std::fs::write(
-        plugins.join("text-tools.py"),
+        plugins.join("text-tools.star"),
         r#"# Commands for the active document
 def tidy():
+    """Tidy the #inventory list.""" # Optional comment
     run("trim-lines")
     run('remove-blank-lines') # Ignore empty lines
     run("unique-lines")
@@ -544,15 +549,25 @@ def tidy():
 
 def select_text():
     run("cmd-select-all")
+
+def upper_all():
+    run("remove-bidi-controls")
+    run("select-all")
+    run("uppercase")
 "#,
     )
     .unwrap();
     std::fs::write(
-        plugins.join("invalid.py"),
+        plugins.join("invalid.star"),
         "def trim():\n    run(\"cmd-trim-lines\")\ndef launch():\n    run(\"cmd-run-external\")\n",
     )
     .unwrap();
-    std::fs::write(plugins.join("general-python.py"), "import os\n").unwrap();
+    std::fs::write(plugins.join("invalid-import.star"), "import os\n").unwrap();
+    std::fs::write(
+        plugins.join("ignored.py"),
+        "def ignored():\n    run('select-all')\n",
+    )
+    .unwrap();
     app.tabs[0].buf = Buffer::from_text(" z \n\na\n z ", &app.settings);
     app.run(Cmd::ToggleConsole, &ctx);
     let submit = |app: &mut App, command: &str| {
@@ -563,13 +578,13 @@ def select_text():
         app.console
             .output
             .iter()
-            .any(|line| line.contains("Line") && line.contains("cmd-run-external"))
+            .any(|line| line.contains("invalid.star") && line.contains("cmd-run-external"))
     );
     assert!(
         app.console
             .output
             .iter()
-            .any(|line| line.contains("general-python.py") && line.contains("run(\"sort-lines\")"))
+            .any(|line| line.contains("invalid-import.star"))
     );
     let start = app.console.output.len();
     submit(&mut app, ":help");
@@ -591,51 +606,53 @@ def select_text():
         app.console
             .output
             .iter()
-            .any(|line| line == "plugin.text-tools.tidy")
+            .any(|line| line == "tidy")
     );
     assert!(
         app.console
             .output
             .iter()
-            .any(|line| line == "plugin.text-tools.select_text")
+            .any(|line| line == "select_text")
     );
     assert!(
         !app.console
             .output
             .iter()
-            .any(|line| line == "plugin.invalid.trim")
+            .any(|line| line == "trim")
     );
     assert!(
         !app.console
             .output
             .iter()
-            .any(|line| line == "plugin.invalid.launch")
+            .any(|line| line == "launch")
     );
     frame(&mut app, &ctx, vec![]);
     frame(
         &mut app,
         &ctx,
         vec![
-            Event::Text(":help plugin.text-tools.t".into()),
+            Event::Text(":help ti".into()),
             key(Key::Tab, Modifiers::NONE),
         ],
     );
-    assert_eq!(app.console.input, ":help plugin.text-tools.tidy");
+    assert_eq!(app.console.input, ":help tidy");
     let start = app.console.output.len();
     submit(&mut app, ":help :plugin.text-tools.tidy");
     let lines: Vec<_> = app.console.output.iter().skip(start).collect();
-    assert!(lines[1].starts_with("Usage") && lines[1].contains(":plugin.text-tools.tidy"));
-    assert!(lines[2].starts_with("Example") && lines[2].contains(":plugin.text-tools.tidy"));
+    assert_eq!(lines[1], "Tidy the #inventory list.");
+    assert!(lines[2].starts_with("Usage") && lines[2].contains(":tidy"));
+    assert!(lines[3].starts_with("Example") && lines[3].contains(":tidy"));
     assert_eq!(
-        lines[4],
+        lines[5],
         "trim-lines → remove-blank-lines → unique-lines → sort-lines",
     );
+    assert!(app.console.plugins.resolve("ignored").is_none());
     submit(&mut app, "plugin.invalid.launch");
     submit(&mut app, "cmd-run-external");
     assert!(app.overlay.is_none());
     assert_eq!(app.buf().unwrap().as_text(&app.settings), " z \n\na\n z ");
     app.tabs[0].locked = true;
-    submit(&mut app, ":plugin.text-tools.tidy");
+    submit(&mut app, ":tidy");
     assert_eq!(app.buf().unwrap().as_text(&app.settings), " z \n\na\n z ");
     app.tabs[0].locked = false;
     submit(&mut app, "plugin.text-tools.tidy");
@@ -646,6 +663,208 @@ def select_text():
     assert!(app.console.output.back().unwrap().contains("2 lines"));
     submit(&mut app, "plugin.text-tools.select_text");
     assert_eq!(app.buf().unwrap().selected_char_count(), 3);
+    submit(&mut app, ":help dedup");
+    assert!(app.console.output.iter().rev().take(5).any(|line| {
+        line.contains("first occurrence") && line.contains("original order")
+    }));
+    assert_eq!(app.console.output.back().unwrap(), "trim-lines → unique-lines");
+
+    app.tabs[0].buf = Buffer::from_text("Straße\u{202e}\nCafé", &app.settings);
+    submit(&mut app, ":upper_all");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "STRASSE\nCAFÉ");
+    submit(&mut app, ":2");
+    submit(&mut app, ":lowercase");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "STRASSE\ncafé");
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "STRASSE\nCAFÉ");
+}
+
+#[test]
+fn plugins_menu_runs_recipes_with_the_console_closed() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0].buf = Buffer::from_text(" z \n\na\n z ", &app.settings);
+    app.console.input = ":help ".to_owned();
+    let click = |app: &mut App, label: &str| {
+        let output = render_frame(app, &ctx, vec![]);
+        let position = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        }).unwrap_or_else(|| panic!("missing menu label {label}"));
+        output.drop_without_applying_deltas();
+        frame(app, &ctx, vec![Event::PointerMoved(position)]);
+        for pressed in [true, false] {
+            frame(app, &ctx, vec![Event::PointerButton {
+                pos: position,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    };
+
+    click(&mut app, "Plugins");
+    click(&mut app, "Clean, Sort, and Deduplicate Lines");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nz");
+    assert!(!app.console.open);
+    assert_eq!(app.console.input, ":help ");
+    assert!(app.console.output.iter().any(|line| line == "> :sort-unique"));
+}
+
+#[test]
+fn starlark_plugins_commit_once_and_discard_failed_edits() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("labels.star"),
+        r#"def organize():
+    """整理标签列表。"""
+    kept = []
+    for raw in text().split("\n"):
+        label = raw.strip()
+        if label and label not in kept:
+            kept.append(label)
+    if "过期" in kept:
+        kept.remove("过期")
+    kept.append("待检查")
+    replace_text("\n".join(kept) + "\n")
+    run("select-all")
+    run("uppercase")
+
+def replace_selected():
+    replace_selection(selection().lower())
+
+def broken():
+    replace_text("partial")
+    fail("script stopped")
+
+def too_long():
+    replace_text("partial")
+    for i in range(1000000):
+        pass
+"#,
+    )
+    .unwrap();
+    let original = "  Rust\n过期\nRust\nCafé\n";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    for command in [":broken", ":too_long"] {
+        let revision = app.buf().unwrap().revision();
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+        assert_eq!(app.buf().unwrap().revision(), revision);
+        assert_eq!(app.buf().unwrap().plugin_text(), original);
+        assert!(app.console.output.back().unwrap().contains(&command[1..]));
+    }
+
+    app.tabs[0].locked = true;
+    app.console.input = ":organize".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), original);
+    app.tabs[0].locked = false;
+    let revision = app.buf().unwrap().revision();
+    app.console.input = ":organize".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "RUST\nCAFÉ\n待检查\n");
+    assert_eq!(app.buf().unwrap().revision(), revision + 1);
+
+    app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(1, 0), Pt::new(1, 4))]);
+    app.console.input = ":replace_selected".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "RUST\ncafé\n待检查\n");
+    app.console.input = ":u".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "RUST\nCAFÉ\n待检查\n");
+    app.console.input = ":u".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), original);
+    assert!(!app.buf().unwrap().dirty);
+}
+
+#[test]
+fn reloading_plugins_updates_commands_and_read_only_availability() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    let file = plugins.join("tools.star");
+    std::fs::write(&file, "def select():\n    run(\"select-all\")\n").unwrap();
+    let select = Cmd::RunPlugin("plugin.tools.select".to_owned());
+    let clean = Cmd::RunPlugin("plugin.built_in.clean".to_owned());
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.available_command(&select) && app.available_command(&clean));
+
+    app.tabs[0].locked = true;
+    assert!(app.available_command(&select) && !app.available_command(&clean));
+    std::fs::remove_file(file).unwrap();
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(!app.available_command(&select));
+    app.tabs[0].locked = false;
+    assert!(app.available_command(&clean));
+    assert!(!app.console.open);
+}
+
+#[test]
+fn plugin_aliases_keep_reserved_commands_and_report_ambiguous_names() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let dir = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(dir.path().join("Preferences.json"));
+    let plugins = dir.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("one.star"),
+        "def tidy():\n    run('trim-lines')\ndef sort():\n    run('select-all')\ndef clean():\n    run('select-all')\n",
+    ).unwrap();
+    std::fs::write(plugins.join("two.star"), "def tidy():\n    run('remove-blank-lines')\n").unwrap();
+    app.run(Cmd::ReloadPlugins, &ctx);
+
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    app.tabs[0].buf = Buffer::from_text(" z \n\na", &app.settings);
+    for command in [":tidy", ":help tidy"] {
+        submit(&mut app, command);
+        let output = app.console.output.back().unwrap();
+        assert!(output.contains(":one.tidy") && output.contains(":two.tidy"));
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), " z \n\na");
+    }
+    app.console.input = ":ti".to_owned();
+    assert!(!app.console.complete(app.locale));
+    assert_eq!(app.console.output.back().unwrap(), ":one.tidy  :two.tidy");
+    assert_eq!(app.console.plugins.resolve("clean"), Some("plugin.built_in.clean"));
+    assert_eq!(app.console.plugins.resolve("sort"), None);
+    submit(&mut app, ":one.sort");
+    assert_eq!(app.buf().unwrap().selected_char_count(), 6);
+    app.tabs[0].buf.set_regions(vec![Region::caret(Pt::default())]);
+    submit(&mut app, ":clean");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "z\na");
+
+    std::fs::remove_file(plugins.join("two.star")).unwrap();
+    app.run(Cmd::ReloadPlugins, &ctx);
+    app.console.input = ":ti".to_owned();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, ":tidy");
+    app.console.input = ":plugin.one.t".to_owned();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, ":plugin.one.tidy");
 }
 
 fn render_frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> egui::FullOutput {

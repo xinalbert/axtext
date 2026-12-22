@@ -1,88 +1,172 @@
-use super::edit_command;
-use crate::cmd::Cmd;
+use super::{edit_command, COMMANDS, EX_COMMANDS};
 use crate::i18n::Locale;
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
-pub(super) fn parse(
-    source: &str,
-    locale: Locale,
-) -> Result<BTreeMap<&str, Vec<&'static Cmd>>, String> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut functions = BTreeMap::new();
-    let mut current = None;
-    for (index, raw) in source.lines().enumerate() {
-        let line = index + 1;
-        let statement = raw.split_once('#').map_or(raw, |(code, _)| code).trim_end();
-        if statement.is_empty() {
-            continue;
-        }
-        if let Some(name) = statement
-            .strip_prefix("def ")
-            .and_then(|header| header.strip_suffix("():"))
-            .filter(|name| valid_function_name(name))
-        {
-            match functions.entry(name) {
-                Entry::Vacant(entry) => entry.insert((line, Vec::new())),
-                Entry::Occupied(_) => {
-                    let message = locale.with("console-plugin-duplicate", [("name", name.into())]);
-                    return Err(at_line(locale, line, &message));
-                }
-            };
-            current = Some(name);
-            continue;
-        }
-        let (Some(id), Some((_, steps))) = (
-            step_id(statement),
-            current.and_then(|name| functions.get_mut(name)),
-        ) else {
-            return Err(at_line(locale, line, &locale.text("console-plugin-syntax")));
+mod script;
+pub(super) use script::Command;
+
+struct BundledCommand {
+    id: &'static str,
+    name: &'static str,
+    label: &'static str,
+    help: &'static str,
+}
+
+const BUNDLED_COMMANDS: &[BundledCommand] = &[
+    BundledCommand {
+        id: "plugin.built_in.clean",
+        name: "clean",
+        label: "plugins-clean",
+        help: "plugins-help-clean",
+    },
+    BundledCommand {
+        id: "plugin.built_in.deduplicate",
+        name: "dedup",
+        label: "plugins-deduplicate",
+        help: "plugins-help-dedup",
+    },
+    BundledCommand {
+        id: "plugin.built_in.sort_unique",
+        name: "sort-unique",
+        label: "plugins-sort-unique",
+        help: "plugins-help-sort-unique",
+    },
+];
+
+pub(crate) struct Plugins {
+    commands: BTreeMap<String, Command>,
+    aliases: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for Plugins {
+    fn default() -> Self {
+        let mut plugins = Self {
+            commands: BTreeMap::new(),
+            aliases: BTreeMap::new(),
         };
-        let cmd = edit_command(id)
-            .filter(|cmd| matches!(cmd, Cmd::LineTool(_) | Cmd::SelectAll))
-            .ok_or_else(|| {
-                let message = locale.with("console-plugin-step", [("name", id.into())]);
-                at_line(locale, line, &message)
-            })?;
-        steps.push(cmd);
+        plugins
+            .load("built_in", "basic.star", include_str!("basic.star"))
+            .expect("bundled plugins compile");
+        plugins.refresh_aliases();
+        plugins
+    }
+}
+
+impl Plugins {
+    pub(super) fn load(&mut self, file: &str, filename: &str, source: &str) -> anyhow::Result<()> {
+        let commands = script::compile(filename, source)?;
+        self.commands.extend(commands.into_iter().map(|(name, command)| {
+            (format!("plugin.{file}.{name}"), command)
+        }));
+        Ok(())
     }
 
-    functions
-        .into_iter()
-        .map(|(name, (line, steps))| {
-            if steps.is_empty() {
-                let message = locale.with("console-plugin-empty", [("name", name.into())]);
-                return Err(at_line(locale, line, &message));
+    pub(super) fn refresh_aliases(&mut self) {
+        self.aliases.clear();
+        for id in self.commands.keys() {
+            let name = short_name(id);
+            let reserved = COMMANDS.contains(&name)
+                || EX_COMMANDS.contains(&name)
+                || edit_command(name).is_some()
+                || BUNDLED_COMMANDS.iter().any(|cmd| cmd.name == name && cmd.id != id);
+            if !reserved {
+                self.aliases
+                    .entry(name.to_owned())
+                    .or_default()
+                    .push(id.clone());
             }
-            Ok((name, steps))
-        })
-        .collect()
-}
-
-fn valid_function_name(name: &str) -> bool {
-    let identifier_start = |byte: u8| byte.is_ascii_alphabetic() || byte == b'_';
-    let mut bytes = name.bytes();
-    name.len() <= 48
-        && bytes.next().is_some_and(identifier_start)
-        && bytes.all(|byte| identifier_start(byte) || byte.is_ascii_digit())
-}
-
-fn step_id(statement: &str) -> Option<&str> {
-    let body = statement
-        .strip_prefix("    ")
-        .or_else(|| statement.strip_prefix('\t'))?;
-    let argument = body.strip_prefix("run(")?.strip_suffix(')')?.trim();
-    let quote = argument.chars().next()?;
-    if matches!(quote, '\'' | '"') {
-        return argument.strip_prefix(quote)?.strip_suffix(quote);
+        }
     }
-    None
+
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.commands.keys().map(String::as_str)
+    }
+
+    pub(crate) fn command_name<'a>(&self, id: &'a str) -> &'a str {
+        let short = short_name(id);
+        if matches!(self.aliases.get(short).map(Vec::as_slice), Some([owner]) if owner == id) {
+            short
+        } else {
+            qualified_name(id)
+        }
+    }
+
+    pub(crate) fn resolve(&self, name: &str) -> Option<&str> {
+        if let Some([id]) = self.aliases.get(name).map(Vec::as_slice) {
+            return Some(id);
+        }
+        if let Some((id, _)) = self.commands.get_key_value(name) {
+            return Some(id);
+        }
+        if !name.contains('.') {
+            return None;
+        }
+        self.commands
+            .get_key_value(&format!("plugin.{name}"))
+            .map(|(id, _)| id.as_str())
+    }
+
+    pub(super) fn command(&self, id: &str) -> Option<&Command> {
+        self.commands.get(id)
+    }
+
+    pub(super) fn description(&self, id: &str, locale: Locale) -> Option<Cow<'_, str>> {
+        if let Some(command) = bundled_command(id) {
+            return Some(locale.text(command.help));
+        }
+        self.commands.get(id)?.description.as_deref().map(Cow::Borrowed)
+    }
+
+    pub(crate) fn menu_label<'a>(&self, id: &'a str, locale: Locale) -> Cow<'a, str> {
+        match bundled_command(id) {
+            Some(command) => locale.text(command.label),
+            None => Cow::Borrowed(self.command_name(id)),
+        }
+    }
+
+    pub(super) fn ambiguity(&self, name: &str, locale: Locale) -> Option<String> {
+        let ids = self.aliases.get(name)?;
+        if ids.len() < 2 {
+            return None;
+        }
+        let commands = ids.iter()
+            .map(|id| format!(":{}", qualified_name(id)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(
+            locale.with(
+                "console-plugin-ambiguous",
+                [("name", name.into()), ("commands", commands.into())],
+            ).into_owned(),
+        )
+    }
+
+    pub(super) fn names_matching<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> {
+        self.ids().filter_map(move |id| {
+            if prefix.contains('.') {
+                return [qualified_name(id), id]
+                    .into_iter()
+                    .find(|name| name.starts_with(prefix));
+            }
+            let name = self.command_name(id);
+            let short = short_name(id);
+            let ambiguous = self.aliases.get(short).is_some_and(|ids| ids.len() > 1);
+            (name.starts_with(prefix) || (ambiguous && short.starts_with(prefix))).then_some(name)
+        })
+    }
 }
 
-fn at_line(locale: Locale, line: usize, message: &str) -> String {
-    locale
-        .with(
-            "console-plugin-line-error",
-            [("line", line.into()), ("error", message.into())],
-        )
-        .into_owned()
+fn short_name(id: &str) -> &str {
+    bundled_command(id)
+        .map(|command| command.name)
+        .unwrap_or_else(|| id.rsplit('.').next().unwrap_or(id))
+}
+
+fn bundled_command(id: &str) -> Option<&'static BundledCommand> {
+    BUNDLED_COMMANDS.iter().find(|command| command.id == id)
+}
+
+fn qualified_name(id: &str) -> &str {
+    id.strip_prefix("plugin.").unwrap_or(id)
 }

@@ -1,7 +1,12 @@
 use crate::theme::Palette;
 use egui::{FontId, TextFormat, text::LayoutJob};
 
-pub(super) fn command_job(text: &str, font: &FontId, pal: Palette) -> LayoutJob {
+pub(super) fn command_job(
+    text: &str,
+    font: &FontId,
+    pal: Palette,
+    is_plugin: impl Fn(&str) -> bool,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut append = |text: &str, color| {
         if !text.is_empty() {
@@ -40,7 +45,7 @@ pub(super) fn command_job(text: &str, font: &FontId, pal: Palette) -> LayoutJob 
             append(&prefix[offset..end], color);
             offset = end;
         }
-        let color = if command.starts_with("plugin.") {
+        let color = if command.starts_with("plugin.") || is_plugin(command) {
             pal.support
         } else {
             pal.keyword

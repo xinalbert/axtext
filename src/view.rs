@@ -147,6 +147,12 @@ fn menu_entries(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, entries: 
                     command_buttons(app, ui, ctx, commands);
                 });
             }
+            Entry::PluginCommands => {
+                let commands: Vec<_> = app.console.plugins.ids()
+                    .map(|name| Cmd::RunPlugin(name.to_owned()))
+                    .collect();
+                command_buttons(app, ui, ctx, &commands);
+            }
         }
     }
 }
@@ -161,7 +167,10 @@ fn command_button(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, cmd: &C
         app.available_command(cmd)
             && (!cmd.edits_document() || !app.tabs.get(app.cur).is_some_and(Tab::is_read_only))
     };
-    let label = app.locale.text(crate::menu::label(cmd));
+    let label = match cmd {
+        Cmd::RunPlugin(name) => crate::menu::plugin_label(app, name),
+        _ => app.locale.text(crate::menu::label(cmd)),
+    };
     let checked = crate::menu::check_label(cmd).map(|_| crate::menu::is_checked(app, cmd));
     let caption = match checked {
         Some(true) => format!("✓  {label}"),

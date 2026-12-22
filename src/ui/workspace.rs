@@ -144,6 +144,9 @@ impl Workspace {
         {
             self.menu = crate::menu::macos::NativeMenu::install(&cc.egui_ctx, self.root.locale);
             self.root.native_menu = self.menu.is_some();
+            if let Some(menu) = &self.menu {
+                menu.update(&self.root);
+            }
             self.traffic_lights_width = self.root.traffic_lights_width;
             for child in &self.children {
                 let mut editor = child.editor.lock().unwrap();
@@ -746,6 +749,7 @@ impl App {
     fn fork(&self) -> Self {
         let mut target = Self::new(self.settings.clone(), &[], None, None);
         target.preferences_path = self.preferences_path.clone();
+        target.refresh_plugins();
         target.grammars = Arc::clone(&self.grammars);
         target.workspace_managed = self.workspace_managed;
         target.side_open = self.side_open;

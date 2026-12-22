@@ -4,7 +4,7 @@
 
 [Files and recovery](#files-and-recovery) · [Find and replace](#find-and-replace) ·
 [Multiple carets](#multiple-carets-and-selections) · [Outline and minimap](#code-outline-and-minimap) ·
-[Command console](#command-console) · [Split editing](#split-editing) · [Text tools](#text-tools) ·
+[Command console](#command-console) · [Plugins](#plugins) · [Split editing](#split-editing) · [Text tools](#text-tools) ·
 [Syntax highlighting](#syntax-highlighting) · [Compare files](#compare-files) ·
 [CSV and TSV](#csv-and-tsv-table-preview) · [Git](#git) · [Diagnostics](#about-and-diagnostics)
 
@@ -159,28 +159,84 @@ normal selection and undo rules.
 `stats` counts lines and text characters in the active document and reports
 the number of selected characters. `clear` clears the output.
 
-Save a UTF-8 file named `plugins/text-tools.py` in the configuration directory
-that contains [Preferences.json](settings.md#preferences).
+## Plugins
 
-```python
+Use the top-level **Plugins** menu to run a plugin on the active document.
+You can also run it from the command console, use Tab to complete its name,
+or use `:help` with its name to see its usage, example, and steps.
+
+| Built-in plugin | Console command | Steps |
+| --- | --- | --- |
+| Trim Whitespace and Remove Blank Lines | `:clean` | Trim whitespace at both ends of each line, then remove blank lines. |
+| Trim Whitespace and Remove Duplicate Lines | `:dedup` | Trim both ends, then keep the first occurrence of each line. |
+| Clean, Sort, and Deduplicate Lines | `:sort-unique` | Trim both ends, remove blank lines and duplicates, then sort the remaining lines. |
+
+Choose **Plugins → Open Plugins Folder** and save a UTF-8 Starlark file named
+`text-tools.star` there. The folder is `plugins/` beside
+[Preferences.json](settings.md#preferences).
+
+```starlark
 def tidy():
+    """Clean and sort an inventory list."""
     run("trim-lines")
     run("remove-blank-lines")
     run("unique-lines")
     run("sort-lines")
 ```
 
-Reopen the console to reload the file. Enter `:plugin.text-tools.tidy` to run
-the command. Enter `:help plugin.text-tools.tidy` to see how to call it and
-which internal commands it runs in order. Start filenames with a lowercase ASCII
+Axtext reads the folder when a window opens. After editing a plugin file, use
+**Plugins → Reload Plugins** or reopen the console in that window. Run
+**tidy** from the menu or enter `:tidy` in the console. The function name works
+on its own when it is unique and does not match an editor, Vim-style, or
+built-in plugin command. Use `:text-tools.tidy` to specify the file when names
+overlap. Existing names such as `:plugin.text-tools.tidy` still work.
+
+Syntax errors appear in the console. Start filenames with a lowercase ASCII
 letter and use lowercase ASCII letters, digits, and hyphens. Use ASCII letters,
 digits, and underscores in function names, starting with a letter or underscore.
 
-Axtext reads `def name():` headers, indented `run("sort-lines")` statements,
-and `#` comments directly. Indent each `run` with four spaces or one tab.
-Plugin steps use the same names as the console. The available steps are the
-four line tools and `select-all`. Existing commands and plugin steps with a
-`cmd-` prefix still work. Each editing step uses the normal undo history.
+The loader reads `.star` files. To migrate a `.py` plugin written with
+`def` and `run(...)`, change its extension to `.star` and reload. Public
+functions such as `def tidy():` register commands. Prefix helper function
+names with `_`. The first string in a command function becomes its help
+description. Starlark supports local variables, `if`, `for`, strings and
+lists. For example, `items.append(value)` adds an item, `items.remove(value)`
+removes its first occurrence, and `value in items` checks membership.
+
+| Editor function | Action |
+| --- | --- |
+| `text()` | Read the current document as a string with LF line separators. |
+| `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
+| `replace_text(value)` | Replace the whole document with a string. |
+| `replace_selection(value)` | Replace each nonempty selection with the same string. Requires a selection. |
+| `run(name)` | Run an editor command from the table below. Later script steps see the resulting text and selection. |
+
+```starlark
+def remove_todos():
+    """Remove lines that start with TODO: after leading whitespace."""
+    kept = []
+    for line in text().split("\n"):
+        if not line.lstrip().startswith("TODO:"):
+            kept.append(line)
+    replace_text("\n".join(kept))
+```
+
+All changes from a successful script are grouped into one undo step. An error
+leaves the document and selections as they were before the script ran. The
+host exposes editor functions for the active document and supports scripts up
+to 64 KiB and document text up to 8 MiB. Execution also has time, instruction,
+and interpreter heap checks. Starlark plugins cannot import Python modules or
+load other scripts.
+
+| Command name for `run` | Action |
+| --- | --- |
+| `uppercase`, `lowercase` | Change the case of selected text, or of the lines under the carets when there is no selection. |
+| `remove-bidi-controls` | Remove Unicode bidirectional formatting controls from selected text, or from the whole document when there is no selection. |
+| `trim-lines`, `remove-blank-lines`, `unique-lines`, `sort-lines` | Trim leading and trailing whitespace, remove blank lines, remove duplicate lines, or sort lines. |
+| `select-all` | Select the entire document for a following step, such as `uppercase`. |
+
+Run these same commands directly in the console, for example `:uppercase`.
+Existing commands and plugin steps with a `cmd-` prefix still work.
 
 ## Split editing
 

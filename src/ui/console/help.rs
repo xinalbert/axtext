@@ -1,5 +1,5 @@
 use super::{
-    Console, EDIT_COMMANDS, edit_command, edit_command_name, ex_sort_range, is_ex_line_number,
+    Console, edit_command, edit_command_name, edit_commands, ex_sort_range, is_ex_line_number,
 };
 use crate::buffer::LineTool;
 use crate::cmd::Cmd;
@@ -23,9 +23,9 @@ impl Console {
                 ":q",
             ]
             .into_iter()
-            .chain(EDIT_COMMANDS.iter().map(edit_command_name))
-            .chain(self.plugins.keys().map(String::as_str))
+            .chain(edit_commands().map(edit_command_name))
             .map(str::to_owned)
+            .chain(self.plugins.ids().map(|id| self.plugins.command_name(id).to_owned()))
             .collect();
             for command in commands {
                 self.print(command);
@@ -46,17 +46,24 @@ impl Console {
             for &example in examples {
                 self.print(locale.with("console-help-example", [("command", example.into())]));
             }
-        } else if let Some(steps) = self.plugins.get(name) {
-            let steps = steps
-                .iter()
-                .map(|cmd| edit_command_name(cmd))
-                .collect::<Vec<_>>()
-                .join(" → ");
-            let command = format!(":{name}");
+        } else if let Some(id) = self.plugins.resolve(name) {
+            let command = format!(":{}", self.plugins.command_name(id));
+            let description = self.plugins.description(id, locale).map(|text| text.into_owned());
+            let steps = self.plugins.command(id)
+                .and_then(|plugin| plugin.steps.as_ref())
+                .filter(|steps| !steps.is_empty())
+                .map(|steps| steps.iter().map(|cmd| edit_command_name(cmd)).collect::<Vec<_>>().join(" → "));
+            if let Some(description) = description.filter(|text| !text.is_empty()) {
+                self.print(description);
+            }
             self.print(locale.with("console-help-usage", [("command", command.as_str().into())]));
             self.print(locale.with("console-help-example", [("command", command.into())]));
-            self.print(locale.text("console-help-plugin"));
-            self.print(steps);
+            if let Some(steps) = steps {
+                self.print(locale.text("console-help-plugin"));
+                self.print(steps);
+            }
+        } else if let Some(message) = self.plugins.ambiguity(name, locale) {
+            self.print(message);
         } else {
             self.print(locale.with("console-help-unknown", [("name", name.into())]));
         }
@@ -111,6 +118,13 @@ fn editor_help(cmd: &Cmd) -> HelpTopic {
             ("console-help-trim-lines", ":trim-lines", &[":trim-lines"])
         }
         Cmd::SelectAll => ("console-help-select-all", ":select-all", &[":select-all"]),
+        Cmd::Uppercase => ("console-help-uppercase", ":uppercase", &[":uppercase"]),
+        Cmd::Lowercase => ("console-help-lowercase", ":lowercase", &[":lowercase"]),
+        Cmd::RemoveBidiControls => (
+            "console-help-remove-bidi-controls",
+            ":remove-bidi-controls",
+            &[":remove-bidi-controls"],
+        ),
         Cmd::Undo => ("console-help-undo", ":u | :undo", &[":u"]),
         Cmd::Redo => ("console-help-redo", ":redo", &[":redo"]),
         _ => unreachable!("expected a console editor command"),

@@ -410,9 +410,9 @@
   {
    "name": "command console history",
    "group": "behaviour",
-   "value": {"command_entries": 100, "output_entries": 400, "input_characters": 1024, "plugin_file_bytes": 65536},
+   "value": {"command_entries": 100, "output_entries": 400, "input_characters": 1024, "plugin_file_bytes": 65536, "plugin_text_bytes": 8388608, "plugin_execution_ms": 1000, "plugin_execution_ticks": 200000, "plugin_heap_bytes": 67108864},
    "source": "src/ui/console.rs and src/view/console.rs",
-   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Opening the console reloads Python-style .py command definitions under the user configuration directory."
+   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Each window loads Starlark .star plugins under the user configuration directory. Opening the console or choosing Plugins > Reload Plugins refreshes that window's plugin list."
   },
   {
    "name": "window size",

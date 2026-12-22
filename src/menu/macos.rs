@@ -1,6 +1,6 @@
 //! AppKit menu actions are queued for the editor's event loop.
 
-use super::{check_label, commands, is_checked, label, Entry, GROUPS};
+use super::{check_label, commands, is_checked, label, plugin_label, Entry, GROUPS};
 use crate::cmd::Cmd;
 use crate::i18n::Locale;
 use crate::ui::{App, Tab};
@@ -18,7 +18,8 @@ struct MenuState {
     ctx: egui::Context,
     commands: Vec<Cmd>,
     checked: RefCell<Vec<Option<bool>>>,
-    pending: RefCell<Vec<usize>>,
+    pending: RefCell<Vec<Cmd>>,
+    plugins: RefCell<Vec<(String, bool)>>,
     active: Cell<bool>,
     read_only: Cell<bool>,
     has_document: Cell<bool>,
@@ -32,6 +33,9 @@ struct MenuState {
 
 impl MenuState {
     fn allows(&self, index: usize) -> bool {
+        if let Some(index) = index.checked_sub(self.commands.len()) {
+            return self.active.get() && self.plugins.borrow().get(index).is_some_and(|entry| entry.1);
+        }
         self.commands.get(index).is_some_and(|cmd| {
             matches!(cmd, Cmd::Quit)
                 || (self.active.get()
@@ -57,6 +61,20 @@ impl MenuState {
                         || !self.read_only.get()))
         })
     }
+
+    fn enqueue(&self, index: usize) {
+        if !self.allows(index) {
+            return;
+        }
+        // The focused window or plugin list can change before the event loop drains the queue.
+        let cmd = if let Some(cmd) = self.commands.get(index) {
+            cmd.clone()
+        } else {
+            Cmd::RunPlugin(self.plugins.borrow()[index - self.commands.len()].0.clone())
+        };
+        self.pending.borrow_mut().push(cmd);
+        self.ctx.request_repaint();
+    }
 }
 
 define_class!(
@@ -71,12 +89,7 @@ define_class!(
     impl MenuTarget {
         #[unsafe(method(axtextPerformMenuCommand:))]
         fn perform_command(&self, item: &NSMenuItem) {
-            let state = self.ivars();
-            let index = item.tag() as usize;
-            if state.allows(index) {
-                state.pending.borrow_mut().push(index);
-                state.ctx.request_repaint();
-            }
+            self.ivars().enqueue(item.tag() as usize);
         }
     }
 
@@ -96,6 +109,9 @@ define_class!(
 pub(crate) struct NativeMenu {
     target: Retained<MenuTarget>,
     labels: Vec<(Retained<NSMenuItem>, &'static str)>,
+    plugins_menu: Retained<NSMenu>,
+    plugin_item_start: isize,
+    plugin_locale: Cell<Locale>,
 }
 
 impl NativeMenu {
@@ -121,6 +137,7 @@ impl NativeMenu {
             commands,
             checked: RefCell::default(),
             pending: RefCell::default(),
+            plugins: RefCell::default(),
             active: Cell::new(true),
             read_only: Cell::new(false),
             has_document: Cell::new(true),
@@ -172,6 +189,7 @@ impl NativeMenu {
             bind(&item, &target, index);
             item
         };
+        let mut plugin_items = None;
         for &(id, entries) in GROUPS {
             let (heading, menu) = submenu(mtm, locale, id);
             for entry in entries {
@@ -197,13 +215,23 @@ impl NativeMenu {
                         menu.addItem(&item);
                         labels.push((item, *id));
                     }
+                    Entry::PluginCommands => {
+                        plugin_items = Some((menu.clone(), menu.numberOfItems()));
+                    }
                 }
             }
             menubar.addItem(&heading);
             labels.push((heading, id));
         }
 
-        let menu = Self { target, labels };
+        let (plugins_menu, plugin_item_start) = plugin_items?;
+        let menu = Self {
+            target,
+            labels,
+            plugins_menu,
+            plugin_item_start,
+            plugin_locale: Cell::new(locale),
+        };
         menu.localize(locale);
         Some(menu)
     }
@@ -219,13 +247,7 @@ impl NativeMenu {
     }
 
     pub(crate) fn take_commands(&self) -> Vec<Cmd> {
-        let state = self.target.ivars();
-        state
-            .pending
-            .take()
-            .into_iter()
-            .map(|index| state.commands[index].clone())
-            .collect()
+        self.target.ivars().pending.take()
     }
 
     pub(crate) fn route_field_edits(&self, events: &mut Vec<Event>) {
@@ -233,7 +255,7 @@ impl NativeMenu {
         let mut pending = state.pending.borrow_mut();
         let edits = pending
             .iter()
-            .take_while(|&&index| route_field_edit(&state.commands[index], events))
+            .take_while(|cmd| route_field_edit(cmd, events))
             .count();
         pending.drain(..edits);
     }
@@ -250,11 +272,44 @@ impl NativeMenu {
         state.settings_open.set(editor.settings_active());
         state.file_actions.set(editor.file_action_mask());
 
-        let mut checked = state.checked.borrow_mut();
-        checked.clear();
-        checked.extend(state.commands.iter().map(|cmd| {
-            check_label(cmd).map(|_| is_checked(editor, cmd))
-        }));
+        {
+            let mut checked = state.checked.borrow_mut();
+            checked.clear();
+            checked.extend(state.commands.iter().map(|cmd| {
+                check_label(cmd).map(|_| is_checked(editor, cmd))
+            }));
+        }
+        self.update_plugins(editor);
+    }
+
+    fn update_plugins(&self, editor: &App) {
+        let state = self.target.ivars();
+        let mut plugins = state.plugins.borrow_mut();
+        if self.plugin_locale.get() == editor.locale
+            && plugins.iter().map(|(name, _)| name.as_str()).eq(editor.console.plugins.ids())
+        {
+            for (name, enabled) in plugins.iter_mut() {
+                *enabled = editor.available_plugin(name);
+            }
+            return;
+        }
+        let entries: Vec<_> = editor.console.plugins.ids()
+            .map(|name| (name.to_owned(), editor.available_plugin(name)))
+            .collect();
+        plugins.clone_from(&entries);
+        drop(plugins);
+        self.plugin_locale.set(editor.locale);
+
+        let menu = &self.plugins_menu;
+        while menu.numberOfItems() > self.plugin_item_start {
+            menu.removeItemAtIndex(menu.numberOfItems() - 1);
+        }
+        for (index, (name, _)) in entries.iter().enumerate() {
+            let item = NSMenuItem::new(self.target.mtm());
+            item.setTitle(&NSString::from_str(&plugin_label(editor, name)));
+            bind(&item, &self.target, state.commands.len() + index);
+            menu.addItem(&item);
+        }
     }
 }
 
@@ -368,6 +423,7 @@ mod tests {
             ],
             pending: RefCell::default(),
             checked: RefCell::default(),
+            plugins: RefCell::default(),
             active: Cell::new(true),
             read_only: Cell::new(false),
             has_document: Cell::new(false),
@@ -385,5 +441,12 @@ mod tests {
         assert!(!state.allows(2) && !state.allows(3));
         state.has_document.set(true);
         assert!(state.allows(2) && state.allows(3));
+
+        let index = state.commands.len();
+        state.plugins.replace(vec![("plugin.tools.tidy".to_owned(), true)]);
+        state.enqueue(index);
+        state.plugins.replace(vec![("plugin.other.tidy".to_owned(), false)]);
+        state.enqueue(index);
+        assert_eq!(state.pending.take(), [Cmd::RunPlugin("plugin.tools.tidy".to_owned())]);
     }
 }

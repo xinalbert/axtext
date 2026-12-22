@@ -1,8 +1,5 @@
-use super::{Console, EDIT_COMMANDS, INPUT_LIMIT, edit_command_name};
+use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands};
 use crate::i18n::Locale;
-
-const COMMANDS: &[&str] = &["help", "clear", "stats", "goto-line"];
-const EX_COMMANDS: &[&str] = &["$", "sort", "%sort", "u", "w", "write", "q", "quit"];
 
 impl Console {
     /// Completes the command or help topic and reports whether the input changed.
@@ -23,11 +20,11 @@ impl Console {
         let mut candidates: Vec<_> = COMMANDS
             .iter()
             .copied()
-            .chain(EDIT_COMMANDS.iter().map(edit_command_name))
-            .chain(self.plugins.keys().map(String::as_str))
+            .chain(edit_commands().map(edit_command_name))
             .map(|name| (name, false))
             .chain(EX_COMMANDS.iter().map(|&name| (name, !help && !has_colon)))
             .filter(|(name, _)| name.starts_with(topic))
+            .chain(self.plugins.names_matching(topic).map(|name| (name, false)))
             .collect();
         candidates.sort_unstable();
 

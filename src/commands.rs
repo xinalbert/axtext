@@ -136,6 +136,9 @@ impl App {
     }
 
     pub(crate) fn available_command(&self, cmd: &Cmd) -> bool {
+        if let Cmd::RunPlugin(name) = cmd {
+            return self.available_plugin(name);
+        }
         if matches!(cmd, Cmd::ToggleConsole) && self.settings_active() {
             return false;
         }
@@ -550,6 +553,9 @@ impl App {
             }
             ShowOutput => self.show_output(),
             ToggleConsole => self.toggle_console(ctx),
+            RunPlugin(name) => self.run_plugin(&name, ctx),
+            ReloadPlugins => self.reload_plugins(),
+            OpenPluginsFolder => self.open_plugins_folder(),
             NextFile | PrevFile | SelectTab(_) => {
                 let tabs: Vec<_> = self.visible_tabs().map(|(_, tab)| tab.id).collect();
                 let count = tabs.len();

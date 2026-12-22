@@ -1,10 +1,11 @@
-//! Per-window command history, built-in dispatch, and declarative plugin commands.
+//! Per-window command history, built-in dispatch, and plugin commands.
 
 use super::{App, console_id};
 use crate::buffer::{Buffer, LineTool};
 use crate::cmd::Cmd;
-use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use crate::i18n::Locale;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 
 mod completion;
 mod help;
@@ -15,15 +16,20 @@ const OUTPUT_LIMIT: usize = 400;
 pub(crate) const INPUT_LIMIT: usize = 1024;
 const PLUGIN_LIMIT: u64 = 64 * 1024;
 
-const EDIT_COMMANDS: &[Cmd] = &[
+const COMMANDS: &[&str] = &["help", "clear", "stats", "goto-line"];
+const EX_COMMANDS: &[&str] = &["$", "sort", "%sort", "u", "w", "write", "q", "quit"];
+
+const PLUGIN_COMMANDS: &[Cmd] = &[
     Cmd::LineTool(LineTool::Sort),
     Cmd::LineTool(LineTool::Unique),
     Cmd::LineTool(LineTool::RemoveBlank),
     Cmd::LineTool(LineTool::Trim),
     Cmd::SelectAll,
-    Cmd::Undo,
-    Cmd::Redo,
+    Cmd::Uppercase,
+    Cmd::Lowercase,
+    Cmd::RemoveBidiControls,
 ];
+const HISTORY_COMMANDS: &[Cmd] = &[Cmd::Undo, Cmd::Redo];
 
 #[derive(Default)]
 pub(crate) struct Console {
@@ -34,7 +40,7 @@ pub(crate) struct Console {
     history: VecDeque<String>,
     recalled: Option<usize>,
     draft: String,
-    plugins: BTreeMap<String, Vec<&'static Cmd>>,
+    pub(crate) plugins: plugin::Plugins,
 }
 
 impl Console {
@@ -81,42 +87,50 @@ impl Console {
         }
     }
 
-    fn load_plugins(&mut self, directory: &Path, locale: crate::i18n::Locale) {
-        self.plugins.clear();
+    fn load_plugins(&mut self, directory: &Path, locale: Locale) -> bool {
+        self.plugins = plugin::Plugins::default();
         let entries = match std::fs::read_dir(directory) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
             Err(error) => {
-                self.print(locale.with(
-                    "console-plugin-error",
-                    [
-                        ("file", directory.display().to_string().into()),
-                        ("error", error.to_string().into()),
-                    ],
-                ));
-                return;
+                self.print_plugin_error(directory, locale, error.to_string());
+                return false;
             }
         };
-        let mut paths: Vec<_> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "py"))
-            .collect();
+        let mut success = true;
+        let mut paths = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => paths.push(entry.path()),
+                Err(error) => {
+                    success = false;
+                    self.print_plugin_error(directory, locale, error.to_string());
+                }
+            }
+        }
+        paths.retain(|path| path.extension().is_some_and(|ext| ext == "star"));
         paths.sort();
         for path in paths {
             if let Err(error) = self.load_plugin(&path, locale) {
-                self.print(locale.with(
-                    "console-plugin-error",
-                    [
-                        ("file", path.display().to_string().into()),
-                        ("error", error.into()),
-                    ],
-                ));
+                success = false;
+                self.print_plugin_error(&path, locale, error);
             }
         }
+        self.plugins.refresh_aliases();
+        success
     }
 
-    fn load_plugin(&mut self, path: &Path, locale: crate::i18n::Locale) -> Result<(), String> {
+    fn print_plugin_error(&mut self, path: &Path, locale: Locale, error: String) {
+        self.print(locale.with(
+            "console-plugin-error",
+            [
+                ("file", path.display().to_string().into()),
+                ("error", error.into()),
+            ],
+        ));
+    }
+
+    fn load_plugin(&mut self, path: &Path, locale: Locale) -> Result<(), String> {
         use std::io::Read;
 
         let id = path
@@ -141,13 +155,9 @@ impl Console {
         }
         let source = std::str::from_utf8(&bytes)
             .map_err(|_| locale.text("console-plugin-encoding").into_owned())?;
-        let commands = plugin::parse(source, locale)?;
-        self.plugins.extend(
-            commands
-                .into_iter()
-                .map(|(name, steps)| (format!("plugin.{id}.{name}"), steps)),
-        );
-        Ok(())
+        self.plugins
+            .load(id, &path.display().to_string(), source)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -165,11 +175,20 @@ fn edit_command_name(cmd: &Cmd) -> &str {
     id.strip_prefix("cmd-").unwrap_or(id)
 }
 
-fn edit_command(name: &str) -> Option<&'static Cmd> {
+fn find_editor_command(
+    name: &str,
+    mut commands: impl Iterator<Item = &'static Cmd>,
+) -> Option<&'static Cmd> {
     let name = name.strip_prefix("cmd-").unwrap_or(name);
-    EDIT_COMMANDS
-        .iter()
-        .find(|cmd| edit_command_name(cmd) == name)
+    commands.find(|cmd| edit_command_name(cmd) == name)
+}
+
+fn edit_commands() -> impl Iterator<Item = &'static Cmd> {
+    PLUGIN_COMMANDS.iter().chain(HISTORY_COMMANDS)
+}
+
+fn edit_command(name: &str) -> Option<&'static Cmd> {
+    find_editor_command(name, edit_commands())
 }
 
 fn is_ex_line_number(name: &str) -> bool {
@@ -193,15 +212,103 @@ fn ex_address(address: &str, last_line: usize) -> Option<usize> {
 }
 
 impl App {
+    fn plugins_directory(&self) -> Option<PathBuf> {
+        self.preferences_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|parent| parent.join("plugins"))
+    }
+
+    pub(super) fn refresh_plugins(&mut self) -> bool {
+        self.plugins_directory()
+            .is_none_or(|directory| self.console.load_plugins(&directory, self.locale))
+    }
+
+    pub(crate) fn reload_plugins(&mut self) {
+        let status = if self.refresh_plugins() {
+            "plugins-reloaded"
+        } else {
+            "plugins-reload-errors"
+        };
+        self.set_message(status);
+    }
+
+    pub(crate) fn open_plugins_folder(&mut self) {
+        let Some(directory) = self.plugins_directory() else {
+            self.set_message("console-unavailable");
+            return;
+        };
+        if let Err(error) = std::fs::create_dir_all(&directory)
+            .and_then(|()| super::file_actions::launch_external(&directory, false))
+        {
+            self.set_status(&self.locale.with(
+                "plugins-open-error",
+                [("error", error.to_string().into())],
+            ));
+        }
+    }
+
+    pub(crate) fn available_plugin(&self, name: &str) -> bool {
+        self.console.plugins.command(name).is_some_and(|command| {
+            self.plugin_blocker(command).is_none()
+        })
+    }
+
+    pub(crate) fn run_plugin(&mut self, name: &str, ctx: &egui::Context) {
+        let label = self.console.plugins.command_name(name);
+        self.console.print(format!("> :{label}"));
+        self.execute_plugin(name, ctx);
+    }
+
+    fn plugin_blocker(&self, command: &plugin::Command) -> Option<&'static str> {
+        if self.settings_active() || !self.available_command(&Cmd::SelectAll) || self.buf().is_none() {
+            return Some("console-unavailable");
+        }
+        self.console_commands_blocker(command.steps.as_deref().unwrap_or_default())
+    }
+
+    fn execute_plugin(&mut self, id: &str, ctx: &egui::Context) {
+        let Some(command) = self.console.plugins.command(id) else {
+            return;
+        };
+        if let Some(blocker) = self.plugin_blocker(command) {
+            self.console.print(self.locale.text(blocker));
+            self.set_message(blocker);
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(self.cur) else {
+            return;
+        };
+        tab.sync_editing_language(&self.grammars);
+        let now = self.time * 1000.0;
+        let selection_only = command.steps.as_ref().is_some_and(|steps| {
+            steps.iter().all(|cmd| !cmd.edits_document())
+        });
+        let result = match command.run(&tab.buf, tab.is_read_only(), self.locale, now) {
+            Ok(draft) => {
+                let changed = tab.buf.commit_plugin_draft(draft, now);
+                self.after_edit(ctx);
+                if changed || selection_only { "console-done" } else { "console-no-change" }
+            }
+            Err(error) => {
+                self.console.print(self.locale.with(
+                    "console-plugin-run-error",
+                    [("name", self.console.plugins.command_name(id).into()), ("error", error.to_string().into())],
+                ));
+                self.set_message("console-plugin-failed");
+                return;
+            }
+        };
+        self.console.print(self.locale.text(result));
+        self.set_message(result);
+    }
+
     pub(crate) fn toggle_console(&mut self, ctx: &egui::Context) {
         self.console.open = !self.console.open;
         self.console.composing = false;
         self.layout_dirty = true;
         if self.console.open {
-            if let Some(parent) = self.preferences_path.as_deref().and_then(Path::parent) {
-                self.console
-                    .load_plugins(&parent.join("plugins"), self.locale);
-            }
+            self.refresh_plugins();
             self.focus(ctx, console_id());
         } else {
             self.focus_editor(ctx);
@@ -246,15 +353,23 @@ impl App {
             "clear" | "stats" => self.console.print(locale.text("console-no-args")),
             "goto-line" => self.console_goto_line(args.parse().ok()),
             _ => {
-                let commands = edit_command(name)
-                    .map(|cmd| vec![cmd])
-                    .or_else(|| self.console.plugins.get(name).cloned());
-                match commands {
-                    Some(commands) if args.is_empty() => self.run_console_commands(&commands, ctx),
-                    Some(_) => self.console.print(locale.text("console-no-args")),
-                    None => self
-                        .console
-                        .print(locale.with("console-unknown", [("name", name.into())])),
+                if let Some(cmd) = edit_command(name) {
+                    if args.is_empty() {
+                        self.run_console_commands(&[cmd], ctx);
+                    } else {
+                        self.console.print(locale.text("console-no-args"));
+                    }
+                } else if let Some(id) = self.console.plugins.resolve(name).map(str::to_owned) {
+                    if args.is_empty() {
+                        self.execute_plugin(&id, ctx);
+                    } else {
+                        self.console.print(locale.text("console-no-args"));
+                    }
+                } else {
+                    let message = self.console.plugins.ambiguity(name, locale).unwrap_or_else(|| {
+                        locale.with("console-unknown", [("name", name.into())]).into_owned()
+                    });
+                    self.console.print(message);
                 }
             }
         }
@@ -279,7 +394,9 @@ impl App {
                     self.console.print(locale.text("console-unavailable"));
                 }
             }
-            "u" if args.is_empty() => self.run_console_commands(&[&Cmd::Undo], ctx),
+            "u" if args.is_empty() => {
+                self.run_console_commands(&[&Cmd::Undo], ctx);
+            }
             "u" => self.console.print(locale.text("console-no-args")),
             "$" => self.console_goto_line(args.is_empty().then_some(last_line)),
             _ if is_ex_line_number(name) => {
@@ -333,21 +450,24 @@ impl App {
         }
     }
 
-    fn run_console_commands(&mut self, commands: &[&Cmd], ctx: &egui::Context) {
+    fn console_commands_blocker(&self, commands: &[&Cmd]) -> Option<&'static str> {
         if !commands.iter().all(|cmd| self.available_command(cmd)) {
-            self.console.print(self.locale.text("console-unavailable"));
-            return;
+            return Some("console-unavailable");
         }
         let read_only = self
             .tabs
             .get(self.cur)
             .is_some_and(super::Tab::is_read_only);
-        let edits = commands.iter().any(|cmd| cmd.edits_document());
-        if read_only && edits {
-            self.console
-                .print(self.locale.text("status-document-read-only"));
-            return;
+        (read_only && commands.iter().any(|cmd| cmd.edits_document()))
+            .then_some("status-document-read-only")
+    }
+
+    fn run_console_commands(&mut self, commands: &[&Cmd], ctx: &egui::Context) -> &'static str {
+        if let Some(blocker) = self.console_commands_blocker(commands) {
+            self.console.print(self.locale.text(blocker));
+            return blocker;
         }
+        let edits = commands.iter().any(|cmd| cmd.edits_document());
         let revision = self.buf().map(Buffer::revision);
         for &cmd in commands {
             self.run(cmd.clone(), ctx);
@@ -358,5 +478,6 @@ impl App {
             "console-done"
         };
         self.console.print(self.locale.text(result));
+        result
     }
 }

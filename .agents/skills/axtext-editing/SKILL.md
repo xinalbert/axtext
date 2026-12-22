@@ -19,16 +19,24 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   For IME work, check where composing text is displayed and where committed
   text enters the normal edit path.
 - Use `edit_command_name` in `src/ui/console.rs` for editor command names in
-  console help and completion. Resolve plugin steps through the same lookup as
-  console input, accepting the old `cmd-` spelling for existing definitions.
-  Shortcut settings still use the `Cmd::describe()` IDs. Keep `.py` command
-  definitions within the syntax in the [console guide](../../../docs/editor.md#command-console).
+  console help and completion. Add supported recipe steps to `PLUGIN_COMMANDS`
+  so console input and recipes use the same names, including the old `cmd-`
+  spelling. Keep undo and redo available from the console itself.
+  Shortcut settings still use the `Cmd::describe()` IDs. Starlark plugins
+  use `.star` and share the command registry between menus and the console.
+  Run editor operations on a buffer draft, reject writes for read-only tabs,
+  and commit through Buffer only after the entire script succeeds. Queue the
+  resolved `Cmd` from AppKit when an item is
+  clicked because plugin reloads can reuse menu indices. Keep the qualified
+  plugin ID in menu actions and use short names for console input. Resolve
+  aliases through the same registry in execution, help, and completion.
 - Parse Vim-style commands in the console and route edits through `Cmd`.
   Sorting an explicit range uses buffer line bounds and preserves the editor's
   selection and undo history. Keep save and close on the existing file paths.
   When adding a console command, give its accepted forms a `:help` topic with
   usage and a runnable example. Plugin help derives its command and ordered
-  steps from the loaded definition.
+  steps from the compiled definition. Read the description from the AST's
+  first string statement so comment markers inside it stay in the help text.
 - Route plain Tab in the console to completion and cancel egui focus
   traversal in the key handler, including before the field's focus filter
   takes effect. In component tests, send both press and release with

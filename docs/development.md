@@ -52,7 +52,7 @@ layout metrics, colors and keybindings.
 | `src/i18n.rs` and `locales/` | Interface language resolution and Fluent resources |
 | [`src/buffer.rs`](../src/buffer.rs), [`buffer/persistence.rs`](../src/buffer/persistence.rs) | Text model, multi-caret edits and undo, document loading and save state |
 | [`src/cmd.rs`](../src/cmd.rs), [`src/commands.rs`](../src/commands.rs), [`src/commands/`](../src/commands/) | Command and input types, dispatch, navigation, find/replace and palette actions |
-| [`src/ui/console.rs`](../src/ui/console.rs), [`src/ui/console/plugin.rs`](../src/ui/console/plugin.rs), [`src/view/console.rs`](../src/view/console.rs) | Right-side command console, Python-style command definitions and input widget |
+| [`src/ui/console.rs`](../src/ui/console.rs), [`src/ui/console/plugin/`](../src/ui/console/plugin/), [`src/view/console.rs`](../src/view/console.rs) | Right-side command console, Starlark plugin API, and input widget |
 | `src/ui/directories.rs` | Project folder enumeration for quick open and the sidebar |
 | [`src/ui/files.rs`](../src/ui/files.rs) | File lifecycle, save and reload confirmation, and background results |
 | [`src/table.rs`](../src/table.rs), [`src/ui/table_preview.rs`](../src/ui/table_preview.rs), [`src/view/table_preview.rs`](../src/view/table_preview.rs) | CSV/TSV parsing, per-tab preview, and virtualized table rendering |

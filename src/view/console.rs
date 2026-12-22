@@ -76,7 +76,10 @@ pub(super) fn show(
             }
             for line in &console.output {
                 if line.starts_with("> ") {
-                    ui.add(egui::Label::new(syntax::command_job(line, &font, pal)).wrap());
+                    let job = syntax::command_job(line, &font, pal, |name| {
+                        console.plugins.resolve(name).is_some()
+                    });
+                    ui.add(egui::Label::new(job).wrap());
                 } else {
                     ui.add(
                         egui::Label::new(
@@ -119,8 +122,11 @@ pub(super) fn show(
             pal.panel_fg,
         );
 
+    let plugins = &console.plugins;
     let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
-        let mut job = syntax::command_job(text.as_str(), &font, pal);
+        let mut job = syntax::command_job(text.as_str(), &font, pal, |name| {
+            plugins.resolve(name).is_some()
+        });
         job.break_on_newline = false;
         job.keep_trailing_whitespace = true;
         ui.fonts_mut(|fonts| fonts.layout_job(job))

@@ -82,6 +82,9 @@ pub enum Cmd {
     FontReset,
     ToggleMinimap,
     ToggleConsole,
+    RunPlugin(String),
+    ReloadPlugins,
+    OpenPluginsFolder,
     ToggleCodeOutline,
     ToggleOutlineFollow,
     ToggleOutlineBrackets,
@@ -141,6 +144,7 @@ impl Cmd {
                 | Self::OpenFolder(_) | Self::Save | Self::SaveAll | Self::Close | Self::CloseAll
                 | Self::CloseWindow | Self::Quit | Self::NextFile | Self::PrevFile
                 | Self::SelectTab(_) | Self::MoveFileLeft | Self::MoveFileRight | Self::MoveToNewWindow
+                | Self::ReloadPlugins | Self::OpenPluginsFolder
         )
     }
 
@@ -236,6 +240,9 @@ impl Cmd {
             FontReset => ("cmd-font-reset", "⌘0"),
             ToggleMinimap => ("cmd-toggle-minimap", "⌘K ⌘M"),
             ToggleConsole => ("cmd-toggle-console", ""),
+            RunPlugin(_) => ("plugins-run", ""),
+            ReloadPlugins => ("plugins-reload", ""),
+            OpenPluginsFolder => ("plugins-open-folder", ""),
             ToggleCodeOutline => ("cmd-toggle-code-outline", ""),
             ToggleOutlineFollow => ("cmd-toggle-outline-follow", ""),
             ToggleOutlineBrackets => ("outline-brackets", ""),
@@ -292,6 +299,7 @@ impl Cmd {
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
             LineTool(_) | SortLineRange { .. } => "menu-text",
+            RunPlugin(_) | ReloadPlugins | OpenPluginsFolder => "menu-plugins",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence
@@ -330,6 +338,7 @@ impl Cmd {
                 | CancelOpen | CloseWindow | Quit | GotoOverlay | CommandPalette
                 | ToggleSideBar | ShowGit | FindInFiles | HidePanel | TogglePanel | ShowOutput
                 | RunExternalCommand | LaunchExternalCommand(_) | StopExternalCommand
+                | ReloadPlugins | OpenPluginsFolder
                 | FontLarger | FontSmaller | FontReset | ToggleMinimap | ToggleCodeOutline
                 | ToggleOutlineFollow | ToggleOutlineBrackets | ToggleRulers
                 | ToggleWordWrap | ToggleCentered | ToggleWhitespace | SelectWhitespace | SetWhitespace(_)

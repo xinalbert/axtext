@@ -1337,10 +1337,49 @@ impl Buffer {
     }
 
     pub fn select_all(&mut self) {
-        self.regions = vec![Region::sel(
-            Pt::new(0, 0),
-            Pt::new(self.lines.len() - 1, self.line_len(self.lines.len() - 1)),
-        )];
+        let range = self.document_range();
+        self.regions = vec![Region::sel(range.start, range.end)];
+    }
+
+    pub(crate) fn document_range(&self) -> Range<Pt> {
+        let last = self.lines.len() - 1;
+        Pt::default()..Pt::new(last, self.line_len(last))
+    }
+
+    pub(crate) fn plugin_draft(&self) -> Self {
+        let mut draft = self.clone();
+        draft.clear_plugin_history();
+        draft
+    }
+
+    pub(crate) fn clear_plugin_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    pub(crate) fn plugin_text_bytes(&self) -> usize {
+        self.estimated_bytes
+    }
+
+    pub(crate) fn plugin_text(&self) -> String {
+        self.text_in(self.document_range())
+    }
+
+    pub(crate) fn commit_plugin_draft(&mut self, mut draft: Self, now_ms: f64) -> bool {
+        if self.lines == draft.lines {
+            if self.regions != draft.regions {
+                self.set_regions(draft.regions);
+            }
+            return false;
+        }
+        self.begin_edit(now_ms, true);
+        draft.undo = std::mem::take(&mut self.undo);
+        draft.redo = std::mem::take(&mut self.redo);
+        draft.revision = self.revision;
+        draft.version = self.version;
+        draft.last_edit_ms = self.last_edit_ms;
+        *self = draft;
+        true
     }
 
     /// `super+l` select line, `primary+shift+up/down` extend by line.
