@@ -86,7 +86,7 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
             Command(ToggleTablePreview),
             Submenu(
                 "menu-panels",
-                &[ToggleSideBar, ShowGit, ToggleMinimap, ToggleCodeOutline, ToggleOutlineFollow],
+                &[ToggleSideBar, ShowGit, ToggleMinimap, ToggleCodeOutline, ToggleOutlineFollow, ToggleConsole],
             ),
             Submenu(
                 "menu-text-markers",
@@ -144,6 +144,7 @@ pub(crate) fn check_label(cmd: &Cmd) -> Option<&'static str> {
         ToggleReadOnly => "menu-read-only",
         ToggleSideBar => "menu-sidebar",
         ToggleMinimap => "menu-right-navigation",
+        ToggleConsole => "console-title",
         ToggleCodeOutline => "menu-outline",
         ToggleOutlineFollow => "menu-outline-follow",
         ToggleRulers => "menu-column-rulers",
@@ -167,6 +168,7 @@ pub(crate) fn is_checked(app: &App, cmd: &Cmd) -> bool {
         ToggleReadOnly => app.tabs.get(app.cur).is_some_and(|tab| tab.locked),
         ToggleSideBar => app.side_open,
         ToggleMinimap => !app.settings.hide_minimap,
+        ToggleConsole => app.console.open && app.available_command(cmd),
         ToggleCodeOutline => app.settings.code_outline,
         ToggleOutlineFollow => app.settings.outline_follow_editor,
         ToggleRulers => app.settings.show_rulers,

@@ -23,9 +23,30 @@ impl LineTool {
 
 impl Buffer {
     pub(crate) fn apply_line_tool(&mut self, tool: LineTool, now_ms: f64) {
+        self.apply_line_tool_to_blocks(tool, self.line_tool_blocks(), now_ms);
+    }
+
+    pub(crate) fn sort_line_range(&mut self, range: Range<usize>, now_ms: f64) {
+        let range = range.start..range.end.min(self.text_line_count());
+        if !range.is_empty() {
+            self.apply_line_tool_to_blocks(LineTool::Sort, [range], now_ms);
+        }
+    }
+
+    pub(crate) fn text_line_count(&self) -> usize {
+        // The empty row after a final separator represents EOF, not a text line.
+        self.lines.len() - usize::from(self.lines.back().is_some_and(|row| row.is_empty()))
+    }
+
+    fn apply_line_tool_to_blocks(
+        &mut self,
+        tool: LineTool,
+        blocks: impl IntoIterator<Item = Range<usize>>,
+        now_ms: f64,
+    ) {
         let mut replacements = Vec::new();
         let mut deletions: Vec<Range<usize>> = Vec::new();
-        for block in self.line_tool_blocks() {
+        for block in blocks {
             let rows = block.clone().map(|line| self.lines[line].as_ref());
             match tool {
                 LineTool::Sort => {
@@ -102,8 +123,7 @@ impl Buffer {
     }
 
     fn line_tool_blocks(&self) -> Vec<Range<usize>> {
-        // The empty row after a final separator represents EOF, not a text line.
-        let end = self.lines.len() - usize::from(self.lines.back().is_some_and(|r| r.is_empty()));
+        let end = self.text_line_count();
         if self.regions.len() == 1 && self.regions[0].is_empty() {
             return (end > 0).then_some(0..end).into_iter().collect();
         }

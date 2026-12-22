@@ -84,6 +84,570 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
     render_frame(app, ctx, events).drop_without_applying_deltas();
 }
 
+#[test]
+fn console_button_runs_commands_in_the_active_pane() {
+    let ctx = Context::default();
+    let settings = Settings {
+        git_enabled: false,
+        side_bar_visible: false,
+        panel_visible: false,
+        hide_minimap: false,
+        code_outline: false,
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::from_text("untouched", &app.settings));
+    app.run(Cmd::SplitRight, &ctx);
+    let target = app.cur;
+    assert_ne!(target, 0);
+    app.tabs[target].buf = Buffer::from_text("z\na\nb", &app.settings);
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let button = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == ">_ Console" => {
+            Some(text.visual_bounding_rect().center())
+        }
+        _ => None,
+    }).expect("console button");
+    output.drop_without_applying_deltas();
+    assert!(app.reg.minimap.is_positive() && button.y > app.reg.minimap.bottom());
+    frame(&mut app, &ctx, vec![Event::PointerMoved(button)]);
+    for pressed in [true, false] {
+        frame(&mut app, &ctx, vec![Event::PointerButton {
+            pos: button, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+        }]);
+    }
+    assert!(app.console.open);
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.reg.minimap.is_positive());
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+
+    frame(&mut app, &ctx, vec![Event::Text("sort-lines".into()), key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nb\nz");
+    assert_eq!(app.tabs[0].buf.line_text(0), "untouched");
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    assert!(app.console.output.iter().any(|line| line == "> sort-lines"));
+
+    frame(&mut app, &ctx, vec![Event::Text("draft".into())]);
+    frame(&mut app, &ctx, vec![key(Key::ArrowUp, Modifiers::NONE)]);
+    assert_eq!(app.console.input, "sort-lines");
+    frame(&mut app, &ctx, vec![key(Key::ArrowDown, Modifiers::NONE)]);
+    assert_eq!(app.console.input, "draft");
+    app.console.input.clear();
+    frame(&mut app, &ctx, vec![Event::Text("undo".into()), key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "z\na\nb");
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::Text("cmd-redo".into()), key(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nb\nz");
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(app.editor_has_input(&ctx));
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.reg.minimap.is_positive());
+}
+
+#[test]
+fn console_runs_vim_style_commands_without_changing_editor_input() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("lines.txt");
+    let original = "z\nc\nb\na\n";
+    std::fs::write(&path, original).unwrap();
+    app.open_path(&path, &ctx);
+    let original_tab = app.tabs[app.cur].id;
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    let submit = |app: &mut App, command: &str| {
+        frame(app, &ctx, vec![Event::Text(command.into()), key(Key::Enter, Modifiers::NONE)]);
+    };
+
+    submit(&mut app, ":help sort");
+    assert!(
+        app.console
+            .output
+            .iter()
+            .any(|line| line.contains(":2,5sort"))
+    );
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+
+    submit(&mut app, ":$");
+    assert_eq!(app.buf().unwrap().head(), Pt::new(3, 0));
+    submit(&mut app, ":2");
+    assert_eq!(app.buf().unwrap().head(), Pt::new(1, 0));
+    submit(&mut app, ":2,99sort");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    app.tabs[app.cur].buf.set_regions(vec![Region::sel(Pt::new(0, 0), Pt::new(0, 1))]);
+    let selections = app.buf().unwrap().regions().to_vec();
+    submit(&mut app, ":2,$sort");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "z\na\nb\nc\n");
+    assert_eq!(app.buf().unwrap().regions(), selections);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    submit(&mut app, ":redo");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "z\na\nb\nc\n");
+    submit(&mut app, ":%sort");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nb\nc\nz\n");
+
+    submit(&mut app, ":w");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\nc\nz\n");
+    assert!(!app.buf().unwrap().dirty);
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    frame(&mut app, &ctx, vec![Event::Text("dd".into())]);
+    assert!(app.buf().unwrap().as_text(&app.settings).contains("dd"));
+    app.focus(&ctx, console_id());
+    submit(&mut app, ":q");
+    assert!(matches!(app.file_dialog(), Some(super::files::FileDialog::Close(tab)) if tab.id == original_tab));
+    app.cancel_close();
+}
+
+#[test]
+fn console_highlights_input_and_echo_with_the_active_palette() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    let pal = app.pal;
+    let check = |mut frame: egui::FullOutput, text: &str, colors: &[(&str, egui::Color32)]| {
+        frame.textures_delta.clear();
+        let job = frame
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.job.as_ref())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                let rendered: Vec<_> = frame
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(shape) => Some(shape.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                panic!("missing colored console command {text:?} in {rendered:?}");
+            });
+        for &(token, color) in colors {
+            let index = egui::text::ByteIndex(text.find(token).unwrap());
+            assert_eq!(job.format_at_byte(index).color, color, "{token}");
+        }
+    };
+    for (input, colors) in [
+        (
+            ":help :2,$sort",
+            &[
+                ("help", pal.keyword),
+                ("2", pal.number),
+                ("sort", pal.keyword),
+            ][..],
+        ),
+        (
+            ":plugin.text-tools.tidy",
+            &[("plugin.text-tools.tidy", pal.support)][..],
+        ),
+    ] {
+        frame(&mut app, &ctx, vec![Event::Text(input.into())]);
+        assert_eq!(app.console.input, input);
+        // TextEdit replaces the placeholder on the next frame after typing.
+        check(render_frame(&mut app, &ctx, vec![]), input, colors);
+        frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+        check(
+            render_frame(&mut app, &ctx, vec![]),
+            &format!("> {input}"),
+            colors,
+        );
+    }
+}
+
+#[test]
+fn console_scrolling_keeps_older_output_in_view_until_returning_to_latest() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let document = "editor text\n".repeat(150);
+    app.tabs[0].buf = Buffer::from_text(&document, &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    app.console
+        .output
+        .extend((0..180).map(|row| format!("Console row {row}")));
+    frame(&mut app, &ctx, vec![]);
+
+    let visible_row = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    return None;
+                };
+                let pos = text.visual_bounding_rect().center();
+                let row = text
+                    .galley
+                    .text()
+                    .strip_prefix("Console row ")?
+                    .parse::<usize>()
+                    .ok()?;
+                shape.clip_rect.contains(pos).then_some((row, pos))
+            })
+            .max_by_key(|&(row, _)| row)
+            .expect("visible console row")
+    };
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let (last, pos) = visible_row(&output);
+    output.drop_without_applying_deltas();
+    assert_eq!(last, 179);
+
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerMoved(pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 200.0),
+                source: egui::MouseWheelSource::Trackpad,
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let (after_wheel, _) = visible_row(&output);
+    output.drop_without_applying_deltas();
+    assert!(after_wheel < last);
+    assert_eq!(app.buf().unwrap().scroll_y, 0.0);
+
+    let editor = app.reg.text.center();
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerMoved(editor),
+            key(Key::PageUp, Modifiers::NONE),
+        ],
+    );
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let (older, _) = visible_row(&output);
+    output.drop_without_applying_deltas();
+    assert!(older < after_wheel);
+    app.console.output.push_back("Console row 180".to_owned());
+
+    let output = render_frame(&mut app, &ctx, vec![]);
+    assert_eq!(visible_row(&output).0, older);
+    let latest = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "↓" => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .expect("latest output button");
+    output.drop_without_applying_deltas();
+    frame(&mut app, &ctx, vec![Event::PointerMoved(latest)]);
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::PointerButton {
+                pos: latest,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    frame(&mut app, &ctx, vec![]);
+    let output = render_frame(&mut app, &ctx, vec![]);
+    assert_eq!(visible_row(&output).0, 180);
+    output.drop_without_applying_deltas();
+    app.console.output.push_back("Console row 181".to_owned());
+    frame(&mut app, &ctx, vec![]);
+    let output = render_frame(&mut app, &ctx, vec![]);
+    assert_eq!(visible_row(&output).0, 181);
+    output.drop_without_applying_deltas();
+}
+
+#[test]
+fn console_tab_suggests_and_completes_commands_without_running_them() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let original = "z\na\nb";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    let type_and_complete = |text: &str| {
+        let mut events = vec![Event::Text(text.into())];
+        events.extend(tap_tab(Modifiers::NONE));
+        events
+    };
+    frame(&mut app, &ctx, tap_tab(Modifiers::NONE));
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    let candidates = app.console.output.back().unwrap();
+    assert!(candidates.contains(":sort") && candidates.contains("stats"));
+    assert!(!candidates.contains("cmd-"));
+
+    frame(&mut app, &ctx, type_and_complete(":so"));
+    assert_eq!(app.console.input, ":so");
+    let candidates = app.console.output.back().unwrap();
+    assert!(candidates.contains(":sort") && candidates.contains(":sort-lines"));
+
+    app.console.input.clear();
+    egui::text_edit::TextEditState::default().store(&ctx, console_id());
+    frame(&mut app, &ctx, type_and_complete(":%so"));
+    assert_eq!(app.console.input, ":%sort");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nb\nz");
+
+    frame(&mut app, &ctx, type_and_complete(":hel"));
+    assert_eq!(app.console.input, ":help ");
+    frame(&mut app, &ctx, type_and_complete("stat"));
+    assert_eq!(app.console.input, ":help stats");
+    frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(app.console.output.back().unwrap().contains("Example"));
+
+    frame(&mut app, &ctx, type_and_complete("not-a-command"));
+    assert_eq!(app.console.input, "not-a-command");
+    assert!(
+        app.console
+            .output
+            .back()
+            .unwrap()
+            .starts_with("No matching")
+    );
+
+    let len = app.console.output.len();
+    let mut composing = vec![Event::Ime(egui::ImeEvent::Preedit {
+        text: "s".into(),
+        active_range_chars: None,
+    })];
+    composing.extend(tap_tab(Modifiers::NONE));
+    frame(&mut app, &ctx, composing);
+    assert_eq!(app.console.output.len(), len);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+}
+
+#[test]
+fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
+    use crate::i18n::Language;
+
+    let ctx = Context::default();
+    let topics = [
+        ("help", ":help sort"),
+        ("clear", ":clear"),
+        ("stats", ":stats"),
+        ("goto-line 12", ":goto-line 12"),
+        ("<line>", ":12"),
+        (":12", ":12"),
+        (":$", ":$"),
+        ("sort", ":%sort"),
+        (":%sort", ":2,5sort"),
+        (":2,5sort", ":2,$sort"),
+        (":<first>,<last>sort", ":2,5sort"),
+        ("w", ":w"),
+        ("write", ":w"),
+        ("q", ":q"),
+        ("quit", ":q"),
+        ("sort-lines", ":sort-lines"),
+        ("cmd-sort-lines", ":sort-lines"),
+        ("unique-lines", ":unique-lines"),
+        ("cmd-unique-lines", ":unique-lines"),
+        ("remove-blank-lines", ":remove-blank-lines"),
+        ("cmd-remove-blank-lines", ":remove-blank-lines"),
+        ("trim-lines", ":trim-lines"),
+        ("cmd-trim-lines", ":trim-lines"),
+        ("select-all", ":select-all"),
+        ("cmd-select-all", ":select-all"),
+        ("u", ":u"),
+        ("undo", ":u"),
+        ("cmd-undo", ":u"),
+        ("redo", ":redo"),
+        ("cmd-redo", ":redo"),
+    ];
+    for (language, usage, example, unknown) in [
+        (Language::English, "Usage", "Example", "No help for"),
+        (Language::SimplifiedChinese, "用法", "示例", "没有找到"),
+    ] {
+        let mut app = App::new(
+            Settings {
+                interface_language: language,
+                ..Settings::default()
+            },
+            &[],
+            None,
+            None,
+        );
+        let original = "z\na\nb";
+        app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+        let regions = app.buf().unwrap().regions().to_vec();
+        let revision = app.buf().unwrap().revision();
+        for (topic, command) in topics {
+            let start = app.console.output.len();
+            app.console.input = format!(":help {topic}");
+            app.submit_console(&ctx);
+            let mut output = app.console.output.iter().skip(start + 1);
+            let description = output.next().expect("command description");
+            assert!(!description.starts_with("console-help-"), "{topic}");
+            let usage_line = output.next().unwrap();
+            assert!(
+                usage_line.starts_with(usage) && !usage_line.contains("cmd-"),
+                "{topic}"
+            );
+            assert!(
+                output.any(|line| line.starts_with(example) && line.contains(command)),
+                "{topic}"
+            );
+        }
+        app.console.input = ":help unknown".to_owned();
+        app.submit_console(&ctx);
+        assert!(app.console.output.back().unwrap().starts_with(unknown));
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+        assert_eq!(app.buf().unwrap().revision(), revision);
+        assert_eq!(app.buf().unwrap().regions(), regions);
+        assert!(app.file_dialog().is_none());
+    }
+}
+
+#[test]
+fn console_loads_declarative_plugins_and_rejects_external_commands() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("text-tools.py"),
+        r#"# Commands for the active document
+def tidy():
+    run("trim-lines")
+    run('remove-blank-lines') # Ignore empty lines
+    run("unique-lines")
+    run("sort-lines")
+
+def select_text():
+    run("cmd-select-all")
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugins.join("invalid.py"),
+        "def trim():\n    run(\"cmd-trim-lines\")\ndef launch():\n    run(\"cmd-run-external\")\n",
+    )
+    .unwrap();
+    std::fs::write(plugins.join("general-python.py"), "import os\n").unwrap();
+    app.tabs[0].buf = Buffer::from_text(" z \n\na\n z ", &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    assert!(
+        app.console
+            .output
+            .iter()
+            .any(|line| line.contains("Line") && line.contains("cmd-run-external"))
+    );
+    assert!(
+        app.console
+            .output
+            .iter()
+            .any(|line| line.contains("general-python.py") && line.contains("run(\"sort-lines\")"))
+    );
+    let start = app.console.output.len();
+    submit(&mut app, ":help");
+    assert!(app.console.output.iter().any(|line| line == "sort-lines"));
+    assert!(
+        app.console
+            .output
+            .iter()
+            .skip(start)
+            .all(|line| !line.contains("cmd-"))
+    );
+    assert!(
+        app.console
+            .output
+            .iter()
+            .any(|line| line == ":<first>,<last>sort")
+    );
+    assert!(
+        app.console
+            .output
+            .iter()
+            .any(|line| line == "plugin.text-tools.tidy")
+    );
+    assert!(
+        app.console
+            .output
+            .iter()
+            .any(|line| line == "plugin.text-tools.select_text")
+    );
+    assert!(
+        !app.console
+            .output
+            .iter()
+            .any(|line| line == "plugin.invalid.trim")
+    );
+    assert!(
+        !app.console
+            .output
+            .iter()
+            .any(|line| line == "plugin.invalid.launch")
+    );
+    frame(&mut app, &ctx, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::Text(":help plugin.text-tools.t".into()),
+            key(Key::Tab, Modifiers::NONE),
+        ],
+    );
+    assert_eq!(app.console.input, ":help plugin.text-tools.tidy");
+    let start = app.console.output.len();
+    submit(&mut app, ":help :plugin.text-tools.tidy");
+    let lines: Vec<_> = app.console.output.iter().skip(start).collect();
+    assert!(lines[1].starts_with("Usage") && lines[1].contains(":plugin.text-tools.tidy"));
+    assert!(lines[2].starts_with("Example") && lines[2].contains(":plugin.text-tools.tidy"));
+    assert_eq!(
+        lines[4],
+        "trim-lines → remove-blank-lines → unique-lines → sort-lines",
+    );
+    submit(&mut app, "plugin.invalid.launch");
+    submit(&mut app, "cmd-run-external");
+    assert!(app.overlay.is_none());
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), " z \n\na\n z ");
+    app.tabs[0].locked = true;
+    submit(&mut app, ":plugin.text-tools.tidy");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), " z \n\na\n z ");
+    app.tabs[0].locked = false;
+    submit(&mut app, "plugin.text-tools.tidy");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nz");
+    submit(&mut app, "goto-line 2");
+    assert_eq!(app.buf().unwrap().head(), Pt::new(1, 0));
+    submit(&mut app, "stats");
+    assert!(app.console.output.back().unwrap().contains("2 lines"));
+    submit(&mut app, "plugin.text-tools.select_text");
+    assert_eq!(app.buf().unwrap().selected_char_count(), 3);
+}
+
 fn render_frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> egui::FullOutput {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))),

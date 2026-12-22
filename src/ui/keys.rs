@@ -1,7 +1,8 @@
 //! Keyboard shortcut dispatch and platform-specific editor bindings.
 
 use super::{
-    find_id, outline_id, overlay_id, project_search, prompt_id, replace_id, source_control, App,
+    console_id, find_id, outline_id, overlay_id, project_search, prompt_id, replace_id,
+    source_control, App,
 };
 use crate::cmd::{Cmd, Intent, PanelKind};
 use egui::{os::OperatingSystem, Context, Key, Modifiers};
@@ -10,6 +11,24 @@ impl App {
     pub(super) fn on_key(&mut self, key: egui::Key, m: &Modifiers, repeat: bool, ctx: &egui::Context) {
         use Cmd::*;
         let field = self.focused_field(ctx);
+        if key == Key::Escape && !m.any() && self.console.open && !self.console.composing
+            && (field == Some(console_id())
+                || (field.is_none() && ctx.memory(|memory| memory.had_focus_last_frame(console_id()))))
+        {
+            self.focus_editor(ctx);
+            return;
+        }
+        if field == Some(console_id()) {
+            if key == Key::Tab && (!m.any() || m.shift_only()) {
+                let direction = if m.shift {
+                    egui::FocusDirection::Previous
+                } else {
+                    egui::FocusDirection::None
+                };
+                ctx.memory_mut(|memory| memory.move_focus(direction));
+            }
+            return;
+        }
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
         if self.chord.is_none() && self.preedit.is_empty() && self.editor_has_input(ctx) {
             if let Some(cmd) = self.settings.key_bindings.command(key, *m, mac) {

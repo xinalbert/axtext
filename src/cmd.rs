@@ -41,6 +41,7 @@ pub enum Cmd {
     DeleteLine,
     JoinLines,
     LineTool(crate::buffer::LineTool),
+    SortLineRange { start: usize, end: usize },
     Indent,
     Outdent,
     SwapLineUp,
@@ -80,6 +81,7 @@ pub enum Cmd {
     FontSmaller,
     FontReset,
     ToggleMinimap,
+    ToggleConsole,
     ToggleCodeOutline,
     ToggleOutlineFollow,
     ToggleOutlineBrackets,
@@ -193,6 +195,7 @@ impl Cmd {
             DeleteLine => ("cmd-delete-line", ""),
             JoinLines => ("cmd-join-lines", ""),
             LineTool(tool) => (tool.message_id(), ""),
+            SortLineRange { .. } => (crate::buffer::LineTool::Sort.message_id(), ""),
             Indent => ("cmd-indent", "⌘]"),
             Outdent => ("cmd-outdent", "⌘["),
             SwapLineUp => ("cmd-swap-line-up", "⌃⌘↑"),
@@ -232,6 +235,7 @@ impl Cmd {
             FontSmaller => ("cmd-font-smaller", "⌘-"),
             FontReset => ("cmd-font-reset", "⌘0"),
             ToggleMinimap => ("cmd-toggle-minimap", "⌘K ⌘M"),
+            ToggleConsole => ("cmd-toggle-console", ""),
             ToggleCodeOutline => ("cmd-toggle-code-outline", ""),
             ToggleOutlineFollow => ("cmd-toggle-outline-follow", ""),
             ToggleOutlineBrackets => ("outline-brackets", ""),
@@ -287,7 +291,7 @@ impl Cmd {
             New | Open | CompareFiles | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
-            LineTool(_) => "menu-text",
+            LineTool(_) | SortLineRange { .. } => "menu-text",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence
@@ -361,6 +365,7 @@ impl Cmd {
                 | DeleteLine
                 | JoinLines
                 | LineTool(_)
+                | SortLineRange { .. }
                 | Indent
                 | Outdent
                 | SwapLineUp

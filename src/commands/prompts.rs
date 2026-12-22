@@ -91,6 +91,7 @@ pub(crate) fn command_list() -> Vec<Cmd> {
         FontSmaller,
         FontReset,
         ToggleMinimap,
+        ToggleConsole,
         ToggleCodeOutline,
         ToggleOutlineFollow,
         ToggleOutlineBrackets,

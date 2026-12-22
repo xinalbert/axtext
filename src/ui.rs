@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 mod component_tests;
+pub(crate) mod console;
 mod directories;
 mod external_commands;
 pub(crate) mod file_actions;
@@ -50,7 +51,7 @@ pub mod workspace;
 pub(crate) use files::{file_name, FileDialog};
 pub(crate) use files::comparison::TAB_ID as FILE_COMPARISON_TAB;
 use fonts::install_fonts;
-pub(crate) use input::outline_id;
+pub(crate) use input::{console_id, outline_id};
 pub use input::{edit_id, find_id, overlay_id, palette_id, prompt_id, replace_id};
 pub use screenshot::{image_spread, write_png, Shot};
 pub use tab::Tab;
@@ -161,6 +162,7 @@ pub struct App {
     pub(crate) project_search: project_search::Panel,
     find_actions: Vec<Cmd>,
     pub output_lines: Vec<String>,
+    pub(crate) console: console::Console,
     external_command: Option<external_commands::Job>,
     pub chord: Option<egui::Key>,
     pub drag_base: Option<Pt>,
@@ -279,6 +281,7 @@ impl App {
             project_search: project_search::Panel::default(),
             find_actions: Vec::new(),
             output_lines: Vec::new(),
+            console: console::Console::default(),
             external_command: None,
             chord: None,
             drag_base: None,

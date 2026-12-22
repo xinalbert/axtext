@@ -11,6 +11,7 @@
 
 pub(crate) mod about;
 mod activity;
+mod console;
 pub(crate) mod dialog;
 mod diff;
 mod editor;

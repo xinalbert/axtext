@@ -401,6 +401,20 @@
    "source": "src/view/editor.rs scrollbar"
   },
   {
+   "name": "command console",
+   "group": "layout",
+   "value": {"open_by_default": false, "toggle_height_points": 26, "width_fraction": 0.42, "width_clamp_points": [240, 420], "width_max_fraction": 0.55, "min_pane_points": [160, 72]},
+   "source": "src/view/editor.rs and src/view/console.rs",
+   "notes": "Replaces the current editor pane's right navigation while open."
+  },
+  {
+   "name": "command console history",
+   "group": "behaviour",
+   "value": {"command_entries": 100, "output_entries": 400, "input_characters": 1024, "plugin_file_bytes": 65536},
+   "source": "src/ui/console.rs and src/view/console.rs",
+   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Opening the console reloads Python-style .py command definitions under the user configuration directory."
+  },
+  {
    "name": "window size",
    "group": "layout",
    "value": "1100, 700",

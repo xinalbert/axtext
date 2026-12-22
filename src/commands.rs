@@ -136,6 +136,9 @@ impl App {
     }
 
     pub(crate) fn available_command(&self, cmd: &Cmd) -> bool {
+        if matches!(cmd, Cmd::ToggleConsole) && self.settings_active() {
+            return false;
+        }
         if !self.table_preview_allows_command(cmd) {
             return false;
         }
@@ -380,6 +383,12 @@ impl App {
                 }
                 self.after_edit(ctx);
             }
+            SortLineRange { start, end } => {
+                if let Some(t) = self.tabs.get_mut(self.cur) {
+                    t.buf.sort_line_range(start..end, now);
+                }
+                self.after_edit(ctx);
+            }
             JoinLines => {
                 if let Some(t) = self.tabs.get_mut(self.cur) {
                     t.buf.join_lines(now);
@@ -540,6 +549,7 @@ impl App {
                 }
             }
             ShowOutput => self.show_output(),
+            ToggleConsole => self.toggle_console(ctx),
             NextFile | PrevFile | SelectTab(_) => {
                 let tabs: Vec<_> = self.visible_tabs().map(|(_, tab)| tab.id).collect();
                 let count = tabs.len();

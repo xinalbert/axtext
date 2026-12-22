@@ -24,14 +24,18 @@ pub fn prompt_id() -> Id {
     Id::unique("prompt_field")
 }
 
+pub(crate) fn console_id() -> Id {
+    Id::unique("axtext.console.input")
+}
+
 pub(crate) fn outline_id(tab: u64) -> Id {
     Id::unique("axtext.outline.search").with(tab)
 }
 
 /// All of our text fields, so focus can be checked in one pass.
-fn field_ids() -> [Id; 6] {
+fn field_ids() -> [Id; 7] {
     let [query, filter] = project_search::field_ids();
-    [overlay_id(), prompt_id(), find_id(), replace_id(), query, filter]
+    [overlay_id(), prompt_id(), find_id(), replace_id(), query, filter, console_id()]
 }
 
 impl App {

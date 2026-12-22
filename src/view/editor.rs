@@ -3,7 +3,7 @@
 mod invisibles;
 mod selection;
 
-use super::{command_buttons, file_comparison, git, mono, outline};
+use super::{command_buttons, console, file_comparison, git, mono, outline};
 use crate::buffer::{Pt, Region};
 use crate::cmd::{Cmd, PanelKind};
 use crate::paint;
@@ -46,6 +46,7 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 
     app.sync_split();
     let frame = Frame::new().fill(app.pal.background).inner_margin(Margin::same(0));
+    let mut console_action = None;
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let rect = ui.available_rect_before_wrap();
         if app.settings_form_open() {
@@ -79,8 +80,9 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             return;
         }
         let Some(split) = app.visible_split_mut() else {
-            let geometry = editor_pane(app, ui, ctx, rect, app.cur, true);
+            let (geometry, action) = editor_pane(app, ui, ctx, rect, app.cur, true);
             app.apply_pane_geometry(geometry);
+            console_action = action;
             return;
         };
         let direction = split.direction;
@@ -129,13 +131,22 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 bounds.min.y = child.cursor().top().min(bounds.bottom());
             }
             child.set_clip_rect(ui.clip_rect().intersect(bounds));
-            panes[pane] = editor_pane(app, &mut child, ctx, bounds, index, pane == active);
+            let (geometry, action) = editor_pane(app, &mut child, ctx, bounds, index, pane == active);
+            panes[pane] = geometry;
+            if action.is_some() {
+                console_action = action;
+            }
         }
         if let Some(split) = app.visible_split_mut() {
             split.panes = panes;
         }
         app.apply_pane_geometry(panes[active]);
     });
+    match console_action {
+        Some(console::Action::Toggle) => app.run(Cmd::ToggleConsole, ctx),
+        Some(console::Action::Submit) => app.submit_console(ctx),
+        None => {}
+    }
 }
 
 fn editor_pane(
@@ -145,7 +156,7 @@ fn editor_pane(
     rect: Rect,
     index: usize,
     active: bool,
-) -> crate::ui::split::Pane {
+) -> (crate::ui::split::Pane, Option<console::Action>) {
     use crate::ui::split::Pane;
 
     if app.tabs[index].table_preview.is_some() {
@@ -156,7 +167,7 @@ fn editor_pane(
                 app.close_table_preview(index, ctx);
             }
         }
-        return Pane { bounds: rect, ..Pane::default() };
+        return (Pane { bounds: rect, ..Pane::default() }, None);
     }
 
     let locale = app.locale;
@@ -164,7 +175,7 @@ fn editor_pane(
     let plain = app.tabs[index].buf.fast_layout;
     let wrap = app.settings.wrap_enabled() && !plain;
     let navigation_id = ui.scope_id().with((ctx.viewport_id(), "right-navigation"));
-    let show_mini = ctx.data_mut(|data| {
+    let navigation_visible = ctx.data_mut(|data| {
         let was_visible = data.get_temp::<bool>(navigation_id).unwrap_or(false);
         let fits = if was_visible {
             rect.width() > RIGHT_NAV_HIDE_WIDTH
@@ -175,8 +186,15 @@ fn editor_pane(
         data.insert_temp(navigation_id, visible);
         visible
     });
+    let show_console = active && app.console.open && !app.settings_active()
+        && rect.height() >= console::MIN_HEIGHT && rect.width() >= 160.0;
+    let show_mini = navigation_visible && !show_console;
     let show_outline = show_mini && app.settings.code_outline && !app.settings_active();
-    let minimap_width = if show_outline {
+    let show_console_button = show_mini && active && !app.settings_active()
+        && rect.height() >= console::MIN_HEIGHT;
+    let right_width = if show_console {
+        (rect.width() * 0.42).clamp(240.0, 420.0).min(rect.width() * 0.55)
+    } else if show_outline {
         app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45)
     } else if show_mini { MINIMAP_W } else { 0.0 };
     let scrollbar_width = 10.0;
@@ -184,15 +202,16 @@ fn editor_pane(
     let text = Rect::from_min_max(
         rect.min,
         Pos2::new(
-            (rect.right() - minimap_width - scrollbar_width).max(rect.left()),
+            (rect.right() - right_width - scrollbar_width).max(rect.left()),
             (rect.bottom() - horizontal_height).max(rect.top()),
         ),
     );
-    let minimap = if show_mini {
-        Rect::from_min_max(
-            Pos2::new(rect.right() - minimap_width, rect.top()),
-            rect.max,
-        )
+    let right = rect.with_min_x(rect.right() - right_width);
+    let toggle = right.with_min_y(right.bottom() - console::TOGGLE_HEIGHT);
+    let minimap = if show_console_button {
+        right.with_max_y(toggle.top())
+    } else if show_mini {
+        right
     } else {
         Rect::NOTHING
     };
@@ -431,8 +450,15 @@ fn editor_pane(
             outline::Action::Brackets => app.run(Cmd::ToggleOutlineBrackets, ctx),
         }
     }
-    Pane { bounds: rect, text, minimap: if show_outline { Rect::NOTHING } else { minimap }, wrap_width, doc_height }
-
+    let action = if show_console {
+        console::show(ui, right, &mut app.console, pal, locale)
+    } else if show_console_button && console::toggle(ui, toggle, pal, locale) {
+        Some(console::Action::Toggle)
+    } else {
+        None
+    };
+    let geometry = Pane { bounds: rect, text, minimap: if show_outline { Rect::NOTHING } else { minimap }, wrap_width, doc_height };
+    (geometry, action)
 }
 
 #[allow(clippy::too_many_arguments)]
