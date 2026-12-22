@@ -1,4 +1,6 @@
-use egui::{Button, Color32, FontId, Label, RichText, Stroke, Ui, Vec2};
+use crate::theme::Palette;
+use crate::view::{icons::Icon, outline_focused_button};
+use egui::{Button, Color32, FontId, Id, Label, Response, RichText, Sense, Stroke, Ui, Vec2};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -67,4 +69,38 @@ impl StatusBarStyle {
             None
         }
     }
+}
+
+pub(in crate::view) fn panel_toggle(
+    ui: &mut Ui,
+    id: Id,
+    icon: Icon,
+    pal: Palette,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+) -> Response {
+    let (_, rect) = ui.allocate_space(Vec2::new(24.0, ui.spacing().interact_size.y));
+    let enabled = enabled && ui.is_enabled();
+    let selected = enabled && selected;
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(rect, id, sense);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::Button, enabled, selected, label)
+    });
+    let hovered = enabled && response.hovered();
+    if hovered || selected {
+        let fill = if hovered { pal.widget_button_hover } else { pal.widget_bg };
+        ui.painter().rect_filled(rect.shrink(1.0), 3.0, fill);
+    }
+    let color = if selected {
+        pal.caret
+    } else if enabled {
+        pal.panel_fg
+    } else {
+        pal.text_dim
+    };
+    icon.paint(ui, rect.center(), color, 16.0);
+    outline_focused_button(ui, &response, pal);
+    response.on_hover_text(label)
 }

@@ -102,21 +102,24 @@ fn console_button_runs_commands_in_the_active_pane() {
     let target = app.cur;
     assert_ne!(target, 0);
     app.tabs[target].buf = Buffer::from_text("z\na\nb", &app.settings);
-    let output = render_frame(&mut app, &ctx, vec![]);
-    let button = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Text(text) if text.galley.text() == ">_ Console" => {
-            Some(text.visual_bounding_rect().center())
+    frame(&mut app, &ctx, vec![]);
+    let button_rect = || ctx.read_response(Id::unique("axtext.status.console")).unwrap().rect;
+    let button = button_rect();
+    assert!(app.reg.status.contains_rect(button));
+    assert!((app.reg.status.right() - button.right() - theme::STATUS_MARGIN).abs() <= 1.0);
+    assert!(app.reg.minimap.is_positive());
+    assert_eq!(app.reg.minimap.bottom(), app.reg.status.top());
+    let click = |app: &mut App| {
+        assert_eq!(button_rect(), button);
+        let pos = button.center();
+        frame(app, &ctx, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(app, &ctx, vec![Event::PointerButton {
+                pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+            }]);
         }
-        _ => None,
-    }).expect("console button");
-    output.drop_without_applying_deltas();
-    assert!(app.reg.minimap.is_positive() && button.y > app.reg.minimap.bottom());
-    frame(&mut app, &ctx, vec![Event::PointerMoved(button)]);
-    for pressed in [true, false] {
-        frame(&mut app, &ctx, vec![Event::PointerButton {
-            pos: button, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
-        }]);
-    }
+    };
+    click(&mut app);
     assert!(app.console.open);
     frame(&mut app, &ctx, vec![]);
     assert!(!app.reg.minimap.is_positive());
@@ -144,9 +147,18 @@ fn console_button_runs_commands_in_the_active_pane() {
     assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nb\nz");
     frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(app.editor_has_input(&ctx));
-    app.run(Cmd::ToggleConsole, &ctx);
+    click(&mut app);
+    assert!(!app.console.open);
+    assert!(app.editor_has_input(&ctx));
     frame(&mut app, &ctx, vec![]);
     assert!(app.reg.minimap.is_positive());
+
+    app.settings.hide_minimap = true;
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.reg.minimap.is_positive());
+    click(&mut app);
+    assert!(app.console.open);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
 }
 
 #[test]
@@ -792,18 +804,6 @@ def too_long():
 }
 
 #[test]
-fn reloading_plugins_updates_commands_and_read_only_availability() {
-    let ctx = Context::default();
-    let mut app = App::new(Settings::default(), &[], None, None);
-    let directory = tempfile::tempdir().unwrap();
-    app.preferences_path = Some(directory.path().join("Preferences.json"));
-    let plugins = directory.path().join("plugins");
-    std::fs::create_dir(&plugins).unwrap();
-    let file = plugins.join("tools.star");
-    std::fs::write(&file, "def select():\n    run(\"select-all\")\n").unwrap();
-    let select = Cmd::RunPlugin("plugin.tools.select".to_owned());
-    let clean = Cmd::RunPlugin("plugin.built_in.clean".to_owned());
-#[test]
 fn example_plugins_report_without_editing() {
     let ctx = Context::default();
     let directory = tempfile::tempdir().unwrap();
@@ -908,6 +908,18 @@ def too_many_bytes():
     assert_eq!(app.console.output.back().unwrap(), "second");
 }
 
+#[test]
+fn reloading_plugins_updates_commands_and_read_only_availability() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    let file = plugins.join("tools.star");
+    std::fs::write(&file, "def select():\n    run(\"select-all\")\n").unwrap();
+    let select = Cmd::RunPlugin("plugin.tools.select".to_owned());
+    let clean = Cmd::RunPlugin("plugin.built_in.clean".to_owned());
     app.run(Cmd::ReloadPlugins, &ctx);
     assert!(app.available_command(&select) && app.available_command(&clean));
 

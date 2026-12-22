@@ -123,9 +123,11 @@ Right navigation hides at 360 logical points of pane width and appears at 384.
 
 ## Command console
 
-Click **>_ Console** at the bottom of the outline or minimap to open the
-console in that space. You can also open it from **View → Panels → Command
-Console** or search for **Toggle Command Console** in the command palette.
+Click the **>_** icon at the far right of the bottom status bar to show or
+hide the command console. The console opens in the active editor's right
+pane, even when right navigation is hidden. You can also open it from
+**View → Panels → Command Console** or search for **Toggle Command Console**
+in the command palette.
 Press Enter to run a command and ↑ or ↓ to recall earlier input. Escape
 returns keyboard focus to the editor. The close button restores the right-side
 view. In a split window, commands apply to the active document.
@@ -207,9 +209,9 @@ removes its first occurrence, and `value in items` checks membership.
 | --- | --- |
 | `text()` | Read the current document as a string with LF line separators. |
 | `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
+| `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
 | `replace_text(value)` | Replace the whole document with a string. |
 | `replace_selection(value)` | Replace each nonempty selection with the same string. Requires a selection. |
-| `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
 | `run(name)` | Run an editor command from the table below. Later script steps see the resulting text and selection. |
 
 ```starlark
@@ -240,8 +242,6 @@ modules or load other scripts.
 Run these same commands directly in the console, for example `:uppercase`.
 Existing commands and plugin steps with a `cmd-` prefix still work.
 
-## Split editing
-
 ### Example plugins
 
 Copy [text-stats.star](../examples/plugins/text-stats.star) and
@@ -270,6 +270,8 @@ GT
 >sample-2
 AAC
 ```
+
+## Split editing
 
 Use **Window → Split Right** or **Window → Split Down** to show two documents in
 one window. Click a pane or use **Focus Other Pane** to switch. Selecting or

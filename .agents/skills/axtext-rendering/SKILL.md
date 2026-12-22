@@ -19,10 +19,13 @@ description: Change or verify axtext visual behavior, including editor and panel
   reserves space and participates in wrapping. An overlay at the caret covers
   adjacent glyphs. The `ime_preedit_reserves_visual_space_without_editing_the_document`
   component test checks layout, hit mapping, Tab, and the commit undo boundary.
-- Exclude the console toggle from the minimap rectangle. Pointer input in
-  `ui/selection.rs` uses that rectangle for scroll jumps. The
-  `console_button_runs_commands_in_the_active_pane` component test checks the
-  toggle and verifies that the open console replaces minimap hit testing.
+- Place panel toggles in the status bar using the shared widget in
+  `src/view/widgets/status_bar.rs`. In the right-to-left status group, add the
+  console button first so document indicators stay to its left. Dispatch its
+  toggle after drawing the editor so the new console input does not process the
+  same pointer release as an outside click. The
+  `console_button_runs_commands_in_the_active_pane` component test verifies
+  focus on open, closing with the same button, and opening with the minimap hidden.
 - In `src/view/console.rs`, clip scrollback to the area between the header and
   input. Set the scroll area's minimum height to zero so small panes retain
   that bound. Keep bottom-following enabled and disable animation for explicit

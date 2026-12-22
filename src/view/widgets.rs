@@ -8,6 +8,7 @@ pub(crate) use command_palette::{
     CommandPalette, CommandPaletteEvent, CommandPaletteState, CommandPaletteStyle, PaletteItem,
 };
 pub(crate) use status_bar::{StatusBarStyle, StatusItem};
+pub(super) use status_bar::panel_toggle;
 pub(crate) use tab_bar::{TabBar, TabBarEvent, TabBarStyle, TabItem};
 
 #[cfg(test)]

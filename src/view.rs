@@ -71,18 +71,24 @@ pub fn paint(app: &mut App, ui: &mut egui::Ui) {
         tabs::tab_bar(app, ui, &ctx);
     }
     app.sync_split();
-    if app.settings_active() {
+    let status_command = if app.settings_active() {
         app.draw_settings_toolbar(ui);
+        None
     } else {
-        status::status_bar(app, ui, &ctx);
+        let command = status::status_bar(app, ui, &ctx);
         activity::show(app, ui, &ctx);
         sidebar::show(app, ui, &ctx);
-    }
+        command
+    };
     if !app.settings_form_open() {
         panels::bottom_panel(app, ui, &ctx);
         panels::prompt_line(app, ui, &ctx);
     }
     editor::editor(app, ui, &ctx);
+    // On the release frame, the newly opened console input would see an outside click.
+    if let Some(command) = status_command {
+        app.run(command, &ctx);
+    }
     palette::overlay(app, &ctx);
     file_dialog::file_dialog(app, &ctx);
     app.draw_settings_confirmation(&ctx);

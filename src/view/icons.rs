@@ -16,6 +16,7 @@ pub(super) enum Icon {
     Open,
     Check,
     Sidebar,
+    Console,
 }
 
 impl Icon {
@@ -39,6 +40,10 @@ impl Icon {
                     egui::StrokeKind::Inside,
                 );
                 line((-3.0, -7.0), (-3.0, 7.0));
+            }
+            Self::Console => {
+                p.line(vec![point(-7.0, -5.0), point(-1.0, 0.0), point(-7.0, 5.0)], stroke);
+                line((1.0, 5.0), (8.0, 5.0));
             }
             Self::Files => {
                 p.rect_stroke(

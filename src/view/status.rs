@@ -1,7 +1,7 @@
 //! Full-width status bar and editor settings controls.
 
 use super::{icons, mono, outline_focused_button};
-use super::widgets::{StatusBarStyle, StatusItem};
+use super::widgets::{StatusBarStyle, StatusItem, panel_toggle};
 use crate::cmd::Cmd;
 use crate::git::Snapshot;
 use crate::theme;
@@ -14,6 +14,7 @@ use egui::{
 #[derive(Clone, Copy, Debug, Hash)]
 enum Action {
     Sidebar,
+    Console,
     Line,
     Encoding,
     Ending,
@@ -25,7 +26,7 @@ enum Action {
     Git,
 }
 
-pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<Cmd> {
     let pal = app.pal;
     let locale = app.locale;
     let saving = locale.text("status-saving");
@@ -42,6 +43,9 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     let next = locale.text("next");
     let plain = locale.text("syntax-plain");
     let mixed = locale.text("status-mixed-endings");
+    let sidebar_label = locale.text(if app.side_open { "sidebar-hide" } else { "sidebar-show" });
+    let console_label = locale.text(if app.console.open { "console-close" } else { "console-show" });
+    let console_enabled = app.available_command(&Cmd::ToggleConsole);
     let repository = app.status_repository();
     let message = if app.is_saving() {
         Some(StatusItem::text(&saving).color(pal.caret))
@@ -156,7 +160,10 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
                 |ui| {
                     ui.spacing_mut().interact_size.y = item_height;
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let toggle = sidebar_toggle(app, ui);
+                    let sidebar = panel_toggle(
+                        ui, Id::unique("axtext.status.sidebar"), icons::Icon::Sidebar,
+                        pal, &sidebar_label, app.side_open, true,
+                    );
                     let git_clicked = repository
                         .as_deref()
                         .is_some_and(|repo| repository_button(app, ui, repo, &font).clicked());
@@ -168,14 +175,18 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
                         },
                         |ui| {
                             ui.shrink_clip_rect(ui.max_rect());
-                            let mut action = None;
+                            let console = panel_toggle(
+                                ui, Id::unique("axtext.status.console"), icons::Icon::Console,
+                                pal, &console_label, app.console.open, console_enabled,
+                            );
+                            let mut action = console.clicked().then_some(Action::Console);
                             for item in right.iter().rev() {
                                 action = style.show_item(ui, item).or(action);
                             }
                             action
                         },
                     );
-                    if toggle.clicked() {
+                    if sidebar.clicked() {
                         Some(Action::Sidebar)
                     } else if git_clicked {
                         Some(Action::Git)
@@ -189,6 +200,7 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
     app.reg.status = panel.response.rect;
     match panel.inner {
         Some(Action::Sidebar) => app.run(Cmd::ToggleSideBar, ctx),
+        Some(Action::Console) => return Some(Cmd::ToggleConsole),
         Some(Action::Line) => app.run(Cmd::GotoLine, ctx),
         Some(Action::Encoding | Action::Ending) => app.run(Cmd::FileFormat, ctx),
         Some(Action::Syntax) => app.run(Cmd::SelectSyntax, ctx),
@@ -203,6 +215,7 @@ pub(super) fn status_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) 
         }
         None => {}
     }
+    None
 }
 
 fn repository_button(
@@ -264,47 +277,6 @@ fn repository_button(
     response.on_hover_text(format!("{label}\n{}", repo.root.display()))
 }
 
-fn sidebar_toggle(app: &App, ui: &mut egui::Ui) -> egui::Response {
-    let label = app.locale.text(if app.side_open {
-        "sidebar-hide"
-    } else {
-        "sidebar-show"
-    });
-    let rect = ui.allocate_space(vec2(24.0, ui.spacing().interact_size.y)).1;
-    let response = ui.interact(rect, Id::unique("axtext.status.sidebar"), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::accesskit::Role::Button,
-            ui.is_enabled(),
-            app.side_open,
-            &label,
-        )
-    });
-    if response.hovered() || app.side_open {
-        ui.painter().rect_filled(
-            rect.shrink(1.0),
-            3.0,
-            if response.hovered() {
-                app.pal.widget_button_hover
-            } else {
-                app.pal.widget_bg
-            },
-        );
-    }
-    icons::Icon::Sidebar.paint(
-        ui,
-        rect.center(),
-        if app.side_open {
-            app.pal.caret
-        } else {
-            app.pal.panel_fg
-        },
-        16.0,
-    );
-    outline_focused_button(ui, &response, app.pal);
-    response.on_hover_text(label)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,16 +309,21 @@ mod tests {
         );
 
         for (width, message_visible) in [(1000.0, true), (560.0, true), (460.0, false)] {
-            let mut toggle = Rect::NOTHING;
+            let mut sidebar = Rect::NOTHING;
+            let mut console = Rect::NOTHING;
             let output = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 500.0))),
                     ..Default::default()
                 },
                 |ui| {
-                    status_bar(&mut app, ui, &ctx);
-                    toggle = ctx
+                    assert!(status_bar(&mut app, ui, &ctx).is_none());
+                    sidebar = ctx
                         .read_response(Id::unique("axtext.status.sidebar"))
+                        .unwrap()
+                        .rect;
+                    console = ctx
+                        .read_response(Id::unique("axtext.status.console"))
                         .unwrap()
                         .rect;
                 },
@@ -370,7 +347,7 @@ mod tests {
             let dirty_rect = label_rect("●").unwrap();
             let plain_rect = label_rect(&plain).unwrap();
             let position_rect = label_rect(&position).unwrap();
-            for rect in [toggle, count_rect, dirty_rect, plain_rect, position_rect]
+            for rect in [sidebar, console, count_rect, dirty_rect, plain_rect, position_rect]
                 .into_iter()
                 .chain(message_rect)
             {
@@ -381,12 +358,15 @@ mod tests {
             }
             assert_eq!(message_rect.is_some(), message_visible, "width {width}");
             if let Some(message_rect) = message_rect {
-                assert!(toggle.right() <= message_rect.left());
+                assert!(sidebar.right() <= message_rect.left());
                 assert!(message_rect.right() <= count_rect.left());
             }
             assert!(count_rect.right() <= dirty_rect.left());
             assert!(dirty_rect.right() <= plain_rect.left());
             assert!(plain_rect.right() <= position_rect.left());
+            assert!(position_rect.right() <= console.left());
+            assert_eq!(console.size(), sidebar.size());
+            assert!((width - console.right() - theme::STATUS_MARGIN).abs() <= 1.0);
             output.drop_without_applying_deltas();
         }
     }

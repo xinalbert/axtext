@@ -188,8 +188,6 @@ fn editor_pane(
         && rect.height() >= console::MIN_HEIGHT && rect.width() >= 160.0;
     let show_mini = navigation_visible && !show_console;
     let show_outline = show_mini && app.settings.code_outline && !app.settings_active();
-    let show_console_button = show_mini && active && !app.settings_active()
-        && rect.height() >= console::MIN_HEIGHT;
     let right_width = if show_console {
         (rect.width() * 0.42).clamp(240.0, 420.0).min(rect.width() * 0.55)
     } else if show_outline {
@@ -205,14 +203,7 @@ fn editor_pane(
         ),
     );
     let right = rect.with_min_x(rect.right() - right_width);
-    let toggle = right.with_min_y(right.bottom() - console::TOGGLE_HEIGHT);
-    let minimap = if show_console_button {
-        right.with_max_y(toggle.top())
-    } else if show_mini {
-        right
-    } else {
-        Rect::NOTHING
-    };
+    let minimap = if show_mini { right } else { Rect::NOTHING };
 
     let editor_hit = if app.side_open && rect.left() == ui.max_rect().left() {
         // The sidebar splitter extends into the editor gutter.
@@ -460,8 +451,6 @@ fn editor_pane(
     }
     let action = if show_console {
         console::show(ui, right, &mut app.console, pal, locale)
-    } else if show_console_button && console::toggle(ui, toggle, pal, locale) {
-        Some(console::Action::Toggle)
     } else {
         None
     };

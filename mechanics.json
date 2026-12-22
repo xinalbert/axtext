@@ -325,7 +325,7 @@
    "name": "status bar placement",
    "group": "layout",
    "value": "Full window width below the sidebar and editor",
-   "notes": "The sidebar toggle, Git item, status messages and editor indicators share a vertically centered row. Status text uses the same 11-point monospace font. The 24-point sidebar toggle is first, before Git and status messages. Its state and Show/Hide tooltip follow sidebar visibility; clicks reuse the menu command and persist side_bar_visible. Available in empty windows; no sidebar button remains in the tab bar. Settings keeps its separate pane layout.",
+   "notes": "The sidebar toggle, Git item, status messages, editor indicators and console toggle share a vertically centered row. Status text uses the same 11-point monospace font. The 24-point sidebar toggle is first, before Git and status messages. Its state and Show/Hide tooltip follow sidebar visibility; clicks reuse the menu command and persist side_bar_visible. Available in empty windows; no sidebar button remains in the tab bar. Settings keeps its separate pane layout.",
    "source": "src/view/status.rs"
   },
   {
@@ -403,9 +403,9 @@
   {
    "name": "command console",
    "group": "layout",
-   "value": {"open_by_default": false, "toggle_height_points": 26, "width_fraction": 0.42, "width_clamp_points": [240, 420], "width_max_fraction": 0.55, "min_pane_points": [160, 72]},
-   "source": "src/view/editor.rs and src/view/console.rs",
-   "notes": "Replaces the current editor pane's right navigation while open."
+   "value": {"open_by_default": false, "toggle_width_points": 24, "width_fraction": 0.42, "width_clamp_points": [240, 420], "width_max_fraction": 0.55, "min_pane_points": [160, 72]},
+   "source": "src/view/status.rs, src/view/widgets/status_bar.rs and src/view/editor.rs",
+   "notes": "Toggle at the far right of the bottom status bar is independent of right navigation visibility. The open console replaces the active editor pane's right navigation."
   },
   {
    "name": "command console history",

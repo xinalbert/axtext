@@ -9,21 +9,11 @@ use egui::{
     UiBuilder, Vec2,
 };
 
-pub(super) const TOGGLE_HEIGHT: f32 = 26.0;
 pub(super) const MIN_HEIGHT: f32 = 72.0;
 
 pub(super) enum Action {
     Toggle,
     Submit,
-}
-
-pub(super) fn toggle(ui: &mut Ui, rect: Rect, pal: Palette, locale: crate::i18n::Locale) -> bool {
-    ui.painter().rect_filled(rect, 0.0, pal.panel_bg);
-    ui.put(
-        rect.shrink2(Vec2::new(3.0, 2.0)),
-        egui::Button::new(locale.text("console-button")),
-    )
-    .clicked()
 }
 
 pub(super) fn show(
