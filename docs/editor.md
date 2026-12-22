@@ -209,6 +209,7 @@ removes its first occurrence, and `value in items` checks membership.
 | `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
 | `replace_text(value)` | Replace the whole document with a string. |
 | `replace_selection(value)` | Replace each nonempty selection with the same string. Requires a selection. |
+| `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
 | `run(name)` | Run an editor command from the table below. Later script steps see the resulting text and selection. |
 
 ```starlark
@@ -225,8 +226,9 @@ All changes from a successful script are grouped into one undo step. An error
 leaves the document and selections as they were before the script ran. The
 host exposes editor functions for the active document and supports scripts up
 to 64 KiB and document text up to 8 MiB. Execution also has time, instruction,
-and interpreter heap checks. Starlark plugins cannot import Python modules or
-load other scripts.
+and interpreter heap checks. A command can print up to 400 lines and 64 KiB in
+total, counting a newline per call. Starlark plugins cannot import Python
+modules or load other scripts.
 
 | Command name for `run` | Action |
 | --- | --- |
@@ -239,6 +241,35 @@ Run these same commands directly in the console, for example `:uppercase`.
 Existing commands and plugin steps with a `cmd-` prefix still work.
 
 ## Split editing
+
+### Example plugins
+
+Copy [text-stats.star](../examples/plugins/text-stats.star) and
+[fasta.star](../examples/plugins/fasta.star) into **Plugins → Open Plugins
+Folder**, then choose **Plugins → Reload Plugins**. Run the commands below or
+enter `:help fasta_stats` for an example of command help. These commands
+report results in the console and preserve the document and selections.
+
+| Command | Result |
+| --- | --- |
+| `:word_count` | Count whitespace-separated words and nonblank lines in the selection or whole document. |
+| `:word_freq` | Show the ten most frequent whitespace-separated words, ignoring case and keeping punctuation. |
+| `:fasta_stats` | Count FASTA records and show total, shortest, and longest sequence lengths for the whole document. |
+| `:fasta_lengths` | Show the first 100 record identifiers and their lengths in file order. |
+
+The FASTA examples read identifiers from `>` headers and count characters in
+the following sequence lines, ignoring whitespace. They check the record
+structure and accept either nucleotide or protein text without checking its
+alphabet. With the following sample, `:fasta_stats` reports 2 records, a total
+length of 7, a shortest length of 3, and a longest length of 4.
+
+```text
+>sample-1
+AC
+GT
+>sample-2
+AAC
+```
 
 Use **Window → Split Right** or **Window → Split Down** to show two documents in
 one window. Click a pane or use **Focus Other Pane** to switch. Selecting or

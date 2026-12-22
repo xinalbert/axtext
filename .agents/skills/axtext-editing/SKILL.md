@@ -30,6 +30,9 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   clicked because plugin reloads can reuse menu indices. Keep the qualified
   plugin ID in menu actions and use short names for console input. Resolve
   aliases through the same registry in execution, help, and completion.
+  Expose reports through `print(message)` and publish buffered output only
+  after a successful run. Run `example_plugins_report_without_editing` when
+  changing the [example plugins](../../../docs/editor.md#example-plugins).
 - Parse Vim-style commands in the console and route edits through `Cmd`.
   Sorting an explicit range uses buffer line bounds and preserves the editor's
   selection and undo history. Keep save and close on the existing file paths.

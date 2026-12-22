@@ -284,11 +284,19 @@ impl App {
         let selection_only = command.steps.as_ref().is_some_and(|steps| {
             steps.iter().all(|cmd| !cmd.edits_document())
         });
-        let result = match command.run(&tab.buf, tab.is_read_only(), self.locale, now) {
-            Ok(draft) => {
+        let (result, output) = match command.run(&tab.buf, tab.is_read_only(), self.locale, now) {
+            Ok((draft, output)) => {
+                let selection_changed = tab.buf.regions() != draft.regions();
                 let changed = tab.buf.commit_plugin_draft(draft, now);
-                self.after_edit(ctx);
-                if changed || selection_only { "console-done" } else { "console-no-change" }
+                if changed || selection_changed || output.is_empty() {
+                    self.after_edit(ctx);
+                }
+                let status = if changed || selection_only || !output.is_empty() {
+                    "console-done"
+                } else {
+                    "console-no-change"
+                };
+                (status, output)
             }
             Err(error) => {
                 self.console.print(self.locale.with(
@@ -299,7 +307,17 @@ impl App {
                 return;
             }
         };
-        self.console.print(self.locale.text(result));
+        if output.is_empty() {
+            self.console.print(self.locale.text(result));
+        } else {
+            if !self.console.open {
+                self.toggle_console(ctx);
+            }
+            for line in output {
+                self.console.print(line);
+            }
+            ctx.request_repaint();
+        }
         self.set_message(result);
     }
 

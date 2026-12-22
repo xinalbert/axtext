@@ -1,6 +1,6 @@
 //! Compiles a plugin once and exposes editor operations on a disposable buffer.
 
-use super::super::{find_editor_command, PLUGIN_COMMANDS};
+use super::super::{find_editor_command, OUTPUT_LIMIT, PLUGIN_COMMANDS};
 use crate::{buffer::Buffer, cmd::Cmd, i18n::Locale};
 use anyhow::{anyhow, bail, ensure, Result};
 use starlark::{
@@ -25,6 +25,7 @@ pub(in super::super) const TEXT_LIMIT: usize = 8 * 1024 * 1024;
 const HEAP_LIMIT: usize = 64 * 1024 * 1024;
 const TICK_LIMIT: u64 = 200_000;
 const TIME_LIMIT: Duration = Duration::from_secs(1);
+const PRINT_LIMIT: usize = 64 * 1024;
 
 pub(in super::super) struct Command {
     pub description: Option<String>,
@@ -34,10 +35,17 @@ pub(in super::super) struct Command {
 }
 
 impl Command {
-    pub fn run(&self, buf: &Buffer, read_only: bool, locale: Locale, now: f64) -> Result<Buffer> {
+    pub fn run(
+        &self,
+        buf: &Buffer,
+        read_only: bool,
+        locale: Locale,
+        now: f64,
+    ) -> Result<(Buffer, Vec<String>)> {
         check_size(buf.plugin_text_bytes())?;
         let draft = Draft {
             buffer: RefCell::new(buf.plugin_draft()),
+            output: RefCell::new(Output::default()),
             read_only,
             locale,
             now,
@@ -51,7 +59,7 @@ impl Command {
                 .map_err(starlark_error)?;
             check_limits(&eval, start)
         })?;
-        Ok(draft.buffer.into_inner())
+        Ok((draft.buffer.into_inner(), draft.output.into_inner().lines))
     }
 }
 
@@ -190,9 +198,30 @@ fn check_limits(eval: &Evaluator, start: Instant) -> Result<()> {
 #[derive(ProvidesStaticType)]
 struct Draft {
     buffer: RefCell<Buffer>,
+    output: RefCell<Output>,
     read_only: bool,
     locale: Locale,
     now: f64,
+}
+
+#[derive(Default)]
+struct Output {
+    lines: Vec<String>,
+    bytes: usize,
+}
+
+impl Output {
+    fn append(&mut self, message: &str) -> Result<()> {
+        let bytes = self.bytes + message.len() + 1;
+        let lines = message.split('\n');
+        ensure!(
+            bytes <= PRINT_LIMIT && self.lines.len() + lines.clone().count() <= OUTPUT_LIMIT,
+            "Plugin output exceeds 64 KiB or 400 lines"
+        );
+        self.lines.extend(lines.map(str::to_owned));
+        self.bytes = bytes;
+        Ok(())
+    }
 }
 
 impl Draft {
@@ -235,6 +264,11 @@ fn editor_api(builder: &mut GlobalsBuilder) {
 
     fn selection(eval: &mut Evaluator) -> anyhow::Result<String> {
         Ok(active_draft(eval)?.buffer.borrow().selection_text())
+    }
+
+    fn print(message: &str, eval: &mut Evaluator) -> anyhow::Result<NoneType> {
+        active_draft(eval)?.output.borrow_mut().append(message)?;
+        Ok(NoneType)
     }
 
     fn replace_text(value: &str, eval: &mut Evaluator) -> anyhow::Result<NoneType> {

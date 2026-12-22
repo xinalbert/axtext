@@ -803,6 +803,111 @@ fn reloading_plugins_updates_commands_and_read_only_availability() {
     std::fs::write(&file, "def select():\n    run(\"select-all\")\n").unwrap();
     let select = Cmd::RunPlugin("plugin.tools.select".to_owned());
     let clean = Cmd::RunPlugin("plugin.built_in.clean".to_owned());
+#[test]
+fn example_plugins_report_without_editing() {
+    let ctx = Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    for (name, source) in [
+        (
+            "text-stats.star",
+            include_str!("../../examples/plugins/text-stats.star"),
+        ),
+        ("fasta.star", include_str!("../../examples/plugins/fasta.star")),
+    ] {
+        std::fs::write(plugins.join(name), source).unwrap();
+    }
+    assert!(app.refresh_plugins());
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    let original = "Rust rust\n\nCafé\nignored";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    let regions = vec![Region::sel(Pt::default(), Pt::new(2, 4))];
+    app.tabs[0].buf.set_regions(regions.clone());
+    app.tabs[0].locked = true;
+    let revision = app.buf().unwrap().revision();
+    app.run(Cmd::RunPlugin("plugin.text-stats.word_count".into()), &ctx);
+    assert!(app.console.open);
+    assert_eq!(
+        app.console.output.back().unwrap(),
+        "Words: 3 | Nonblank lines: 2"
+    );
+    submit(&mut app, ":word_freq");
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "2\trust");
+    assert_eq!(app.console.output.back().unwrap(), "1\tcafé");
+    assert_eq!(app.buf().unwrap().plugin_text(), original);
+    assert_eq!(app.buf().unwrap().regions(), regions);
+    assert_eq!(app.buf().unwrap().revision(), revision);
+
+    let original = ">sample-1 description\nA C\nGT\n\n>sample-2\nAAC\n";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    submit(&mut app, ":fasta_stats");
+    assert_eq!(
+        app.console.output.back().unwrap(),
+        "Records: 2 | Total: 7 | Shortest: 3 | Longest: 4"
+    );
+    submit(&mut app, ":fasta_lengths");
+    assert_eq!(app.console.output.iter().rev().nth(2).unwrap(), "ID\tLength");
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "sample-1\t4");
+    assert_eq!(app.console.output.back().unwrap(), "sample-2\t3");
+    assert_eq!(app.buf().unwrap().plugin_text(), original);
+    assert!(!app.buf().unwrap().dirty);
+
+    let malformed = ">missing-sequence\n>another\nAC\n";
+    app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
+    submit(&mut app, ":fasta_stats");
+    assert!(app.console.output.back().unwrap().contains("Empty FASTA record"));
+    assert_eq!(app.buf().unwrap().plugin_text(), malformed);
+}
+
+#[test]
+fn plugin_print_output_is_bounded_and_published_only_on_success() {
+    let ctx = Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(plugins.join("report.star"), r#"
+def report():
+    print("first\nsecond")
+
+def failed_report():
+    print("partial report")
+    replace_text("partial edit")
+    fail("report failed")
+
+def too_many_lines():
+    print("line\n" * 400)
+
+def too_many_bytes():
+    print("é" * 32768)
+"#).unwrap();
+    app.run(Cmd::ToggleConsole, &ctx);
+    app.tabs[0].buf = Buffer::from_text("original", &app.settings);
+    for (command, error) in [
+        (":failed_report", "report failed"),
+        (":too_many_lines", "Plugin output exceeds"),
+        (":too_many_bytes", "Plugin output exceeds"),
+    ] {
+        app.console.output.clear();
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+        assert_eq!(app.console.output.len(), 2);
+        assert!(app.console.output.back().unwrap().contains(error));
+        assert_eq!(app.buf().unwrap().plugin_text(), "original");
+    }
+    app.console.input = ":report".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "first");
+    assert_eq!(app.console.output.back().unwrap(), "second");
+}
+
     app.run(Cmd::ReloadPlugins, &ctx);
     assert!(app.available_command(&select) && app.available_command(&clean));
 
