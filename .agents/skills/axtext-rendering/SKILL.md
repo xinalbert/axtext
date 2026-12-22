@@ -15,6 +15,16 @@ description: Change or verify axtext visual behavior, including editor and panel
   buffer positions and visual rows. When a change affects geometry, verify
   cache invalidation, pointer hit testing, and caret and selection placement on
   wrapped lines. Measure fonts inside an active egui pass.
+- Exclude the console toggle from the minimap rectangle. Pointer input in
+  `ui/selection.rs` uses that rectangle for scroll jumps. The
+  `console_button_runs_commands_in_the_active_pane` component test checks the
+  toggle and verifies that the open console replaces minimap hit testing.
+- In `src/view/console.rs`, clip scrollback to the area between the header and
+  input. Set the scroll area's minimum height to zero so small panes retain
+  that bound. Keep bottom-following enabled and disable animation for explicit
+  page and latest-output jumps. Wheel and trackpad scrolling keep egui's own
+  behavior. The console scroll component test checks that arrivals preserve the
+  viewing position while reading earlier output.
 - Use `add_input` in `src/view/settings.rs` for settings fields. A numeric
   `DragValue` switches from a button to a text field while editing, so the
   scoped style supplies both widget border strokes and the text focus stroke.

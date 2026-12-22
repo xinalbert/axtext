@@ -18,6 +18,21 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   editing from a shortcut and editing from a command share the same behavior.
   For IME work, check where composing text is displayed and where committed
   text enters the normal edit path.
+- Use `edit_command_name` in `src/ui/console.rs` for editor command names in
+  console help and completion. Resolve plugin steps through the same lookup as
+  console input, accepting the old `cmd-` spelling for existing definitions.
+  Shortcut settings still use the `Cmd::describe()` IDs. Keep `.py` command
+  definitions within the syntax in the [console guide](../../../docs/editor.md#command-console).
+- Parse Vim-style commands in the console and route edits through `Cmd`.
+  Sorting an explicit range uses buffer line bounds and preserves the editor's
+  selection and undo history. Keep save and close on the existing file paths.
+  When adding a console command, give its accepted forms a `:help` topic with
+  usage and a runnable example. Plugin help derives its command and ordered
+  steps from the loaded definition.
+- Route plain Tab in the console to completion and cancel egui focus
+  traversal in the key handler, including before the field's focus filter
+  takes effect. In component tests, send both press and release with
+  `tap_tab` so egui treats the next press as a new keystroke.
 
 ## Preserve buffer invariants
 

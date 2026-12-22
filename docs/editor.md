@@ -4,7 +4,7 @@
 
 [Files and recovery](#files-and-recovery) · [Find and replace](#find-and-replace) ·
 [Multiple carets](#multiple-carets-and-selections) · [Outline and minimap](#code-outline-and-minimap) ·
-[Split editing](#split-editing) · [Text tools](#text-tools) ·
+[Command console](#command-console) · [Split editing](#split-editing) · [Text tools](#text-tools) ·
 [Syntax highlighting](#syntax-highlighting) · [Compare files](#compare-files) ·
 [CSV and TSV](#csv-and-tsv-table-preview) · [Git](#git) · [Diagnostics](#about-and-diagnostics)
 
@@ -120,6 +120,67 @@ configuration can override these defaults:
 The outline's follow and bracket checkboxes save the corresponding preferences.
 Width is in logical pixels, clamped to 160–480 and at most 45% of the editor pane.
 Right navigation hides at 360 logical points of pane width and appears at 384.
+
+## Command console
+
+Click **>_ Console** at the bottom of the outline or minimap to open the
+console in that space. You can also open it from **View → Panels → Command
+Console** or search for **Toggle Command Console** in the command palette.
+Press Enter to run a command and ↑ or ↓ to recall earlier input. Escape
+returns keyboard focus to the editor. The close button restores the right-side
+view. In a split window, commands apply to the active document.
+
+The input and executed commands use the active theme to color command names,
+plugin names, and line numbers. Scroll the output with a wheel, trackpad, or
+scrollbar. Page Up and Page Down scroll the output when the console input has
+focus. The output follows new entries while at the bottom and stays in place
+when you scroll up. Use **↓** to return to the latest entry.
+
+Use Vim-style commands directly in the console while the editor keeps its usual
+input behavior. Type `:help` to list commands or `:help sort` for a command's
+description, usage, and runnable examples. Help accepts aliases such as
+`:help write` and full forms such as `:help :2,5sort`.
+Press Tab in the console to list matching commands or complete a unique
+match. For example, `:st` completes to `:stats`. Tab also completes plugin
+names and topics after `:help `.
+
+| Command | Action |
+| --- | --- |
+| `:12`, `:$` | Go to line 12 or the last text line. |
+| `:undo` (or `:u`), `:redo` | Undo or redo an edit. |
+| `:sort`, `:%sort` | Sort the whole document, regardless of the current selection. |
+| `:2,5sort`, `:2,$sort` | Sort lines 2 through 5 or from line 2 to the last line. |
+| `:w` (or `:write`) | Save the active document with the usual save dialogs. |
+| `:q` (or `:quit`) | Close the active tab with the usual confirmation for unsaved changes. |
+
+The console also accepts `stats` and `goto-line 12`. The line tools `sort-lines`,
+`unique-lines`, `remove-blank-lines`, and `trim-lines` use the editor's
+normal selection and undo rules.
+`stats` counts lines and text characters in the active document and reports
+the number of selected characters. `clear` clears the output.
+
+Save a UTF-8 file named `plugins/text-tools.py` in the configuration directory
+that contains [Preferences.json](settings.md#preferences).
+
+```python
+def tidy():
+    run("trim-lines")
+    run("remove-blank-lines")
+    run("unique-lines")
+    run("sort-lines")
+```
+
+Reopen the console to reload the file. Enter `:plugin.text-tools.tidy` to run
+the command. Enter `:help plugin.text-tools.tidy` to see how to call it and
+which internal commands it runs in order. Start filenames with a lowercase ASCII
+letter and use lowercase ASCII letters, digits, and hyphens. Use ASCII letters,
+digits, and underscores in function names, starting with a letter or underscore.
+
+Axtext reads `def name():` headers, indented `run("sort-lines")` statements,
+and `#` comments directly. Indent each `run` with four spaces or one tab.
+Plugin steps use the same names as the console. The available steps are the
+four line tools and `select-all`. Existing commands and plugin steps with a
+`cmd-` prefix still work. Each editing step uses the normal undo history.
 
 ## Split editing
 
