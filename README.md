@@ -9,8 +9,9 @@ search and replace, code folding, and TextMate syntax highlighting.
 ## Get started
 
 - **Download** from [GitHub Releases](https://github.com/xinalbert/axtext/releases) for your platform.
-- **Install on Rocky Linux 9 x86_64** with `sudo dnf install ./axtext-*-rocky9-x86_64.rpm`
-  after downloading the RPM for the chosen release.
+- **Install the x86_64 Linux RPM with DNF** by downloading the release's `.rpm`
+  and running `sudo dnf install ./axtext-<tag>-linux-x86_64.rpm`, replacing
+  `<tag>` with the downloaded release tag. The build targets Enterprise Linux 9.
 - **Run from source** with Rust 1.95 or newer, from the repository root.
 
   ```sh

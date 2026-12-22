@@ -15,6 +15,7 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ github.ref_name }}
+  RPM_ASSET: axtext-${{ github.ref_name }}-linux-x86_64.rpm
 
 jobs:
   verify:
@@ -170,15 +171,14 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  build-rocky-rpm:
-    name: Build and test RPM (Rocky Linux 9 x86_64)
+  build-rpm:
+    name: Build and test RPM (Linux x86_64)
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      ROCKY_IMAGE: quay.io/rockylinux/rockylinux:9
+      RPM_BUILD_IMAGE: quay.io/rockylinux/rockylinux:9
       RUSTUP_TOOLCHAIN: 1.95.0
-      RPM_ASSET: axtext-${{ github.ref_name }}-rocky9-x86_64.rpm
     steps:
       - name: Check out verified commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,7 +186,7 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
 
-      - name: Build RPM on Rocky Linux
+      - name: Build RPM
         shell: bash
         run: |
           mkdir -p dist
@@ -195,7 +195,7 @@ jobs:
             --mount "type=bind,src=$PWD/dist,dst=/dist" \
             --env RELEASE_TAG --env RUSTUP_TOOLCHAIN --env RPM_ASSET \
             --env CARGO_TARGET_DIR=/build/target \
-            "$ROCKY_IMAGE" bash -euc '
+            "$RPM_BUILD_IMAGE" bash -euc '
               dnf install -y gcc git-core pkgconf-pkg-config fontconfig-devel wayland-devel \
                 libxkbcommon-devel python3 redhat-rpm-config rpm-build
               curl --fail --show-error --silent --retry 3 https://sh.rustup.rs -o /root/rustup-init.sh
@@ -204,12 +204,12 @@ jobs:
               bash /source/packaging/linux/build-rpm.sh "$RELEASE_TAG" "/dist/$RPM_ASSET"
             '
 
-      - name: Install and launch RPM on clean Rocky Linux
+      - name: Install with DNF and launch axtext
         shell: bash
         run: |
           docker run --rm \
             --mount "type=bind,src=$PWD/dist,dst=/dist,readonly" \
-            --env RPM_ASSET "$ROCKY_IMAGE" bash -euc '
+            --env RPM_ASSET "$RPM_BUILD_IMAGE" bash -euc '
               dnf install -y "/dist/$RPM_ASSET" xorg-x11-server-Xvfb xorg-x11-xauth dejavu-sans-mono-fonts
               axtext --version
               test -s /usr/share/axtext/grammars/rust/package.json
@@ -219,10 +219,10 @@ jobs:
               test -s axtext.png
             '
 
-      - name: Upload Rocky Linux RPM
+      - name: Upload Linux RPM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-rocky9-x86_64
+          name: release-linux-x86_64-rpm
           path: dist/${{ env.RPM_ASSET }}
           if-no-files-found: error
           compression-level: 0
@@ -230,7 +230,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [verify, build, build-rocky-rpm]
+    needs: [verify, build, build-rpm]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -262,7 +262,7 @@ jobs:
             "$prefix-linux-x86_64.tar.gz" "$prefix-linux-arm64.tar.gz"
             "$prefix-macos-x86_64.zip" "$prefix-macos-arm64.zip"
             "$prefix-windows-x86_64.zip" "$prefix-windows-arm64.zip"
-            "$prefix-rocky9-x86_64.rpm"
+            "$RPM_ASSET"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then

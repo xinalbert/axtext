@@ -86,7 +86,7 @@ release. GitHub's generated notes follow the highlights.
 | Windows | ZIP archives containing `axtext.exe`, `grammars/` and `fonts/` |
 | macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with `Contents/Resources/grammars/` and `Contents/Resources/fonts/` |
 | Linux | `tar.gz` archives containing `axtext`, `grammars/` and `fonts/`, built on Ubuntu 24.04 |
-| Rocky Linux 9 | `axtext-<tag>-rocky9-x86_64.rpm`, installable with `sudo dnf install ./axtext-<tag>-rocky9-x86_64.rpm` |
+| Linux RPM (x86_64) | `axtext-<tag>-linux-x86_64.rpm`, installable with `sudo dnf install ./axtext-<tag>-linux-x86_64.rpm` |
 
 Each archive includes the axtext `LICENSE`, the file icon license under
 `licenses/`, and the notices in `grammars/` and `fonts/`. In the macOS bundle
@@ -97,8 +97,9 @@ The RPM installs the binary to `/usr/bin/axtext`, grammars and fonts under
 `/usr/share/axtext/`, and application and file icon licenses under
 `/usr/share/licenses/axtext/`. RPM `Version` is the release date with dots and
 unpadded month and day. RPM `Release` starts at `1.el9` and increases with each
-same-day tag suffix. Build the RPM on Rocky Linux so its library requirements
-match the installation target. On Docker Desktop, keep `TMPDIR` on the Linux
+same-day tag suffix. Build and smoke-test the RPM in Rocky Linux 9 to keep an
+Enterprise Linux 9 library baseline for DNF installations. On Docker Desktop,
+keep `TMPDIR` on the Linux
 filesystem so the file persistence tests use native timestamps and attributes.
 
 The Xvfb check allows up to two minutes for `--screenshot`. Screenshot mode
