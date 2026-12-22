@@ -4,7 +4,7 @@ mod invisibles;
 mod selection;
 
 use super::{command_buttons, console, file_comparison, git, mono, outline};
-use crate::buffer::{Pt, Region};
+use crate::buffer::{Buffer, Pt, Region};
 use crate::cmd::{Cmd, PanelKind};
 use crate::paint;
 use crate::prefs::Settings;
@@ -12,7 +12,7 @@ use crate::theme::{self, Palette};
 use crate::ui::{App, Tab, GUTTER_PAD, MINIMAP_W, TEXT_PAD};
 use egui::{
     pos2, Align2, Color32, FontId, Frame, Id, Margin, Pos2, Rect, RichText, Sense, Stroke,
-    StrokeKind, Vec2,
+    StrokeKind, TextFormat, Vec2,
 };
 
 /// A document range matched by Find and whether it is the current hit.
@@ -37,8 +37,6 @@ struct Geo {
     focused: bool,
     show_occurrences: bool,
     caret: Color32,
-    /// Text the input method is composing right now (shown at the caret).
-    preedit: String,
 }
 
 pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -296,26 +294,9 @@ fn editor_pane(
         available_width
     };
     let mut scroll = Vec2::new(if wrap { 0.0 } else { tab.buf.scroll_x }, tab.buf.scroll_y);
-    tab.doc.sync(
-        &tab.buf,
-        grammar,
-        ctx,
-        &pal,
-        &font_id,
-        glyph_w,
-        row_h,
-        wrap,
-        wrap_width,
-        plain,
-        scroll,
-        text.height(),
-    );
-    let max_y = (tab.doc.total_height() - text.height()).max(0.0);
-    if scroll.y > max_y {
-        scroll.y = max_y;
-        tab.buf.scroll_y = max_y;
-        tab.doc.sync(
-            &tab.buf,
+    let sync = |doc: &mut paint::Doc, buf: &Buffer, scroll| {
+        doc.sync(
+            buf,
             grammar,
             ctx,
             &pal,
@@ -328,6 +309,34 @@ fn editor_pane(
             scroll,
             text.height(),
         );
+        if focused && !app.preedit.is_empty() {
+            let head = buf.head();
+            let range = buf
+                .regions()
+                .last()
+                .map(Region::range)
+                .filter(|range| range.start.line == range.end.line)
+                .unwrap_or(head..head);
+            doc.set_preedit(
+                ctx,
+                range,
+                &app.preedit,
+                app.preedit_cursor,
+                TextFormat {
+                    font_id: font_id.clone(),
+                    color: pal.foreground,
+                    underline: Stroke::new(1.0, pal.caret),
+                    ..Default::default()
+                },
+            );
+        }
+    };
+    sync(&mut tab.doc, &tab.buf, scroll);
+    let max_y = (tab.doc.total_height() - text.height()).max(0.0);
+    if scroll.y > max_y {
+        scroll.y = max_y;
+        tab.buf.scroll_y = max_y;
+        sync(&mut tab.doc, &tab.buf, scroll);
     }
     let visible = tab.doc.visible_lines(scroll.y, text.height());
     tab.fold_ranges
@@ -376,7 +385,6 @@ fn editor_pane(
         focused,
         show_occurrences: active && !find_on,
         caret,
-        preedit: if active { app.preedit.clone() } else { String::new() },
     };
     let doc_height = tab.doc.total_height();
     let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, &hits);
@@ -737,37 +745,19 @@ fn paint_text(
             let Some(galley) = tab.doc.galley(point.line) else {
                 continue;
             };
-            let local = paint::caret_rect(
-                galley,
-                tab.doc.galley_column(point.line, point.col),
-                g.row_h,
-            );
+            let local = (point == g.head)
+                .then(|| tab.doc.preedit_caret(point.line))
+                .flatten()
+                .unwrap_or_else(|| {
+                    paint::caret_rect(galley, tab.doc.galley_column(point.line, point.col), g.row_h)
+                });
             let origin = Pos2::new(
                 left + columns.start as f32 * g.glyph_w + local.left(),
                 top_for(point.line) + local.top(),
             );
-            let mut x = origin.x;
-            if !g.preedit.is_empty() && point == g.head {
-                let preedit = painter.layout(
-                    g.preedit.clone(),
-                    FontId::monospace(g.row_h.max(8.0)),
-                    pal.foreground,
-                    f32::INFINITY,
-                );
-                let width = preedit.size().x.max(g.glyph_w);
-                painter.galley(origin, preedit, pal.foreground);
-                painter.line_segment(
-                    [
-                        origin + Vec2::new(0.0, g.row_h - 1.0),
-                        origin + Vec2::new(width, g.row_h - 1.0),
-                    ],
-                    Stroke::new(1.0, g.caret),
-                );
-                x += width;
-            }
             painter.rect_filled(
                 Rect::from_min_size(
-                    Pos2::new(x, origin.y),
+                    origin,
                     Vec2::new(theme::CARET_WIDTH, g.row_h),
                 ),
                 0.0,
@@ -829,7 +819,9 @@ pub fn caret_rect(app: &App) -> Option<Rect> {
         + TEXT_PAD
         + offset as f32 * app.glyph_w;
     let top = g.top() + tab.doc.y_of(p.line) - tab.buf.scroll_y;
-    let local = paint::caret_rect(galley, tab.doc.galley_column(p.line, p.col), app.row_h);
+    let local = tab.doc.preedit_caret(p.line).unwrap_or_else(|| {
+        paint::caret_rect(galley, tab.doc.galley_column(p.line, p.col), app.row_h)
+    });
     let scroll = if app.settings.wrap_enabled() && !tab.buf.fast_layout {
         0.0
     } else {

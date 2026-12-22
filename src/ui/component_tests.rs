@@ -2152,6 +2152,68 @@ fn platform_shortcuts_and_ime_commit_use_the_editor() {
 }
 
 #[test]
+fn ime_preedit_reserves_visual_space_without_editing_the_document() {
+    let ctx = Context::default();
+    let settings = Settings {
+        word_wrap: "on".into(),
+        wrap_width: 12,
+        translate_tabs_to_spaces: false,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0].replace_buffer(Buffer::from_text("甲旧乙\nnext", &app.settings), None);
+    let selection = Region::sel(Pt::new(0, 2), Pt::new(0, 1));
+    app.tabs[0].buf.set_regions(vec![selection]);
+    app.focus_editor(&ctx);
+    frame(&mut app, &ctx, vec![]);
+    let original = app.tabs[0].doc.y_of(1);
+    let revision = app.tabs[0].buf.revision();
+
+    let preedit = "正在组字正在组字正在组字";
+    let mut events = vec![Event::Ime(egui::ImeEvent::Preedit {
+        text: preedit.into(),
+        active_range_chars: Some(2..2),
+    })];
+    events.extend(tap_tab(Modifiers::NONE));
+    let rendered = render_frame(&mut app, &ctx, events);
+    let tab = &app.tabs[0];
+    let galley = tab.doc.galley(0).unwrap();
+    assert_eq!(galley.text(), format!("甲{preedit}乙"));
+    assert!(rendered.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text) if std::sync::Arc::ptr_eq(&text.galley, galley))
+    }));
+    rendered.drop_without_applying_deltas();
+    assert!(tab.doc.y_of(1) > original);
+    assert_eq!(tab.doc.buffer_column(0, 6), 1);
+    assert_eq!(tab.doc.buffer_column(0, tab.doc.galley_column(0, 2)), 2);
+    assert_eq!(
+        tab.doc.preedit_caret(0).unwrap(),
+        crate::paint::caret_rect(galley, 3, app.row_h)
+    );
+    assert_eq!(tab.buf.revision(), revision);
+    assert_eq!(tab.buf.regions(), [selection]);
+    assert_eq!(tab.buf.line_text(0), "甲旧乙");
+    assert!(app.editor_has_input(&ctx));
+
+    frame(&mut app, &ctx, vec![Event::Ime(egui::ImeEvent::Preedit {
+        text: String::new(),
+        active_range_chars: None,
+    })]);
+    assert_eq!(app.tabs[0].doc.galley(0).unwrap().text(), "甲旧乙");
+    assert_eq!(app.tabs[0].doc.y_of(1), original);
+    assert_eq!(app.tabs[0].buf.revision(), revision);
+
+    frame(&mut app, &ctx, vec![Event::Ime(egui::ImeEvent::Commit("汉".into()))]);
+    assert_eq!(app.buf().unwrap().line_text(0), "甲汉乙");
+    assert!(app.tabs[0].doc.preedit_caret(0).is_none());
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().line_text(0), "甲旧乙");
+    assert_eq!(app.buf().unwrap().regions(), [selection]);
+    frame(&mut app, &ctx, tap_tab(Modifiers::NONE));
+    assert_eq!(app.buf().unwrap().line_text(0), "甲\t乙");
+}
+
+#[test]
 fn macos_direct_ime_commits_reach_the_focused_text_target() {
     let ctx = Context::default();
     ctx.set_os(egui::os::OperatingSystem::Mac);

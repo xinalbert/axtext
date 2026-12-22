@@ -180,9 +180,11 @@ The main binary names the whole macOS text-input client set —
 input-method composition (Pinyin, Kana …) shows as marked text inline at the
 caret and commits as one unit. The rebuild matches this: it claims the input
 method for the text area (egui `output.ime`, which the integration turns into
-`set_ime_allowed(true)`), paints the in-progress text underlined at the caret,
-and commits it as a single undo group (`src/ui/input.rs` IME input,
-`src/view/editor.rs` preedit paint). For glyphs missing from the active font
+`set_ime_allowed(true)`). Underlined preedit occupies space in the displayed
+line, including soft wraps and replacement of a same-line selection. The
+document receives the committed text in a single undo group. Tab stays with
+the input method during composition (`src/ui/input.rs`, `src/ui/keys.rs`, and
+`src/paint/preedit.rs`). For glyphs missing from the active font
 family, egui queries the native system font provider, then the fallback font
 directories. The release ships Symbols Nerd Font Mono and Noto Sans Symbols 2
 in `fonts/`. The [font guide](fonts/README.md) lists the search order.

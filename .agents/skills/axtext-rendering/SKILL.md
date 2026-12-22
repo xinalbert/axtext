@@ -15,6 +15,10 @@ description: Change or verify axtext visual behavior, including editor and panel
   buffer positions and visual rows. When a change affects geometry, verify
   cache invalidation, pointer hit testing, and caret and selection placement on
   wrapped lines. Measure fonts inside an active egui pass.
+- Lay out IME preedit with the styled line in `src/paint/preedit.rs` so it
+  reserves space and participates in wrapping. An overlay at the caret covers
+  adjacent glyphs. The `ime_preedit_reserves_visual_space_without_editing_the_document`
+  component test checks layout, hit mapping, Tab, and the commit undo boundary.
 - Exclude the console toggle from the minimap rectangle. Pointer input in
   `ui/selection.rs` uses that rectangle for scroll jumps. The
   `console_button_runs_commands_in_the_active_pane` component test checks the

@@ -86,19 +86,21 @@ impl Doc {
             } else {
                 usize::MAX
             };
-            for row in cell
-                .galley
-                .rows
+            let preedit = self.preedit_on(line);
+            let galley = preedit.map_or(&cell.galley, |preedit| &preedit.galley);
+            for row in galley.rows
                 .iter()
                 .skip(first_row)
                 .take(last_row.saturating_sub(first_row).saturating_add(1))
             {
                 let point = |x| {
                     let rendered = column_at(
-                        &cell.galley,
+                        galley,
                         x - cell.column as f32 * glyph_w,
                         row.rect().center().y,
                     );
+                    let rendered = preedit
+                        .map_or(rendered, |preedit| preedit.document_column(rendered));
                     buf.snap_grapheme(Pt::new(line, cell.buffer_column(rendered)))
                 };
                 regions.push(Region::sel(point(anchor.x), point(head.x)));

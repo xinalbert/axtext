@@ -234,13 +234,14 @@ impl App {
                     if self.editor_has_input(ctx) && !self.tabs[self.cur].is_read_only() {
                         let tab = self.tabs[self.cur].id;
                         match ime {
-                            egui::ImeEvent::Preedit { text, .. } => {
+                            egui::ImeEvent::Preedit { text, active_range_chars } => {
                                 if !text.is_empty() {
                                     self.ime_tab = Some(tab);
                                     self.interrupt_ime = false;
                                     self.composition_cancelled = false;
                                 }
                                 self.preedit = text;
+                                self.preedit_cursor = active_range_chars.map(|range| range.end);
                                 ctx.request_repaint();
                             }
                             egui::ImeEvent::Commit(text) => {

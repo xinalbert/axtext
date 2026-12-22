@@ -194,6 +194,7 @@ pub struct App {
     pub edit_focus: bool,
     /// Text the OS input method is still composing (underlined at the caret).
     pub preedit: String,
+    pub(crate) preedit_cursor: Option<usize>,
     ime_tab: Option<u64>,
     interrupt_ime: bool,
     composition_cancelled: bool,
@@ -312,6 +313,7 @@ impl App {
             shot_at: None,
             edit_focus: true,
             preedit: String::new(),
+            preedit_cursor: None,
             ime_tab: None,
             interrupt_ime: false,
             composition_cancelled: false,

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod invisibles;
+mod preedit;
 mod selection;
 use invisibles::Controls;
 pub use selection::ColumnPoint;
@@ -50,6 +51,11 @@ struct Cell {
 }
 
 impl Cell {
+    fn galley_column(&self, column: usize) -> usize {
+        let local = column.saturating_sub(self.column).min(self.len);
+        self.columns.as_ref().map_or(local, |cols| cols[local])
+    }
+
     fn buffer_column(&self, rendered: usize) -> usize {
         let local = if let Some(cols) = &self.columns {
             match cols.binary_search(&rendered) {
@@ -84,6 +90,7 @@ pub struct Doc {
     row_h: f32,
     lines: usize,
     cells: std::collections::BTreeMap<usize, Cell>,
+    preedit: Option<preedit::Preedit>,
     extra_rows: std::collections::BTreeMap<usize, WrapHeight>,
     row_offsets: Vec<(usize, usize)>,
     widest_col: usize,
@@ -144,7 +151,10 @@ impl Doc {
             .row_offsets
             .get(index.wrapping_sub(1))
             .map_or(0, |&(_, offset)| offset);
-        (line - hidden + additional) as f32 * self.row_height()
+        let preedit_rows = self.preedit.as_ref()
+            .filter(|preedit| preedit.line < line)
+            .map_or(0, |preedit| preedit.extra_rows);
+        (line - hidden + additional).saturating_add_signed(preedit_rows) as f32 * self.row_height()
     }
 
     pub fn line_at_y(&self, y: f32) -> usize {
@@ -207,6 +217,9 @@ impl Doc {
     }
 
     pub fn rows_of(&self, line: usize) -> usize {
+        if let Some(preedit) = self.preedit_on(line) {
+            return preedit.galley.rows.len().max(1);
+        }
         self.extra_rows
             .get(&line)
             .map_or(1, |height| height.rows + 1)
@@ -241,6 +254,7 @@ impl Doc {
         scroll: Vec2,
         height: f32,
     ) {
+        self.preedit = None;
         let key = Key {
             font_size: font.size,
             wrap,
@@ -380,6 +394,9 @@ impl Doc {
     }
 
     pub fn galley(&self, line: usize) -> Option<&Arc<Galley>> {
+        if let Some(preedit) = self.preedit_on(line) {
+            return Some(&preedit.galley);
+        }
         self.cells.get(&line).map(|cell| &cell.galley)
     }
 
@@ -403,13 +420,14 @@ impl Doc {
         let Some(cell) = self.cells.get(&line) else {
             return Vec::new();
         };
+        let galley = self.galley(line).unwrap_or(&cell.galley);
         let columns = self.visible_columns(line);
         let first = if line == range.start.line { range.start.col } else { columns.start };
         let last = if line == range.end.line { range.end.col } else { columns.end };
         let last = self.galley_column(line, last);
-        let mut rects = range_rects(&cell.galley, self.galley_column(line, first), last);
+        let mut rects = range_rects(galley, self.galley_column(line, first), last);
         if line < range.end.line && cell.reaches_line_end {
-            let end = caret_rect(&cell.galley, last, 0.0);
+            let end = caret_rect(galley, last, 0.0);
             let right = end.left() + glyph_w;
             if let Some(rect) = rects.last_mut() {
                 rect.set_right(rect.right().max(right));
@@ -424,15 +442,19 @@ impl Doc {
         let Some(cell) = self.cells.get(&line) else {
             return column;
         };
-        let local = column.saturating_sub(cell.column).min(cell.len);
-        cell.columns.as_ref().map_or(local, |cols| cols[local])
+        let rendered = cell.galley_column(column);
+        self.preedit_on(line)
+            .map_or(rendered, |preedit| preedit.display_column(rendered))
     }
 
     pub fn buffer_column(&self, line: usize, rendered: usize) -> usize {
         let Some(cell) = self.cells.get(&line) else {
             return rendered;
         };
-        cell.buffer_column(rendered)
+        let column = self
+            .preedit_on(line)
+            .map_or(rendered, |preedit| preedit.document_column(rendered));
+        cell.buffer_column(column)
     }
 }
 

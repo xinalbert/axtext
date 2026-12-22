@@ -827,7 +827,8 @@
    "name": "composition shown inline",
    "group": "input",
    "value": true,
-   "source": "setMarkedText + markedRange selectors imply inline marked-text rendering; rebuild shows preedit underlined at the caret"
+   "source": "src/paint/preedit.rs, src/ui/input.rs and src/ui/keys.rs",
+   "notes": "Underlined preedit occupies space in the displayed line, including soft wraps and replacement of a same-line selection. Only committed text enters the document and undo history. Tab stays with the input method during composition."
   },
   {
    "name": "han glyph fallback font",
