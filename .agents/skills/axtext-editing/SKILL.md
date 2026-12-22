@@ -52,6 +52,10 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   across line breaks.
 - Reuse the buffer's edit transaction methods. `begin_edit` updates the
   revision used by the wrap cache and controls undo grouping.
+- In Plain Text, Tab replaces selections within a line at the selection's
+  start. Cross-line selections and selections in code editing modes use line
+  indentation. Cover both paths in `tab_replaces_inline_selections_in_plain_text`
+  and `tab_indents_selected_lines`.
 
 ## Verify
 

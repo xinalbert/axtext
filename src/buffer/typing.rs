@@ -491,20 +491,29 @@ impl Buffer {
     }
 
     pub fn insert_tab(&mut self, now_ms: f64) {
-        if self.regions.iter().any(|region| !region.is_empty()) {
+        let indent_lines = self.regions.iter().any(|region| {
+            region.anchor.line != region.head.line
+                || (self.lang != Lang::Plain && !region.is_empty())
+        });
+        if indent_lines {
             self.indent(now_ms, true);
             return;
         }
         let unit = self.indent_unit();
-        let edits = self.regions.iter().rev().map(|region| {
-            let point = region.head;
-            let text = if self.in_space_indent(point) {
-                &unit[..self.indent_size - point.col % self.indent_size]
-            } else {
-                &unit
-            };
-            (point..point, text)
-        }).collect::<Vec<_>>();
+        let edits = self
+            .regions
+            .iter()
+            .rev()
+            .map(|region| {
+                let range = region.range();
+                let text = if self.in_space_indent(range.start) {
+                    &unit[..self.indent_size - range.start.col % self.indent_size]
+                } else {
+                    &unit
+                };
+                (range, text)
+            })
+            .collect::<Vec<_>>();
         self.replace_ranges(edits, now_ms);
     }
 

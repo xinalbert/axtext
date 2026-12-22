@@ -205,6 +205,34 @@ fn tab_inserts_at_each_caret_and_undo_restores_their_positions() {
 }
 
 #[test]
+fn tab_replaces_inline_selections_in_plain_text() {
+    let settings = Settings {
+        translate_tabs_to_spaces: false,
+        ..Settings::default()
+    };
+    let mut buffer = Buffer::from_text("前旧后\nnext", &settings);
+    let regions = [
+        Region::sel(Pt::new(0, 2), Pt::new(0, 1)),
+        Region::caret(Pt::new(1, 2)),
+    ];
+    buffer.set_regions(regions.to_vec());
+
+    buffer.insert_tab(1.0);
+    assert_eq!(buffer.as_text(&settings), "前\t后\nne\txt");
+    assert_eq!(
+        buffer.regions(),
+        [Region::caret(Pt::new(0, 2)), Region::caret(Pt::new(1, 3))]
+    );
+    buffer.undo(2.0);
+    assert_eq!(buffer.as_text(&settings), "前旧后\nnext");
+    assert_eq!(buffer.regions(), regions);
+
+    buffer.lang = Lang::Python;
+    buffer.insert_tab(3.0);
+    assert_eq!(buffer.as_text(&settings), "\t前旧后\n\tnext");
+}
+
+#[test]
 fn tab_indents_selected_lines() {
     let settings = Settings { translate_tabs_to_spaces: false, ..Settings::default() };
     let mut buffer = Buffer::from_text("one\ntwo\nthree", &settings);

@@ -966,6 +966,12 @@ fn tab_inserts_at_the_caret_without_moving_editor_focus() {
     assert_eq!(app.buf().unwrap().head(), Pt::new(0, 5));
     assert!(app.editor_has_input(&ctx));
     assert!(app.find_text.is_empty() && app.replace_text.is_empty());
+
+    app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(0, 6), Pt::new(0, 8))]);
+    frame(&mut app, &ctx, tap_tab(Modifiers::NONE));
+    assert_eq!(app.buf().unwrap().line_text(0), "!    t    t");
+    assert_eq!(app.buf().unwrap().regions(), [Region::caret(Pt::new(0, 10))]);
+    assert!(app.editor_has_input(&ctx));
 }
 
 #[test]

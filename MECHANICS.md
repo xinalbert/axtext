@@ -210,7 +210,8 @@ The [platform shortcut table](docs/shortcuts.md#document-navigation-and-editing)
 the document editor bindings. Tab inserts a tab or the configured indentation
 spaces at each caret. In space indentation mode, Tab and Backspace move to the
 next or previous indentation stop by adding or deleting leading spaces.
-When text is selected, Tab indents the affected lines.
+In Plain Text, Tab replaces a selection within one line. A selection spanning
+multiple lines or a selection in a code editing mode indents the affected lines.
 Shift+Tab outdents the current or selected lines. Both keys keep focus in the
 editor and move between the two input fields in the Replace panel.
 macOS Control+K cuts the selection or the rest of
