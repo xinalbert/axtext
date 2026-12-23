@@ -14,6 +14,12 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   consume their own text and navigation input.
 - For changes that can switch tabs or focus within one frame, see the
   [input order regression](references/input-order.md).
+- Set the text mouse pointer from each editor pane's hover response and
+  limit it to the painted text body. Keep the inactive pane hover-only so
+  selecting a pane continues to follow the existing input order. Use the
+  default pointer over the native window-drag zones in `src/view/tabs.rs`.
+  The `pointer_style_follows_the_editor_region_and_clears_on_exit` test checks
+  the text body, gutter, splitter, title, and window exit and re-entry.
 - Keep document changes in `src/buffer.rs`. Reuse buffer operations so
   editing from a shortcut and editing from a command share the same behavior.
   For IME work, check where composing text is displayed and where committed

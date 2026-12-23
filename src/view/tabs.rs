@@ -173,9 +173,7 @@ pub(super) fn tab_bar(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 fn window_drag_area(ui: &mut egui::Ui, ctx: &egui::Context, rect: Rect, id: &'static str) {
-    let drag = ui
-        .interact(rect, Id::unique(id), Sense::drag())
-        .on_hover_cursor(egui::CursorIcon::Grab);
+    let drag = ui.interact(rect, Id::unique(id), Sense::drag());
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }

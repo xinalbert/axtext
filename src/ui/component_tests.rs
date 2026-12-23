@@ -85,6 +85,60 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
 }
 
 #[test]
+fn pointer_style_follows_the_editor_region_and_clears_on_exit() {
+    use egui::CursorIcon;
+
+    let ctx = Context::default();
+    let settings = Settings {
+        git_enabled: false,
+        side_bar_visible: false,
+        panel_visible: false,
+        hide_minimap: true,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0].buf = Buffer::from_text("sample text", &app.settings);
+    #[cfg(target_os = "macos")]
+    {
+        app.traffic_lights_width = 72.0;
+    }
+    app.run(Cmd::SplitRight, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    let panes = app.split.as_ref().unwrap().panes;
+    let divider = Pos2::new(
+        (panes[0].bounds.right() + panes[1].bounds.left()) / 2.0,
+        panes[0].bounds.center().y,
+    );
+    let cursor = |app: &mut App, event| {
+        let output = render_frame(app, &ctx, vec![event]);
+        let icon = output.platform_output.cursor_icon;
+        output.drop_without_applying_deltas();
+        icon
+    };
+    for (pos, expected) in [
+        (panes[0].text.center(), CursorIcon::Text),
+        (panes[1].text.center(), CursorIcon::Text),
+        (panes[1].text.left_center() + egui::vec2(8.0, 0.0), CursorIcon::Default),
+        (divider, CursorIcon::ResizeHorizontal),
+        (app.reg.status.center(), CursorIcon::Default),
+    ] {
+        assert_eq!(cursor(&mut app, Event::PointerMoved(pos)), expected, "at {pos:?}");
+    }
+    #[cfg(target_os = "macos")]
+    for id in ["axtext.title_drag", "axtext.leading_title_drag"] {
+        let title = ctx.read_response(Id::unique(id)).unwrap().interact_rect;
+        assert!(title.is_positive());
+        assert_eq!(cursor(&mut app, Event::PointerMoved(title.center())), CursorIcon::Default);
+    }
+
+    let text = panes[1].text.center();
+    assert_eq!(cursor(&mut app, Event::PointerMoved(text)), CursorIcon::Text);
+    assert_eq!(cursor(&mut app, Event::PointerGone), CursorIcon::Default);
+    assert_eq!(cursor(&mut app, Event::PointerMoved(text)), CursorIcon::Text);
+    assert_eq!(app.split.as_ref().unwrap().active, 1);
+}
+
+#[test]
 fn console_button_runs_commands_in_the_active_pane() {
     let ctx = Context::default();
     let settings = Settings {

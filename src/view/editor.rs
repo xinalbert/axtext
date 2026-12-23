@@ -213,9 +213,25 @@ fn editor_pane(
     } else {
         text
     };
+    let gutter = gutter_width(app.glyph_w, app.tabs[index].buf.lines().len());
     let editor_id = crate::ui::edit_id();
-    if active && !app.settings_prompt_open() {
-        let resp = ui.interact(editor_hit, editor_id, Sense::click_and_drag());
+    let response = if app.settings_prompt_open() {
+        None
+    } else {
+        let (id, sense) = if active {
+            (editor_id, Sense::click_and_drag())
+        } else {
+            (ui.make_persistent_id("editor-hover"), Sense::hover())
+        };
+        let response = ui.interact(editor_hit, id, sense);
+        if response.hover_pos().is_some_and(|pos| {
+            editor_hit.contains(pos) && pos.x >= text.left() + gutter
+        }) {
+            ctx.set_cursor_icon(egui::CursorIcon::Text);
+        }
+        Some(response)
+    };
+    if let Some(resp) = response.filter(|_| active) {
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, locale.text("editor-accessibility"))
         });
@@ -271,7 +287,6 @@ fn editor_pane(
         &tab.buf.first_line_probe(),
     );
     let grammar = grammar_scope.map(|scope| (app.grammars.as_ref(), scope));
-    let gutter = gutter_width(glyph_w, tab.buf.lines().len());
     let content_width = (text.width() - gutter - TEXT_PAD).max(1.0);
     let ending_width = if crate::prefs::Invisible::endings().into_iter().any(|ending| {
         settings.invisible_character_visibility.get(ending).unwrap_or(settings.show_line_endings)
