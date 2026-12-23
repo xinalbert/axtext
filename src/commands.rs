@@ -386,9 +386,21 @@ impl App {
                 }
                 self.after_edit(ctx);
             }
-            SortLineRange { start, end } => {
+            EditLineRange { start, end, edit } => {
                 if let Some(t) = self.tabs.get_mut(self.cur) {
-                    t.buf.sort_line_range(start..end, now);
+                    t.buf.edit_line_range(edit, start..end, now);
+                }
+                self.after_edit(ctx);
+            }
+            ReplaceSpans { spans, text } => {
+                if let Some(t) = self.tabs.get_mut(self.cur) {
+                    t.buf.replace_ranges(
+                        spans
+                            .into_iter()
+                            .rev()
+                            .map(|(start, end)| (start..end, text.as_str())),
+                        now,
+                    );
                 }
                 self.after_edit(ctx);
             }

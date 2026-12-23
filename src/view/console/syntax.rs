@@ -28,7 +28,7 @@ pub(super) fn command_job(
         rest = tail;
 
         let command = word.trim_start_matches(|ch: char| {
-            ch.is_ascii_digit() || matches!(ch, ':' | ',' | '%' | '$')
+            ch.is_ascii_digit() || matches!(ch, ':' | ',' | '%' | '$' | '.')
         });
         let prefix = &word[..word.len() - command.len()];
         let mut offset = 0;
@@ -50,7 +50,13 @@ pub(super) fn command_job(
         } else {
             pal.keyword
         };
-        append(command, color);
+        if let Some((name @ ("s" | "substitute"), args)) = command.split_once('/') {
+            append(name, color);
+            append("/", pal.panel_fg);
+            append(args, pal.panel_fg);
+        } else {
+            append(command, color);
+        }
 
         if command == "goto-line" && rest.trim().bytes().all(|byte| byte.is_ascii_digit()) {
             append(rest, pal.number);

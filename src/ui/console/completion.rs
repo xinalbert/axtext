@@ -1,4 +1,4 @@
-use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands};
+use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands, ex};
 use crate::i18n::Locale;
 
 impl Console {
@@ -17,21 +17,33 @@ impl Console {
             }
             Some(_) => return false,
         };
-        let mut candidates: Vec<_> = COMMANDS
-            .iter()
-            .copied()
-            .chain(edit_commands().map(edit_command_name))
-            .map(|name| (name, false))
-            .chain(EX_COMMANDS.iter().map(|&name| (name, !help && !has_colon)))
-            .filter(|(name, _)| name.starts_with(topic))
-            .chain(self.plugins.names_matching(topic).map(|name| (name, false)))
-            .collect();
+        let (range, name_prefix) = ex::split_range(topic);
+        let add_ex_colon = !help && !has_colon;
+        let mut candidates: Vec<_> = if !range.is_empty() && (has_colon || help) {
+            ex::names()
+                .filter(|name| name.starts_with(name_prefix))
+                .map(|name| (format!("{range}{name}"), false))
+                .collect()
+        } else {
+            COMMANDS
+                .iter()
+                .copied()
+                .chain(edit_commands().map(edit_command_name))
+                .map(|name| (name, false))
+                .chain(
+                    EX_COMMANDS.iter().copied().chain(ex::names()).map(|name| (name, add_ex_colon)),
+                )
+                .filter(|(name, _)| name.starts_with(topic))
+                .chain(self.plugins.names_matching(topic).map(|name| (name, false)))
+                .map(|(name, colon)| (name.to_owned(), colon))
+                .collect()
+        };
         candidates.sort_unstable();
 
         if let [(name, add_colon)] = candidates.as_slice() {
             let start = self.input.len() - topic.len();
             let colon = if *add_colon { ":" } else { "" };
-            let space = if !help && matches!(*name, "help" | "goto-line") {
+            let space = if !help && matches!(name.as_str(), "help" | "goto-line") {
                 " "
             } else {
                 ""
@@ -54,7 +66,7 @@ impl Console {
                     if add_colon || has_colon {
                         format!(":{name}")
                     } else {
-                        name.to_owned()
+                        name
                     }
                 })
                 .collect::<Vec<_>>()

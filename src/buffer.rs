@@ -12,7 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod line_anchors;
 mod text_tools;
-pub(crate) use text_tools::LineTool;
+pub(crate) use text_tools::{LineRangeEdit, LineTool};
 mod persistence;
 mod row;
 mod snippets;

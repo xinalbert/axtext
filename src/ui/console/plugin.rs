@@ -1,4 +1,4 @@
-use super::{edit_command, COMMANDS, EX_COMMANDS};
+use super::{edit_command, ex, COMMANDS, EX_COMMANDS};
 use crate::i18n::Locale;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -92,6 +92,7 @@ impl Plugins {
             let name = short_name(id);
             let reserved = COMMANDS.contains(&name)
                 || EX_COMMANDS.contains(&name)
+                || ex::names().any(|alias| alias == name)
                 || edit_command(name).is_some()
                 || BUNDLED_COMMANDS.iter().any(|cmd| cmd.name == name && cmd.id != id);
             if !reserved {

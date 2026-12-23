@@ -1,6 +1,5 @@
-use super::{
-    Console, edit_command, edit_command_name, edit_commands, ex_sort_range, is_ex_line_number,
-};
+use super::{Console, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number};
+use ex::LineCommand;
 use crate::buffer::LineTool;
 use crate::cmd::Cmd;
 use crate::i18n::Locale;
@@ -16,9 +15,14 @@ impl Console {
                 "goto-line <line>",
                 ":<line>",
                 ":$",
+                ":.",
                 ":sort",
                 ":%sort",
                 ":<first>,<last>sort",
+                ":p",
+                ":d",
+                ":j",
+                ":s",
                 ":w",
                 ":q",
             ]
@@ -40,9 +44,14 @@ impl Console {
             .split_whitespace()
             .next()
             .unwrap_or(topic);
-        if let Some((description, usage, examples)) = builtin_help(name) {
+        let ranged = ex::parse(topic.trim_start_matches(':').trim_start())
+            .map(|(command, _, _)| line_help(command));
+        if let Some((description, usage, examples)) = ranged.or_else(|| builtin_help(name)) {
             self.print(locale.text(description));
             self.print(locale.with("console-help-usage", [("command", usage.into())]));
+            if ranged.is_some() {
+                self.print(locale.text("console-help-ex-range"));
+            }
             for &example in examples {
                 self.print(locale.with("console-help-example", [("command", example.into())]));
             }
@@ -87,16 +96,43 @@ fn builtin_help(name: &str) -> Option<HelpTopic> {
             &[":12", ":goto-line 12"],
         ),
         "$" => ("console-help-last-line", ":$", &[":$"]),
+        "." => ("console-help-current-line", ":.", &[":."]),
         "w" | "write" => ("console-help-write", ":w | :write", &[":w"]),
         "q" | "quit" => ("console-help-quit", ":q | :quit", &[":q"]),
         "u" => editor_help(&Cmd::Undo),
-        _ if name == "<first>,<last>sort" || ex_sort_range(name).is_some() => (
-            "console-help-sort",
-            ":sort | :%sort | :<first>,<last>sort",
-            &[":%sort", ":2,5sort", ":2,$sort"],
-        ),
+        "<first>,<last>sort" => line_help(LineCommand::Sort),
         _ => editor_help(edit_command(name)?),
     })
+}
+
+fn line_help(command: LineCommand) -> HelpTopic {
+    match command {
+        LineCommand::Sort => (
+            "console-help-sort",
+            ":[range]sort",
+            &[":sort", ":%sort", ":2,5sort", ":2,$sort"],
+        ),
+        LineCommand::Print => (
+            "console-help-print",
+            ":[range]p | :[range]print",
+            &[":p", ":2,5p", ":.,$print"],
+        ),
+        LineCommand::Delete => (
+            "console-help-delete",
+            ":[range]d | :[range]delete",
+            &[":d", ":2,5d", ":$delete"],
+        ),
+        LineCommand::Join => (
+            "console-help-join",
+            ":[range]j | :[range]join",
+            &[":j", ":2,5j", ":.,$join"],
+        ),
+        LineCommand::Substitute => (
+            "console-help-substitute",
+            ":[range]s/pattern/text/[g] | :[range]substitute/pattern/text/[g]",
+            &[":s/old/new/", ":%s/old/new/g", ":2,5s/^TODO: //"],
+        ),
+    }
 }
 
 fn editor_help(cmd: &Cmd) -> HelpTopic {
@@ -118,6 +154,8 @@ fn editor_help(cmd: &Cmd) -> HelpTopic {
             ("console-help-trim-lines", ":trim-lines", &[":trim-lines"])
         }
         Cmd::SelectAll => ("console-help-select-all", ":select-all", &[":select-all"]),
+        Cmd::DeleteLine => ("cmd-delete-line", ":delete-line", &[":delete-line"]),
+        Cmd::JoinLines => ("cmd-join-lines", ":join-lines", &[":join-lines"]),
         Cmd::Uppercase => ("console-help-uppercase", ":uppercase", &[":uppercase"]),
         Cmd::Lowercase => ("console-help-lowercase", ":lowercase", &[":lowercase"]),
         Cmd::RemoveBidiControls => (

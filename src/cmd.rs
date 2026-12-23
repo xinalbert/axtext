@@ -41,7 +41,15 @@ pub enum Cmd {
     DeleteLine,
     JoinLines,
     LineTool(crate::buffer::LineTool),
-    SortLineRange { start: usize, end: usize },
+    EditLineRange {
+        start: usize,
+        end: usize,
+        edit: crate::buffer::LineRangeEdit,
+    },
+    ReplaceSpans {
+        spans: Vec<(Pt, Pt)>,
+        text: String,
+    },
     Indent,
     Outdent,
     SwapLineUp,
@@ -199,7 +207,15 @@ impl Cmd {
             DeleteLine => ("cmd-delete-line", ""),
             JoinLines => ("cmd-join-lines", ""),
             LineTool(tool) => (tool.message_id(), ""),
-            SortLineRange { .. } => (crate::buffer::LineTool::Sort.message_id(), ""),
+            EditLineRange { edit, .. } => (
+                match edit {
+                    crate::buffer::LineRangeEdit::Sort => crate::buffer::LineTool::Sort.message_id(),
+                    crate::buffer::LineRangeEdit::Delete => "cmd-delete-line",
+                    crate::buffer::LineRangeEdit::Join => "cmd-join-lines",
+                },
+                "",
+            ),
+            ReplaceSpans { .. } => ("cmd-replace-all", ""),
             Indent => ("cmd-indent", "⌘]"),
             Outdent => ("cmd-outdent", "⌘["),
             SwapLineUp => ("cmd-swap-line-up", "⌃⌘↑"),
@@ -298,7 +314,7 @@ impl Cmd {
             New | Open | CompareFiles | OpenSettings | Save | SaveAs | SaveAll | Close | CloseAll | CopyPath | OpenFolder(_)
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
-            LineTool(_) | SortLineRange { .. } => "menu-text",
+            LineTool(_) | EditLineRange { .. } | ReplaceSpans { .. } => "menu-text",
             RunPlugin(_) | ReloadPlugins | OpenPluginsFolder => "menu-plugins",
             SplitSelectionIntoLines
             | AddNextOccurrence
@@ -374,7 +390,8 @@ impl Cmd {
                 | DeleteLine
                 | JoinLines
                 | LineTool(_)
-                | SortLineRange { .. }
+                | EditLineRange { .. }
+                | ReplaceSpans { .. }
                 | Indent
                 | Outdent
                 | SwapLineUp

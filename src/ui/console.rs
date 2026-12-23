@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 mod completion;
+mod ex;
 mod help;
 mod plugin;
 
@@ -17,13 +18,15 @@ pub(crate) const INPUT_LIMIT: usize = 1024;
 const PLUGIN_LIMIT: u64 = 64 * 1024;
 
 const COMMANDS: &[&str] = &["help", "clear", "stats", "goto-line"];
-const EX_COMMANDS: &[&str] = &["$", "sort", "%sort", "u", "w", "write", "q", "quit"];
+const EX_COMMANDS: &[&str] = &["$", ".", "%sort", "u", "w", "write", "q", "quit"];
 
 const PLUGIN_COMMANDS: &[Cmd] = &[
     Cmd::LineTool(LineTool::Sort),
     Cmd::LineTool(LineTool::Unique),
     Cmd::LineTool(LineTool::RemoveBlank),
     Cmd::LineTool(LineTool::Trim),
+    Cmd::DeleteLine,
+    Cmd::JoinLines,
     Cmd::SelectAll,
     Cmd::Uppercase,
     Cmd::Lowercase,
@@ -195,14 +198,6 @@ fn is_ex_line_number(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn ex_sort_range(name: &str) -> Option<&str> {
-    let range = name.strip_suffix("sort")?;
-    (range.is_empty()
-        || range.starts_with(['%', '$'])
-        || range.as_bytes().first().is_some_and(u8::is_ascii_digit))
-    .then_some(range)
-}
-
 fn ex_address(address: &str, last_line: usize) -> Option<usize> {
     if address == "$" {
         return Some(last_line);
@@ -348,7 +343,7 @@ impl App {
         let locale = self.locale;
         let (name, args) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
         let args = args.trim();
-        if ex.is_some() && self.submit_ex(name, args, ctx) {
+        if ex.is_some() && (self.submit_line_command(input, ctx) || self.submit_ex(name, args, ctx)) {
             ctx.request_repaint();
             return;
         }
@@ -417,6 +412,10 @@ impl App {
             }
             "u" => self.console.print(locale.text("console-no-args")),
             "$" => self.console_goto_line(args.is_empty().then_some(last_line)),
+            "." => {
+                let line = self.buf().map_or(1, |buf| (buf.head().line + 1).min(last_line));
+                self.console_goto_line(args.is_empty().then_some(line));
+            }
             _ if is_ex_line_number(name) => {
                 let line = if args.is_empty() {
                     ex_address(name, last_line)
@@ -425,29 +424,7 @@ impl App {
                 };
                 self.console_goto_line(line);
             }
-            _ => {
-                let Some(range) = ex_sort_range(name) else {
-                    return false;
-                };
-                let bounds = match range {
-                    "" | "%" => Some((1, last_line)),
-                    _ => {
-                        let (first, last) = range.split_once(',').unwrap_or((range, range));
-                        ex_address(first, last_line).zip(ex_address(last, last_line))
-                    }
-                };
-                if let Some((first, last)) =
-                    bounds.filter(|(first, last)| first <= last && args.is_empty())
-                {
-                    let cmd = Cmd::SortLineRange {
-                        start: first - 1,
-                        end: last,
-                    };
-                    self.run_console_commands(&[&cmd], ctx);
-                } else {
-                    self.console.print(locale.text("console-ex-sort-usage"));
-                }
-            }
+            _ => return false,
         }
         true
     }

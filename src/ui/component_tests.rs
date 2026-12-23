@@ -273,6 +273,115 @@ fn console_runs_vim_style_commands_without_changing_editor_input() {
 }
 
 #[test]
+fn console_line_commands_share_ranges_help_and_completion() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let text = "keep\r\nfirst\n  第二行\rthird\nend";
+    app.tabs[0].buf = Buffer::from_text(text, &app.settings);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    app.console.input = ":2,4jo".to_owned();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, ":2,4join");
+    app.console.input = ":help :2,4de".to_owned();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, ":help :2,4delete");
+    for (topic, example) in [
+        (":2,$p", ":2,5p"),
+        (":d", ":2,5d"),
+        ("join", ":2,5j"),
+        (":%s/old/new/g", ":%s/old/new/g"),
+    ] {
+        submit(&mut app, &format!(":help {topic}"));
+        assert!(app.console.output.iter().rev().take(3).any(|line| {
+            line.starts_with("Example:") && line.contains(example)
+        }));
+    }
+
+    submit(&mut app, ":2");
+    submit(&mut app, ":.,3p");
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "first");
+    assert_eq!(app.console.output.back().unwrap(), "  第二行");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+
+    submit(&mut app, ":2,4j");
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "keep\r\nfirst 第二行 third\nend"
+    );
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+    submit(&mut app, ":3,$delete");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), "keep\r\nfirst");
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+
+    submit(&mut app, ":4,2d");
+    assert!(app.console.output.back().unwrap().contains("ascending range"));
+    app.tabs[0].locked = true;
+    submit(&mut app, ":%d");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
+    submit(&mut app, ":$p");
+    assert_eq!(app.console.output.back().unwrap(), "end");
+
+    app.tabs[0].locked = false;
+    app.tabs[0].buf = Buffer::from_text("first\nlast\n", &app.settings);
+    submit(&mut app, ":%d");
+    assert_eq!(app.buf().unwrap().plugin_text(), "");
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().plugin_text(), "first\nlast\n");
+
+}
+
+#[test]
+fn console_substitution_replaces_matches_inside_the_addressed_lines() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let original = "旧 A1 A2\r\n旧 A3 A4\n/path /path\n";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    submit(&mut app, ":2");
+    submit(&mut app, r":s/A\d/X/");
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "旧 A1 A2\r\n旧 X A4\n/path /path\n"
+    );
+    submit(&mut app, r":%s/A\d/新/g");
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "旧 新 新\r\n旧 X 新\n/path /path\n"
+    );
+    submit(&mut app, r":3s/\/path/a\/b/g");
+    assert_eq!(app.buf().unwrap().line_text(2), "a/b a/b");
+    for _ in 0..3 {
+        submit(&mut app, ":u");
+    }
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    assert!(!app.buf().unwrap().dirty);
+
+    submit(&mut app, ":%s/[/bad/g");
+    assert!(app.console.output.back().unwrap().contains("Invalid regular expression"));
+    submit(&mut app, ":%s/A/B/c");
+    assert!(app.console.output.back().unwrap().contains("Type :help s"));
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+}
+
+#[test]
 fn console_highlights_input_and_echo_with_the_active_palette() {
     let ctx = Context::default();
     let mut app = App::new(Settings::default(), &[], None, None);
@@ -810,6 +919,9 @@ fn starlark_plugins_commit_once_and_discard_failed_edits() {
 def replace_selected():
     replace_selection(selection().lower())
 
+def join_next():
+    run("join-lines")
+
 def broken():
     replace_text("partial")
     fail("script stopped")
@@ -855,6 +967,14 @@ def too_long():
     app.submit_console(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), original);
     assert!(!app.buf().unwrap().dirty);
+
+    app.tabs[0].buf = Buffer::from_text("first\nlast\n", &app.settings);
+    app.console.input = ":join_next".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "first last\n");
+    app.console.input = ":u".to_owned();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "first\nlast\n");
 }
 
 #[test]

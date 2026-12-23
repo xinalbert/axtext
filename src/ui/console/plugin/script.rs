@@ -315,6 +315,8 @@ fn editor_api(builder: &mut GlobalsBuilder) {
         match cmd {
             Cmd::SelectAll => buffer.select_all(),
             Cmd::LineTool(tool) => buffer.apply_line_tool(*tool, draft.now),
+            Cmd::DeleteLine => buffer.delete_lines(draft.now),
+            Cmd::JoinLines => buffer.join_lines(draft.now),
             Cmd::Uppercase => buffer.uppercase(draft.now),
             Cmd::Lowercase => buffer.lowercase(draft.now),
             Cmd::RemoveBidiControls => {

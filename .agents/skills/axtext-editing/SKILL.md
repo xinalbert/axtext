@@ -43,10 +43,12 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   `bundled_reports_work_in_read_only_documents`.
   Run `example_plugins_report_without_editing` when
   changing the [example plugins](../../../docs/editor.md#example-plugins).
-- Parse Vim-style commands in the console and route edits through `Cmd`.
-  Sorting an explicit range uses buffer line bounds and preserves the editor's
-  selection and undo history. Keep save and close on the existing file paths.
-  When adding a console command, give its accepted forms a `:help` topic with
+- Parse Vim-style line commands in `src/ui/console/ex.rs` and share the command
+  names and range prefix with help and completion. Convert inclusive line
+  addresses to buffer bounds once, excluding the empty row after a final
+  separator. Route edits through `Cmd` and check undo and mixed line endings
+  in `console_line_commands_share_ranges_help_and_completion`. Keep save and
+  close on the existing file paths. Give each console command a `:help` topic with
   usage and a runnable example. Plugin help derives its command and ordered
   steps from the compiled definition. Read the description from the AST's
   first string statement so comment markers inside it stay in the help text.

@@ -148,12 +148,27 @@ names and topics after `:help `.
 
 | Command | Action |
 | --- | --- |
-| `:12`, `:$` | Go to line 12 or the last text line. |
+| `:12`, `:.`, `:$` | Go to line 12, the start of the current line, or the last text line. |
 | `:undo` (or `:u`), `:redo` | Undo or redo an edit. |
 | `:sort`, `:%sort` | Sort the whole document, regardless of the current selection. |
 | `:2,5sort`, `:2,$sort` | Sort lines 2 through 5 or from line 2 to the last line. |
+| `:p`, `:2,5p` (or `:print`) | Show the current line or a range in the console. Long output is shortened. |
+| `:d`, `:2,5d` (or `:delete`) | Delete the current line or a range. Use `:u` to undo. |
+| `:j`, `:2,5j` (or `:join`) | Join the current line with the next line, or join an explicit range. Subsequent lines lose their indentation. |
+| `:s/old/new/`, `:%s/old/new/g` (or `:substitute`) | Replace the first regex match per addressed line, or all matches per line with `g`. Without a range, use the current line. |
 | `:w` (or `:write`) | Save the active document with the usual save dialogs. |
 | `:q` (or `:quit`) | Close the active tab with the usual confirmation for unsaved changes. |
+
+Line ranges include both endpoints. Use `.` for the current line, `$` for the
+last text line, or `%` for the whole document. For example, `:.,$p` prints
+from the current line to the end. Tab completes long names after a range.
+For example, `:2,5jo` completes to `:2,5join`.
+
+Substitution uses the same regex syntax as the Axtext find panel and inserts
+literal replacement text. Use `\/` and `\\` for a slash and backslash in
+the replacement. For example, `:2,5s/^TODO: //` removes a prefix, and
+`:%s/old/new/g` replaces every match in the document. Use `:help s` to see
+the accepted form and further examples.
 
 The console also accepts `stats` and `goto-line 12`. The line tools `sort-lines`,
 `unique-lines`, `remove-blank-lines`, and `trim-lines` use the editor's
@@ -248,6 +263,7 @@ modules or load other scripts.
 | `uppercase`, `lowercase` | Change the case of selected text, or of the lines under the carets when there is no selection. |
 | `remove-bidi-controls` | Remove Unicode bidirectional formatting controls from selected text, or from the whole document when there is no selection. |
 | `trim-lines`, `remove-blank-lines`, `unique-lines`, `sort-lines` | Trim leading and trailing whitespace, remove blank lines, remove duplicate lines, or sort lines. |
+| `delete-line`, `join-lines` | Run the editor's line deletion or joining operation at the active carets. |
 | `select-all` | Select the entire document for a following step, such as `uppercase`. |
 
 Run these same commands directly in the console, for example `:uppercase`.

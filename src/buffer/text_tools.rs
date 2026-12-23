@@ -10,6 +10,13 @@ pub(crate) enum LineTool {
     Trim,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum LineRangeEdit {
+    Sort,
+    Delete,
+    Join,
+}
+
 impl LineTool {
     pub(crate) fn message_id(self) -> &'static str {
         match self {
@@ -26,10 +33,48 @@ impl Buffer {
         self.apply_line_tool_to_blocks(tool, self.line_tool_blocks(), now_ms);
     }
 
-    pub(crate) fn sort_line_range(&mut self, range: Range<usize>, now_ms: f64) {
+    pub(crate) fn edit_line_range(
+        &mut self,
+        edit: LineRangeEdit,
+        range: Range<usize>,
+        now_ms: f64,
+    ) {
         let range = range.start..range.end.min(self.text_line_count());
-        if !range.is_empty() {
-            self.apply_line_tool_to_blocks(LineTool::Sort, [range], now_ms);
+        if range.is_empty() {
+            return;
+        }
+        match edit {
+            LineRangeEdit::Sort => self.apply_line_tool_to_blocks(LineTool::Sort, [range], now_ms),
+            LineRangeEdit::Delete => {
+                let start = range.start;
+                let removed = self.line_deletion_range(range);
+                if self.replace_ranges([(removed, "")], now_ms).is_some() {
+                    self.set_single_caret(Pt::new(
+                        start.min(self.text_line_count().saturating_sub(1)),
+                        0,
+                    ));
+                    self.reveal = Some(self.head());
+                }
+            }
+            LineRangeEdit::Join if range.len() > 1 => {
+                let first = range.start;
+                let mut joined = self.line_text(first).to_owned();
+                for line in first + 1..range.end {
+                    let next = self.line_text(line).trim_start_matches([' ', '\t']);
+                    if !next.is_empty()
+                        && !joined.is_empty()
+                        && !joined.ends_with([' ', '\t'])
+                        && !next.starts_with(')')
+                    {
+                        joined.push(' ');
+                    }
+                    joined.push_str(next);
+                }
+                let last = range.end - 1;
+                let points = Pt::new(first, 0)..Pt::new(last, self.line_len(last));
+                self.replace_ranges([(points, joined)], now_ms);
+            }
+            LineRangeEdit::Join => {}
         }
     }
 
@@ -98,16 +143,7 @@ impl Buffer {
             }
         }
         for lines in deletions {
-            let range = if lines.end < self.lines.len() {
-                Pt::new(lines.start, 0)..Pt::new(lines.end, 0)
-            } else {
-                let start = lines
-                    .start
-                    .checked_sub(1)
-                    .map_or(Pt::default(), |line| Pt::new(line, self.line_len(line)));
-                let last = lines.end - 1;
-                start..Pt::new(last, self.line_len(last))
-            };
+            let range = self.line_deletion_range(lines);
             if !range.is_empty() {
                 replacements.push((range, String::new()));
             }
@@ -119,6 +155,19 @@ impl Buffer {
                 self.set_regions(regions);
                 self.reveal = Some(self.head());
             }
+        }
+    }
+
+    fn line_deletion_range(&self, lines: Range<usize>) -> Range<Pt> {
+        if lines.end < self.lines.len() {
+            Pt::new(lines.start, 0)..Pt::new(lines.end, 0)
+        } else {
+            let start = lines
+                .start
+                .checked_sub(1)
+                .map_or(Pt::default(), |line| Pt::new(line, self.line_len(line)));
+            let last = lines.end - 1;
+            start..Pt::new(last, self.line_len(last))
         }
     }
 

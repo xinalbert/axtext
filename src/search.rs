@@ -8,7 +8,7 @@ use std::sync::{
     Arc,
 };
 
-const MATCH_LIMIT: usize = 100_000;
+pub(crate) const MATCH_LIMIT: usize = 100_000;
 const SEARCH_BLOCK_BYTES: usize = 1 << 20;
 const MAX_OVERLAP_LINES: usize = 8;
 
