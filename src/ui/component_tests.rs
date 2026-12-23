@@ -858,6 +858,94 @@ def too_long():
 }
 
 #[test]
+fn bundled_cleanup_plugins_preserve_indentation_and_undo_individually() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let original = "  Café \t\n\n \t\n\n\t下一行\t\n\n\n";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    submit(&mut app, ":rtrim");
+    let trimmed = "  Café\n\n\n\n\t下一行\n\n\n";
+    assert_eq!(app.buf().unwrap().plugin_text(), trimmed);
+    submit(&mut app, ":squeeze");
+    assert_eq!(app.buf().unwrap().plugin_text(), "  Café\n\n\t下一行\n\n");
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().plugin_text(), trimmed);
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().plugin_text(), original);
+
+    app.tabs[0].buf = Buffer::from_text("A\n \n\t\nB", &app.settings);
+    submit(&mut app, ":squeeze");
+    assert_eq!(app.buf().unwrap().plugin_text(), "A\n \nB");
+}
+
+#[test]
+fn bundled_reports_work_in_read_only_documents() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let original = "Café\n Rust\n Rust\nCafé\ncafé\n \n Rust";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    app.tabs[0].locked = true;
+    let regions = vec![Region::sel(Pt::default(), Pt::new(6, 0))];
+    app.tabs[0].buf.set_regions(regions.clone());
+    let revision = app.buf().unwrap().revision();
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    app.run(Cmd::RunPlugin("plugin.built_in.line_freq".into()), &ctx);
+    assert!(app.console.open);
+    assert_eq!(
+        app.console.output.iter().rev().nth(1).unwrap(),
+        "2\t\" Rust\""
+    );
+    assert_eq!(app.console.output.back().unwrap(), "2\t\"Café\"");
+    assert_eq!(app.buf().unwrap().regions(), regions);
+    assert_eq!(app.buf().unwrap().revision(), revision);
+    assert_eq!(app.buf().unwrap().plugin_text(), original);
+
+    let table = "Item\tCount\tNotes\n\nPens\t3\t\nPencils\t7\n\t\t\nPaper\t5\tA4\tExtra\n";
+    app.tabs[0].buf = Buffer::from_text(table, &app.settings);
+    app.console.input = ":tsv".to_owned();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, ":tsv-check");
+    submit(&mut app, ":tsv-check");
+    let lines: Vec<_> = app
+        .console
+        .output
+        .iter()
+        .rev()
+        .take(3)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Rows: 5 | Expected columns: 3 | Mismatched rows: 2",
+            "Line 6: expected 3 columns, found 4.",
+            "Line 4: expected 3 columns, found 2.",
+        ]
+    );
+    assert_eq!(app.buf().unwrap().plugin_text(), table);
+    assert!(!app.buf().unwrap().dirty);
+
+    submit(&mut app, ":help tsv-check");
+    assert!(app.console.output.iter().rev().take(3).any(|line| {
+        line.contains("Empty fields count as columns")
+    }));
+    assert!(app.console.output.back().unwrap().contains(":tsv-check"));
+}
+
+#[test]
 fn example_plugins_report_without_editing() {
     let ctx = Context::default();
     let directory = tempfile::tempdir().unwrap();

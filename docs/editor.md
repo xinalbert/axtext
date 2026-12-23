@@ -167,11 +167,22 @@ Use the top-level **Plugins** menu to run a plugin on the active document.
 You can also run it from the command console, use Tab to complete its name,
 or use `:help` with its name to see its usage, example, and steps.
 
-| Built-in plugin | Console command | Steps |
+| Built-in plugin | Console command | Action |
 | --- | --- | --- |
 | Trim Whitespace and Remove Blank Lines | `:clean` | Trim whitespace at both ends of each line, then remove blank lines. |
 | Trim Whitespace and Remove Duplicate Lines | `:dedup` | Trim both ends, then keep the first occurrence of each line. |
 | Clean, Sort, and Deduplicate Lines | `:sort-unique` | Trim both ends, remove blank lines and duplicates, then sort the remaining lines. |
+| Trim Trailing Whitespace | `:rtrim` | Remove trailing whitespace throughout the document and preserve indentation on lines with text. |
+| Collapse Consecutive Blank Lines | `:squeeze` | Keep the first line in each run of blank or whitespace-only lines in the document. |
+| Count Repeated Lines | `:line-freq` | Report the ten most frequent repeated nonblank lines in the selection or document. Matching is exact and case-sensitive. |
+| Check TSV Column Counts | `:tsv-check` | Use the first nonempty row as the expected width and report column counts for the first 20 mismatched rows. Treat quotes literally, count empty fields, and skip empty lines. |
+
+For example, in a TSV document with three columns in the header, `:tsv-check`
+reports a two-column row with its line number. Use `:help tsv-check` for its
+usage. The two reporting commands leave the document and selections intact.
+The editing commands can each be undone with `:u`. When `:squeeze` removes
+lines from a document with mixed line endings, it uses the document's active
+line ending throughout the result.
 
 Choose **Plugins → Open Plugins Folder** and save a UTF-8 Starlark file named
 `text-tools.star` there. The folder is `plugins/` beside

@@ -37,7 +37,11 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   plugin ID in menu actions and use short names for console input. Resolve
   aliases through the same registry in execution, help, and completion.
   Expose reports through `print(message)` and publish buffered output only
-  after a successful run. Run `example_plugins_report_without_editing` when
+  after a successful run. Bound report rows and preview lengths before
+  printing. Starlark `repr()` can escape non-ASCII characters such as `é`.
+  Keep report previews in the original Unicode for display, as checked by
+  `bundled_reports_work_in_read_only_documents`.
+  Run `example_plugins_report_without_editing` when
   changing the [example plugins](../../../docs/editor.md#example-plugins).
 - Parse Vim-style commands in the console and route edits through `Cmd`.
   Sorting an explicit range uses buffer line bounds and preserves the editor's

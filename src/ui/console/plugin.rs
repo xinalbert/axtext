@@ -32,6 +32,30 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         label: "plugins-sort-unique",
         help: "plugins-help-sort-unique",
     },
+    BundledCommand {
+        id: "plugin.built_in.rtrim",
+        name: "rtrim",
+        label: "plugins-rtrim",
+        help: "plugins-help-rtrim",
+    },
+    BundledCommand {
+        id: "plugin.built_in.squeeze",
+        name: "squeeze",
+        label: "plugins-squeeze",
+        help: "plugins-help-squeeze",
+    },
+    BundledCommand {
+        id: "plugin.built_in.line_freq",
+        name: "line-freq",
+        label: "plugins-line-freq",
+        help: "plugins-help-line-freq",
+    },
+    BundledCommand {
+        id: "plugin.built_in.tsv_check",
+        name: "tsv-check",
+        label: "plugins-tsv-check",
+        help: "plugins-help-tsv-check",
+    },
 ];
 
 pub(crate) struct Plugins {
