@@ -43,6 +43,14 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   `bundled_reports_work_in_read_only_documents`.
   Run `example_plugins_report_without_editing` when
   changing the [example plugins](../../../docs/editor.md#example-plugins).
+- Keep bundled FASTA and FASTQ logic in `src/ui/console/sequence.star`.
+  Use `translate` for per-character maps over long sequences. An interpreted
+  loop reached the execution limit on a 300,000-character sequence. The
+  `bundled_fasta_edits_keep_whole_records_and_undo_once` test covers that
+  input as well as the menu prompt, line endings, and undo. In FASTQ, consume
+  quality by sequence length so a quality line beginning with `@` or `+`
+  stays in the current record. Run `cargo test --locked bundled_` when
+  changing the bundled sequence commands.
 - Parse Vim-style line commands in `src/ui/console/ex.rs` and share the command
   names and range prefix with help and completion. Convert inclusive line
   addresses to buffer bounds once, excluding the empty row after a final

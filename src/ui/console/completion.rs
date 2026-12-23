@@ -1,4 +1,4 @@
-use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands, ex};
+use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands, ex, plugin};
 use crate::i18n::Locale;
 
 impl Console {
@@ -43,7 +43,9 @@ impl Console {
         if let [(name, add_colon)] = candidates.as_slice() {
             let start = self.input.len() - topic.len();
             let colon = if *add_colon { ":" } else { "" };
-            let space = if !help && matches!(name.as_str(), "help" | "goto-line") {
+            let accepts_arguments = matches!(name.as_str(), "help" | "goto-line")
+                || self.plugins.resolve(name).and_then(plugin::arguments).is_some();
+            let space = if !help && accepts_arguments {
                 " "
             } else {
                 ""

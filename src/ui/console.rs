@@ -250,9 +250,23 @@ impl App {
     }
 
     pub(crate) fn run_plugin(&mut self, name: &str, ctx: &egui::Context) {
-        let label = self.console.plugins.command_name(name);
+        let label = self.console.plugins.command_name(name).to_owned();
+        if plugin::arguments(name).is_some_and(|args| args.required) {
+            if !self.console.open {
+                self.toggle_console(ctx);
+            } else {
+                self.focus(ctx, console_id());
+            }
+            self.console.input = format!("{label} ");
+            self.console.recalled = None;
+            self.console.draft.clear();
+            egui::text_edit::TextEditState::default().store(ctx, console_id());
+            self.console.show_help(&label, self.locale);
+            ctx.request_repaint();
+            return;
+        }
         self.console.print(format!("> :{label}"));
-        self.execute_plugin(name, ctx);
+        self.execute_plugin(name, "", ctx);
     }
 
     fn plugin_blocker(&self, command: &plugin::Command) -> Option<&'static str> {
@@ -262,7 +276,7 @@ impl App {
         self.console_commands_blocker(command.steps.as_deref().unwrap_or_default())
     }
 
-    fn execute_plugin(&mut self, id: &str, ctx: &egui::Context) {
+    fn execute_plugin(&mut self, id: &str, args: &str, ctx: &egui::Context) {
         let Some(command) = self.console.plugins.command(id) else {
             return;
         };
@@ -279,7 +293,7 @@ impl App {
         let selection_only = command.steps.as_ref().is_some_and(|steps| {
             steps.iter().all(|cmd| !cmd.edits_document())
         });
-        let (result, output) = match command.run(&tab.buf, tab.is_read_only(), self.locale, now) {
+        let (result, output) = match command.run(&tab.buf, tab.is_read_only(), self.locale, now, args) {
             Ok((draft, output)) => {
                 let selection_changed = tab.buf.regions() != draft.regions();
                 let changed = tab.buf.commit_plugin_draft(draft, now);
@@ -373,8 +387,8 @@ impl App {
                         self.console.print(locale.text("console-no-args"));
                     }
                 } else if let Some(id) = self.console.plugins.resolve(name).map(str::to_owned) {
-                    if args.is_empty() {
-                        self.execute_plugin(&id, ctx);
+                    if args.is_empty() || plugin::arguments(&id).is_some() {
+                        self.execute_plugin(&id, args, ctx);
                     } else {
                         self.console.print(locale.text("console-no-args"));
                     }

@@ -41,6 +41,7 @@ impl Command {
         read_only: bool,
         locale: Locale,
         now: f64,
+        args: &str,
     ) -> Result<(Buffer, Vec<String>)> {
         check_size(buf.plugin_text_bytes())?;
         let draft = Draft {
@@ -49,6 +50,7 @@ impl Command {
             read_only,
             locale,
             now,
+            args: args.split_whitespace().map(str::to_owned).collect(),
         };
         Module::with_temp_heap(|module| {
             let function = module.heap().access_owned_frozen_value(&self.function);
@@ -202,6 +204,7 @@ struct Draft {
     read_only: bool,
     locale: Locale,
     now: f64,
+    args: Vec<String>,
 }
 
 #[derive(Default)]
@@ -258,6 +261,29 @@ fn check_size(bytes: usize) -> Result<()> {
 
 #[starlark_module]
 fn editor_api(builder: &mut GlobalsBuilder) {
+    fn args(eval: &mut Evaluator) -> anyhow::Result<Vec<String>> {
+        Ok(active_draft(eval)?.args.clone())
+    }
+
+    fn translate(value: &str, source: &str, target: &str) -> anyhow::Result<String> {
+        check_size(value.len())?;
+        ensure!(
+            source.chars().count() == target.chars().count(),
+            "Translation alphabets must have the same length"
+        );
+        let mapping: BTreeMap<_, _> = source.chars().zip(target.chars()).collect();
+        ensure!(
+            mapping.len() == source.chars().count(),
+            "Translation source contains a repeated character"
+        );
+        let translated: String = value
+            .chars()
+            .map(|ch| mapping.get(&ch).copied().unwrap_or(ch))
+            .collect();
+        check_size(translated.len())?;
+        Ok(translated)
+    }
+
     fn text(eval: &mut Evaluator) -> anyhow::Result<String> {
         Ok(active_draft(eval)?.buffer.borrow().plugin_text())
     }

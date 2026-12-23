@@ -13,6 +13,33 @@ struct BundledCommand {
     help: &'static str,
 }
 
+pub(super) struct Arguments {
+    pub usage: &'static str,
+    pub example: &'static str,
+    pub required: bool,
+}
+
+pub(super) fn arguments(id: &str) -> Option<Arguments> {
+    Some(match id {
+        "plugin.built_in.fasta_revcomp" => Arguments {
+            usage: "[dna|rna]",
+            example: "rna",
+            required: false,
+        },
+        "plugin.built_in.fasta_wrap" => Arguments {
+            usage: "[width]",
+            example: "80",
+            required: false,
+        },
+        "plugin.built_in.fasta_filter" => Arguments {
+            usage: "<min> [max]",
+            example: "100 1000",
+            required: true,
+        },
+        _ => return None,
+    })
+}
+
 const BUNDLED_COMMANDS: &[BundledCommand] = &[
     BundledCommand {
         id: "plugin.built_in.clean",
@@ -56,6 +83,54 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         label: "plugins-tsv-check",
         help: "plugins-help-tsv-check",
     },
+    BundledCommand {
+        id: "plugin.built_in.fasta_stats",
+        name: "fasta_stats",
+        label: "plugins-fasta-stats",
+        help: "plugins-help-fasta-stats",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_lengths",
+        name: "fasta_lengths",
+        label: "plugins-fasta-lengths",
+        help: "plugins-help-fasta-lengths",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_gc",
+        name: "fasta_gc",
+        label: "plugins-fasta-gc",
+        help: "plugins-help-fasta-gc",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_count",
+        name: "fasta_count",
+        label: "plugins-fasta-count",
+        help: "plugins-help-fasta-count",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_revcomp",
+        name: "fasta_revcomp",
+        label: "plugins-fasta-revcomp",
+        help: "plugins-help-fasta-revcomp",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_wrap",
+        name: "fasta_wrap",
+        label: "plugins-fasta-wrap",
+        help: "plugins-help-fasta-wrap",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_filter",
+        name: "fasta_filter",
+        label: "plugins-fasta-filter",
+        help: "plugins-help-fasta-filter",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fastq_stats",
+        name: "fastq_stats",
+        label: "plugins-fastq-stats",
+        help: "plugins-help-fastq-stats",
+    },
 ];
 
 pub(crate) struct Plugins {
@@ -72,6 +147,9 @@ impl Default for Plugins {
         plugins
             .load("built_in", "basic.star", include_str!("basic.star"))
             .expect("bundled plugins compile");
+        plugins
+            .load("built_in", "sequence.star", include_str!("sequence.star"))
+            .expect("bundled sequence plugins compile");
         plugins.refresh_aliases();
         plugins
     }

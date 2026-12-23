@@ -1108,12 +1108,12 @@ fn example_plugins_report_without_editing() {
 
     let original = ">sample-1 description\nA C\nGT\n\n>sample-2\nAAC\n";
     app.tabs[0].buf = Buffer::from_text(original, &app.settings);
-    submit(&mut app, ":fasta_stats");
+    submit(&mut app, ":fasta.fasta_stats");
     assert_eq!(
         app.console.output.back().unwrap(),
         "Records: 2 | Total: 7 | Shortest: 3 | Longest: 4"
     );
-    submit(&mut app, ":fasta_lengths");
+    submit(&mut app, ":fasta.fasta_lengths");
     assert_eq!(app.console.output.iter().rev().nth(2).unwrap(), "ID\tLength");
     assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "sample-1\t4");
     assert_eq!(app.console.output.back().unwrap(), "sample-2\t3");
@@ -1122,9 +1122,149 @@ fn example_plugins_report_without_editing() {
 
     let malformed = ">missing-sequence\n>another\nAC\n";
     app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
-    submit(&mut app, ":fasta_stats");
+    submit(&mut app, ":fasta.fasta_stats");
     assert!(app.console.output.back().unwrap().contains("Empty FASTA record"));
     assert_eq!(app.buf().unwrap().plugin_text(), malformed);
+}
+
+#[test]
+fn bundled_fasta_reports_have_help_and_preserve_the_document() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let source = ">sample-1 description\nA c\nGN\n\n>sample-2\nGUR\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    let regions = vec![Region::sel(Pt::default(), Pt::new(2, 1))];
+    app.tabs[0].buf.set_regions(regions.clone());
+    app.tabs[0].locked = true;
+    let revision = app.buf().unwrap().revision();
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    for (command, output) in [
+        ("fasta_stats", "Records: 2 | Total: 7 | Shortest: 3 | Longest: 4"),
+        ("fasta_lengths", "sample-2\t3"),
+        ("fasta_count", "A: 1 | C: 1 | G: 2 | T: 0 | U: 1 | N: 1 | Other: 1"),
+        ("fasta_gc", "GC: 60.00% (3/5)"),
+    ] {
+        submit(&mut app, command);
+        assert_eq!(app.console.output.back().unwrap(), output);
+    }
+    assert_eq!(app.buf().unwrap().plugin_text(), source);
+    assert_eq!(app.buf().unwrap().regions(), regions);
+    assert_eq!(app.buf().unwrap().revision(), revision);
+
+    for (name, example) in [
+        ("fasta_stats", "fasta_stats"),
+        ("fasta_lengths", "fasta_lengths"),
+        ("fasta_count", "fasta_count"),
+        ("fasta_gc", "fasta_gc"),
+        ("fasta_revcomp", "fasta_revcomp rna"),
+        ("fasta_wrap", "fasta_wrap 80"),
+        ("fasta_filter", "fasta_filter 100 1000"),
+        ("fastq_stats", "fastq_stats"),
+    ] {
+        submit(&mut app, &format!("help {name}"));
+        let example_line = app.console.output.back().unwrap();
+        assert!(example_line.starts_with("Example") && example_line.ends_with(example));
+    }
+    app.console.input = "fasta_fil".into();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, "fasta_filter ");
+}
+
+#[test]
+fn bundled_fasta_edits_keep_whole_records_and_undo_once() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    let source = ">dna description\r\nAa\r\nCRy\r\n>rna description\r\naUg\r\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    for (command, expected) in [
+        ("fasta_revcomp", ">dna description\r\nrY\r\nGtT\r\n>rna description\r\ncAu\r\n"),
+        ("fasta_wrap 2", ">dna description\r\nAa\r\nCR\r\ny\r\n>rna description\r\naU\r\ng\r\n"),
+        ("fasta_filter 3 3", ">rna description\r\naUg\r\n"),
+    ] {
+        submit(&mut app, command);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), expected, "{command}");
+        submit(&mut app, ":u");
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), source, "{command}");
+    }
+    for command in ["fasta_wrap 0", "fasta_filter 6", "fasta_filter 5 3", "fasta_revcomp dna"] {
+        let revision = app.buf().unwrap().revision();
+        submit(&mut app, command);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), source, "{command}");
+        assert_eq!(app.buf().unwrap().revision(), revision, "{command}");
+    }
+    app.run(Cmd::RunPlugin("plugin.built_in.fasta_filter".into()), &ctx);
+    assert!(app.console.open);
+    assert_eq!(app.console.input, "fasta_filter ");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![Event::Text("3 3".into())]);
+    assert_eq!(app.console.input, "fasta_filter 3 3");
+
+    app.tabs[0].buf = Buffer::from_text(">keep\nAC\n\n>drop\nACGT", &app.settings);
+    submit(&mut app, "fasta_filter 2 2");
+    assert_eq!(app.buf().unwrap().plugin_text(), ">keep\nAC");
+
+    let rna_without_u = ">rna\nAAC";
+    app.tabs[0].buf = Buffer::from_text(rna_without_u, &app.settings);
+    submit(&mut app, ":fasta_revcomp rna");
+    assert_eq!(app.buf().unwrap().plugin_text(), ">rna\nGUU");
+    submit(&mut app, ":u");
+    app.tabs[0].locked = true;
+    submit(&mut app, "fasta_wrap 1");
+    assert_eq!(app.buf().unwrap().plugin_text(), rna_without_u);
+
+    let source = format!(">long\n{}", "ACT".repeat(100_000));
+    app.tabs[0].locked = false;
+    app.tabs[0].buf = Buffer::from_text(&source, &app.settings);
+    submit(&mut app, "fasta_revcomp");
+    assert!(
+        app.buf().unwrap().plugin_text() == format!(">long\n{}", "AGT".repeat(100_000)),
+        "{}",
+        app.console.output.back().unwrap()
+    );
+}
+
+#[test]
+fn bundled_fastq_stats_validate_wrapped_quality_and_leave_input_intact() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    for (content, expected) in [
+        ("@a description\nAC\nGT\n+a\n@!\n+#\n@b\nACG\n+\nIII",
+         "Reads: 2 | Total: 7 | Shortest: 3 | Longest: 4 | Mean: 3.50"),
+        ("@a\nAC\n+\n!", "Incomplete FASTQ record: a"),
+        ("@a\nAC\n+\n!!!\n", "FASTQ sequence and quality lengths differ: a"),
+        ("@a\nAC\n+wrong\n!!\n", "FASTQ identifier after + does not match: a"),
+        ("@a\nAC\n+\n! \n", "Invalid FASTQ quality on line 4"),
+    ] {
+        app.tabs[0].buf = Buffer::from_text(content, &app.settings);
+        app.tabs[0].locked = true;
+        app.console.input = "fastq_stats".into();
+        app.submit_console(&ctx);
+        let output = app.console.output.back().unwrap();
+        assert!(output.contains(expected), "{output}");
+        assert_eq!(app.buf().unwrap().plugin_text(), content);
+        assert!(!app.buf().unwrap().dirty);
+    }
+    let content = format!("@read\n{}\n+\n{}\n", "ACT".repeat(50), "I".repeat(150)).repeat(1000);
+    app.tabs[0].buf = Buffer::from_text(&content, &app.settings);
+    app.console.input = "fastq_stats".into();
+    app.submit_console(&ctx);
+    assert_eq!(
+        app.console.output.back().unwrap(),
+        "Reads: 1000 | Total: 150000 | Shortest: 150 | Longest: 150 | Mean: 150.00"
+    );
 }
 
 #[test]

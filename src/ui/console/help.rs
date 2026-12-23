@@ -1,4 +1,4 @@
-use super::{Console, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number};
+use super::{Console, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number, plugin};
 use ex::LineCommand;
 use crate::buffer::LineTool;
 use crate::cmd::Cmd;
@@ -62,11 +62,18 @@ impl Console {
                 .and_then(|plugin| plugin.steps.as_ref())
                 .filter(|steps| !steps.is_empty())
                 .map(|steps| steps.iter().map(|cmd| edit_command_name(cmd)).collect::<Vec<_>>().join(" → "));
+            let (usage, example) = match plugin::arguments(id) {
+                Some(args) => (
+                    format!("{command} {}", args.usage),
+                    format!("{command} {}", args.example),
+                ),
+                None => (command.clone(), command),
+            };
             if let Some(description) = description.filter(|text| !text.is_empty()) {
                 self.print(description);
             }
-            self.print(locale.with("console-help-usage", [("command", command.as_str().into())]));
-            self.print(locale.with("console-help-example", [("command", command.into())]));
+            self.print(locale.with("console-help-usage", [("command", usage.into())]));
+            self.print(locale.with("console-help-example", [("command", example.into())]));
             if let Some(steps) = steps {
                 self.print(locale.text("console-help-plugin"));
                 self.print(steps);

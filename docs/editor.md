@@ -235,6 +235,8 @@ removes its first occurrence, and `value in items` checks membership.
 | --- | --- |
 | `text()` | Read the current document as a string with LF line separators. |
 | `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
+| `args()` | Read space-separated argument strings in bundled commands that accept arguments. User-defined commands still register as `def name():` and receive an empty list. |
+| `translate(value, source, target)` | Replace characters using equally long source and target strings. Each source character must be unique. Characters outside the source string keep their values. |
 | `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
 | `replace_text(value)` | Replace the whole document with a string. |
 | `replace_selection(value)` | Replace each nonempty selection with the same string. Requires a selection. |
@@ -269,34 +271,45 @@ modules or load other scripts.
 Run these same commands directly in the console, for example `:uppercase`.
 Existing commands and plugin steps with a `cmd-` prefix still work.
 
+### FASTA and FASTQ commands
+
+Open a FASTA or FASTQ document and enter the command in the console. Use
+`help fasta_filter` or `help fastq_stats` for usage and runnable examples.
+
+| Command example | Result |
+| --- | --- |
+| `fasta_stats` | Report the record count and total, shortest, and longest sequence lengths. |
+| `fasta_lengths` | List up to 100 record identifiers and their lengths. |
+| `fasta_gc` | Calculate (G+C)/(A+C+G+T+U) across all records. Ambiguity symbols count toward sequence lengths and are excluded from the GC denominator. |
+| `fasta_count` | Count A, C, G, T, U, N, and other IUPAC ambiguity symbols, ignoring case. |
+| `fasta_revcomp rna` | Reverse-complement each record. Pass `dna` or `rna` to set the alphabet. With neither, records containing U use RNA and others use DNA. |
+| `fasta_wrap 80` | Wrap the sequences to 80 characters per line. Without a width, the command uses 60. |
+| `fasta_filter 100 1000` | Keep records from 100 to 1000 characters inclusive. Use `fasta_filter 100` for a minimum only. |
+| `fastq_stats` | Report read count and total, shortest, longest, and mean read length. Accepts wrapped sequence and quality lines, and checks that their lengths match. |
+
+These commands work on the whole document. FASTA sequence lengths ignore
+whitespace and apply to nucleotide and protein text. Base counts, GC, and
+reverse complement validate nucleotide characters. Reporting preserves the
+document and its selections. Reverse complement, wrapping, and filtering
+each apply one undoable edit. These edits preserve record headers, record
+order, and the presence of the final line break. A rewritten document uses
+the active line ending. If the length filter matches no records, the
+document stays intact.
+
 ### Example plugins
 
-Copy [text-stats.star](../examples/plugins/text-stats.star) and
-[fasta.star](../examples/plugins/fasta.star) into **Plugins → Open Plugins
-Folder**, then choose **Plugins → Reload Plugins**. Run the commands below or
-enter `:help fasta_stats` for an example of command help. These commands
-report results in the console and preserve the document and selections.
+Copy [text-stats.star](../examples/plugins/text-stats.star) into **Plugins →
+Open Plugins Folder**, then choose **Plugins → Reload Plugins**. These
+commands report results in the console and preserve the document and selections.
 
 | Command | Result |
 | --- | --- |
 | `:word_count` | Count whitespace-separated words and nonblank lines in the selection or whole document. |
 | `:word_freq` | Show the ten most frequent whitespace-separated words, ignoring case and keeping punctuation. |
-| `:fasta_stats` | Count FASTA records and show total, shortest, and longest sequence lengths for the whole document. |
-| `:fasta_lengths` | Show the first 100 record identifiers and their lengths in file order. |
 
-The FASTA examples read identifiers from `>` headers and count characters in
-the following sequence lines, ignoring whitespace. They check the record
-structure and accept either nucleotide or protein text without checking its
-alphabet. With the following sample, `:fasta_stats` reports 2 records, a total
-length of 7, a shortest length of 3, and a longest length of 4.
-
-```text
->sample-1
-AC
-GT
->sample-2
-AAC
-```
+[fasta.star](../examples/plugins/fasta.star) remains an example of a user
+plugin. If installed, its commands are available as `fasta.fasta_stats`
+and `fasta.fasta_lengths`. The short names run the built-in commands.
 
 ## Split editing
 
