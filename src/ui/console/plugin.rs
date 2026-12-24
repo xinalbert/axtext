@@ -57,6 +57,30 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         help: "plugins-help-tsv-check",
     },
     BundledCommand {
+        id: "plugin.built_in.tsv_cut",
+        name: "tsv-cut",
+        label: "plugins-tsv-cut",
+        help: "plugins-help-tsv-cut",
+    },
+    BundledCommand {
+        id: "plugin.built_in.tsv_sort",
+        name: "tsv-sort",
+        label: "plugins-tsv-sort",
+        help: "plugins-help-tsv-sort",
+    },
+    BundledCommand {
+        id: "plugin.built_in.tsv_freq",
+        name: "tsv-freq",
+        label: "plugins-tsv-freq",
+        help: "plugins-help-tsv-freq",
+    },
+    BundledCommand {
+        id: "plugin.built_in.md_table",
+        name: "md-table",
+        label: "plugins-md-table",
+        help: "plugins-help-md-table",
+    },
+    BundledCommand {
         id: "plugin.built_in.fasta_stats",
         name: "fasta_stats",
         label: "plugins-fasta-stats",
@@ -67,6 +91,12 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         name: "fasta_lengths",
         label: "plugins-fasta-lengths",
         help: "plugins-help-fasta-lengths",
+    },
+    BundledCommand {
+        id: "plugin.built_in.fasta_table",
+        name: "fasta_table",
+        label: "plugins-fasta-table",
+        help: "plugins-help-fasta-table",
     },
     BundledCommand {
         id: "plugin.built_in.fasta_gc",
@@ -120,6 +150,9 @@ impl Default for Plugins {
         plugins
             .load("built_in", "basic.star", include_str!("basic.star"))
             .expect("bundled plugins compile");
+        plugins
+            .load("built_in", "table.star", include_str!("table.star"))
+            .expect("bundled table plugins compile");
         plugins
             .load("built_in", "sequence.star", include_str!("sequence.star"))
             .expect("bundled sequence plugins compile");

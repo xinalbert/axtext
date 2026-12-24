@@ -199,6 +199,25 @@ The editing commands can each be undone with `:u`. When `:squeeze` removes
 lines from a document with mixed line endings, it uses the document's active
 line ending throughout the result.
 
+### TSV and Markdown commands
+
+| Command example | Result |
+| --- | --- |
+| `tsv-cut 1 3` | Keep the first and third columns. Use `tsv-cut 3 1` to change their order. |
+| `tsv-sort 3` | Sort rows in ascending order by the third column. A column with numbers and blanks sorts numerically. Blank cells go last. |
+| `tsv-freq 2` | Report up to ten distinct values and their counts from the second column, including empty values. Matching is exact and case-sensitive. |
+| `md-table` | Convert one selected table or the whole document to a Markdown table, using the first row as the header. Escapes pipes and backslashes in the cells. |
+
+Columns start at 1. These commands expect plain tab-separated rows of equal
+width and accept empty fields. Use `tsv-check` to check the width of nonempty
+rows. The `tsv-` commands read the whole document. `tsv-sort` and
+`tsv-freq` treat the first row as a header by default. Append `--no-header`
+to include it. Use `help tsv-cut`, `help tsv-sort`, `help tsv-freq`, or
+`help md-table` for usage and runnable examples. The editing commands can
+each be undone with `:u`.
+
+### Writing plugins
+
 Choose **Plugins → Open Plugins Folder** and save a UTF-8 Starlark file named
 `text-tools.star` there. The folder is `plugins/` beside
 [Preferences.json](settings.md#preferences).
@@ -258,7 +277,9 @@ values and the number of arguments.
 | --- | --- |
 | `text()` | Read the current document as a string with LF line separators. |
 | `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
+| `selection(single = True)` | Read a single contiguous selection or return an empty string without a selection. Raises an error if there are multiple selections. |
 | `args()` | Read the command's arguments as strings split on whitespace. Returns an empty list when there are no arguments. |
+| `parse_number(value)` | Read a string as a signed 64-bit integer or finite float, ignoring leading and trailing whitespace. Returns `None` for other values. |
 | `translate(value, source, target)` | Replace characters using equally long source and target strings. Each source character must be unique. Characters outside the source string keep their values. |
 | `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
 | `replace_text(value)` | Replace the whole document with a string. |
@@ -304,6 +325,7 @@ Open a FASTA or FASTQ document and enter the command in the console. Use
 | `fasta_stats` | Report the record count and total, shortest, and longest sequence lengths. |
 | `fasta_lengths` | List up to 100 record identifiers and their lengths. |
 | `fasta_gc` | Calculate (G+C)/(A+C+G+T+U) across all records. Ambiguity symbols count toward sequence lengths and are excluded from the GC denominator. |
+| `fasta_table` | Convert nucleotide FASTA to editable TSV with one row per record and columns for ID, length, and GC percentage. Uses the same denominator as `fasta_gc` and writes `NA` when it is zero. |
 | `fasta_count` | Count A, C, G, T, U, N, and other IUPAC ambiguity symbols, ignoring case. |
 | `fasta_revcomp rna` | Reverse-complement each record. Pass `dna` or `rna` to set the alphabet. With neither, records containing U use RNA and others use DNA. |
 | `fasta_wrap 80` | Wrap the sequences to 80 characters per line. Without a width, the command uses 60. |
@@ -311,13 +333,14 @@ Open a FASTA or FASTQ document and enter the command in the console. Use
 | `fastq_stats` | Report read count and total, shortest, longest, and mean read length. Accepts wrapped sequence and quality lines, and checks that their lengths match. |
 
 These commands work on the whole document. FASTA sequence lengths ignore
-whitespace and apply to nucleotide and protein text. Base counts, GC, and
-reverse complement validate nucleotide characters. Reporting preserves the
-document and its selections. Reverse complement, wrapping, and filtering
-each apply one undoable edit. These edits preserve record headers, record
-order, and the presence of the final line break. A rewritten document uses
-the active line ending. If the length filter matches no records, the
-document stays intact.
+whitespace and apply to nucleotide and protein text. Base counts, GC, TSV
+conversion, and reverse complement validate nucleotide characters. Reporting
+preserves the document and its selections. TSV conversion, reverse complement,
+wrapping, and filtering each apply one undoable edit. These edits preserve
+record order and the presence of the final line break. Reverse complement,
+wrapping, and filtering preserve the FASTA headers. A rewritten document uses
+the active line ending. If the length filter matches no records, the document
+stays intact.
 
 ### Example plugins
 

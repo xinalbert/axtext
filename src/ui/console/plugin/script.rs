@@ -12,7 +12,7 @@ use starlark::{
         ast::{ArgumentP, AstLiteral, AstStmt, ExprP, StmtP},
         AstModule, Dialect,
     },
-    values::{none::NoneType, OwnedFrozenValue},
+    values::{none::NoneType, Heap, OwnedFrozenValue, Value},
 };
 use std::{
     cell::RefCell,
@@ -331,8 +331,28 @@ fn editor_api(builder: &mut GlobalsBuilder) {
         Ok(active_draft(eval)?.buffer.borrow().plugin_text())
     }
 
-    fn selection(eval: &mut Evaluator) -> anyhow::Result<String> {
-        Ok(active_draft(eval)?.buffer.borrow().selection_text())
+    fn selection(
+        #[starlark(require = named, default = false)] single: bool,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<String> {
+        let buffer = active_draft(eval)?.buffer.borrow();
+        ensure!(
+            !single || buffer.regions().iter().filter(|region| !region.is_empty()).count() <= 1,
+            "Select one contiguous range of text"
+        );
+        Ok(buffer.selection_text())
+    }
+
+    fn parse_number<'v>(value: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        let value = value.trim();
+        if let Ok(integer) = value.parse::<i64>() {
+            return Ok(heap.alloc(integer));
+        }
+        Ok(value
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .map_or(Value::new_none(), |number| heap.alloc(number)))
     }
 
     fn print(message: &str, eval: &mut Evaluator) -> anyhow::Result<NoneType> {

@@ -77,16 +77,19 @@ def fasta_lengths():
     if len(records) > 100:
         print("Showing 100 of {} records".format(len(records)))
 
+def _record_base_counts(identifier, sequence):
+    if sequence.strip(_FASTA_NUCLEOTIDES):
+        fail("Invalid nucleotide in FASTA record: " + identifier)
+    upper = sequence.upper()
+    return [upper.count(base) for base in _BASES.elems()]
+
 def _base_counts():
     counts = [0] * len(_BASES)
     total = 0
     for _, identifier, _, sequence in _fasta(text()):
-        if sequence.strip(_FASTA_NUCLEOTIDES):
-            fail("Invalid nucleotide in FASTA record: " + identifier)
         total += len(sequence)
-        upper = sequence.upper()
-        for i, base in enumerate(_BASES.elems()):
-            counts[i] += upper.count(base)
+        for i, count in enumerate(_record_base_counts(identifier, sequence)):
+            counts[i] += count
     return counts, total - _total(counts)
 
 def fasta_count():
@@ -96,19 +99,32 @@ def fasta_count():
     columns.append("Other: {}".format(other))
     print(" | ".join(columns))
 
+def _gc_counts(counts):
+    a, c, g, t, u, _ = counts
+    return g + c, a + c + g + t + u
+
 def fasta_gc():
     """Report G+C as a percentage of A+C+G+T+U across all records."""
     counts, _ = _base_counts()
-    a, c, g, t, u, _ = counts
-    called = a + c + g + t + u
+    gc, called = _gc_counts(counts)
     if called:
-        print("GC: {}% ({}/{})".format(_decimal(g + c, called, 100), g + c, called))
+        print("GC: {}% ({}/{})".format(_decimal(gc, called, 100), gc, called))
     else:
         print("GC: N/A (no A, C, G, T, or U bases)")
 
 def _replace_lines(lines, original):
     result = "\n".join(lines)
     replace_text(result + "\n" if original.endswith("\n") else result.rstrip("\n"))
+
+def fasta_table():
+    """Convert nucleotide FASTA to TSV with one row per record."""
+    content = text()
+    lines = ["ID\tLength\tGC (%)"]
+    for _, identifier, _, sequence in _fasta(content):
+        gc, called = _gc_counts(_record_base_counts(identifier, sequence))
+        percent = _decimal(gc, called, 100) if called else "NA"
+        lines.append("{}\t{}\t{}".format(identifier, len(sequence), percent))
+    _replace_lines(lines, content)
 
 def fasta_revcomp():
     """Reverse-complement all records, preserving headers, case, and sequence line widths.

@@ -43,23 +43,3 @@ def line_freq():
         preview = line[:120].replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t")
         suffix = "…" if len(line) > 120 else ""
         print('{}\t"{}"{}'.format(-negative_count, preview, suffix))
-
-def tsv_check():
-    expected = 0
-    rows = 0
-    mismatches = 0
-    for index, line in enumerate(text().split("\n")):
-        if not line:
-            continue
-        rows += 1
-        columns = line.count("\t") + 1
-        if not expected:
-            expected = columns
-        if columns != expected:
-            mismatches += 1
-            if mismatches <= 20:
-                print("Line {}: expected {} columns, found {}.".format(index + 1, expected, columns))
-    if rows:
-        print("Rows: {} | Expected columns: {} | Mismatched rows: {}".format(rows, expected, mismatches))
-    else:
-        print("No TSV rows.")

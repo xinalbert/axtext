@@ -1035,7 +1035,7 @@ fn bundled_reports_work_in_read_only_documents() {
 
     let table = "Item\tCount\tNotes\n\nPens\t3\t\nPencils\t7\n\t\t\nPaper\t5\tA4\tExtra\n";
     app.tabs[0].buf = Buffer::from_text(table, &app.settings);
-    app.console.input = ":tsv".to_owned();
+    app.console.input = ":tsv-ch".to_owned();
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, ":tsv-check");
     submit(&mut app, ":tsv-check");
@@ -1063,6 +1063,135 @@ fn bundled_reports_work_in_read_only_documents() {
         line.contains("Empty fields count as columns")
     }));
     assert!(app.console.output.back().unwrap().contains(":tsv-check"));
+}
+
+#[test]
+fn bundled_tsv_commands_share_help_completion_and_undo() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let source = "Name\tCount\tGroup\r\nA\t10\tblue\r\nB\t2\tblue\r\nC\t2.0\t\r\nD\t\tgreen\r\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    app.console.input = "tsv-".into();
+    assert!(!app.console.complete(app.locale));
+    assert_eq!(
+        app.console.output.back().unwrap(),
+        "tsv-check  tsv-cut  tsv-freq  tsv-sort"
+    );
+    for (prefix, name, examples) in [
+        ("tsv-cu", "tsv-cut", &["tsv-cut 2", "tsv-cut 1 3", "tsv-cut 3 1"][..]),
+        ("tsv-so", "tsv-sort", &["tsv-sort 3", "tsv-sort 2 --no-header"]),
+        ("tsv-fr", "tsv-freq", &["tsv-freq 2", "tsv-freq 1 --no-header"]),
+        ("md-ta", "md-table", &["md-table"]),
+    ] {
+        app.console.input = prefix.into();
+        assert!(app.console.complete(app.locale));
+        assert_eq!(app.console.input.trim_end(), name);
+        assert_eq!(app.console.input.ends_with(' '), name != "md-table");
+        app.console.output.clear();
+        submit(&mut app, &format!("help {name}"));
+        let displayed: Vec<_> = app.console.output.iter()
+            .filter_map(|line| line.strip_prefix("Example: :"))
+            .collect();
+        assert_eq!(displayed, examples);
+    }
+    app.run(Cmd::RunPlugin("plugin.built_in.tsv_cut".into()), &ctx);
+    assert!(app.console.open);
+    assert_eq!(app.console.input, "tsv-cut ");
+
+    for (command, expected) in [
+        ("tsv-cut 3 1", "Group\tName\r\nblue\tA\r\nblue\tB\r\n\tC\r\ngreen\tD\r\n"),
+        (
+            ":tsv-sort 2",
+            "Name\tCount\tGroup\r\nB\t2\tblue\r\nC\t2.0\t\r\nA\t10\tblue\r\nD\t\tgreen\r\n",
+        ),
+    ] {
+        submit(&mut app, command);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), expected, "{command}");
+        submit(&mut app, ":u");
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+    }
+
+    app.tabs[0].locked = true;
+    let revision = app.buf().unwrap().revision();
+    submit(&mut app, "tsv-freq 3");
+    let counts: Vec<_> = app
+        .console
+        .output
+        .iter()
+        .rev()
+        .take(4)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(counts, ["1\t\"green\"", "1\t\"\"", "2\t\"blue\"", "Count\tValue"]);
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+    assert_eq!(app.buf().unwrap().revision(), revision);
+
+    app.tabs[0].locked = false;
+    app.tabs[0].buf = Buffer::from_text("z\t9007199254740993\na\t9007199254740992", &app.settings);
+    submit(&mut app, "tsv-sort 2 --no-header");
+    assert_eq!(
+        app.buf().unwrap().plugin_text(),
+        "a\t9007199254740992\nz\t9007199254740993"
+    );
+    submit(&mut app, "tsv-freq 1 --no-header");
+    assert!(app.console.output.iter().rev().take(3).any(|line| line == "1\t\"a\""));
+
+    app.tabs[0].buf = Buffer::from_text("Name\tCount\na\tN/A\nz\t5\n", &app.settings);
+    submit(&mut app, "tsv-sort 2");
+    assert_eq!(app.buf().unwrap().plugin_text(), "Name\tCount\nz\t5\na\tN/A\n");
+    let revision = app.buf().unwrap().revision();
+    submit(&mut app, "tsv-cut 3");
+    assert!(app.console.output.back().unwrap().contains("Column 3 is outside"));
+    assert_eq!(app.buf().unwrap().revision(), revision);
+
+    let malformed = "Name\tCount\nz\n";
+    app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
+    submit(&mut app, "tsv-sort 2");
+    assert!(app.console.output.back().unwrap().contains("Line 2: expected 2 columns"));
+    assert_eq!(app.buf().unwrap().plugin_text(), malformed);
+    assert!(!app.buf().unwrap().dirty);
+}
+
+#[test]
+fn bundled_markdown_table_replaces_only_one_selection() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let source = "Intro\n\nName\tNotes\na|b\tC:\\temp\n\nOutro\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(2, 0), Pt::new(4, 0))]);
+    app.run(Cmd::RunPlugin("plugin.built_in.md_table".into()), &ctx);
+    assert_eq!(
+        app.buf().unwrap().plugin_text(),
+        "Intro\n\n| Name | Notes |\n| --- | --- |\n| a\\|b | C:\\\\temp |\n\nOutro\n"
+    );
+    app.console.input = ":u".into();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), source);
+
+    let regions = vec![
+        Region::sel(Pt::new(2, 0), Pt::new(2, 10)),
+        Region::sel(Pt::new(3, 0), Pt::new(3, 11)),
+    ];
+    app.tabs[0].buf.set_regions(regions.clone());
+    app.console.input = "md-table".into();
+    app.submit_console(&ctx);
+    assert!(app.console.output.back().unwrap().contains("Select one contiguous range"));
+    assert_eq!(app.buf().unwrap().plugin_text(), source);
+    assert_eq!(app.buf().unwrap().regions(), regions);
+
+    app.tabs[0].buf = Buffer::from_text("Name\tNotes\nA\t", &app.settings);
+    app.console.input = "md-table".into();
+    app.submit_console(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "| Name | Notes |\n| --- | --- |\n| A |  |");
 }
 
 #[test]
@@ -1198,6 +1327,7 @@ fn bundled_fasta_reports_have_help_and_preserve_the_document() {
         ("fasta_lengths", "fasta_lengths"),
         ("fasta_count", "fasta_count"),
         ("fasta_gc", "fasta_gc"),
+        ("fasta_table", "fasta_table"),
         ("fasta_revcomp", "fasta_revcomp rna"),
         ("fasta_wrap", "fasta_wrap 120"),
         ("fasta_filter", "fasta_filter 100 1000"),
@@ -1210,6 +1340,40 @@ fn bundled_fasta_reports_have_help_and_preserve_the_document() {
     app.console.input = "fasta_fil".into();
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, "fasta_filter ");
+}
+
+#[test]
+fn bundled_fasta_table_converts_all_records_in_one_edit() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let source = ">sample-1 description\r\nA c\r\nGN\r\n>sample-2\r\nGUR\r\n>sample-3\r\nNN\r\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    app.run(Cmd::RunPlugin("plugin.built_in.fasta_table".into()), &ctx);
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "ID\tLength\tGC (%)\r\nsample-1\t4\t66.67\r\nsample-2\t3\t50.00\r\nsample-3\t2\tNA\r\n"
+    );
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+
+    let many: String = (0..410).map(|i| format!(">record-{i}\nAC\n")).collect();
+    app.tabs[0].buf = Buffer::from_text(many.trim_end_matches('\n'), &app.settings);
+    submit(&mut app, "fasta_table");
+    let table = app.buf().unwrap().plugin_text();
+    assert_eq!(table.lines().count(), 411);
+    assert!(table.ends_with("record-409\t2\t50.00"));
+
+    let malformed = ">valid\nAC\n>invalid\nPEP\n";
+    app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
+    submit(&mut app, "fasta_table");
+    assert!(app.console.output.back().unwrap().contains("Invalid nucleotide"));
+    assert_eq!(app.buf().unwrap().plugin_text(), malformed);
+    assert!(!app.buf().unwrap().dirty);
 }
 
 #[test]

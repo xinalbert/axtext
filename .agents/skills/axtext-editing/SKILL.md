@@ -43,6 +43,12 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   `bundled_reports_work_in_read_only_documents`.
   Run `example_plugins_report_without_editing` when
   changing the [example plugins](../../../docs/editor.md#example-plugins).
+- Keep plain TSV and Markdown table plugins in `src/ui/console/table.star`.
+  Before replacing a selection with the result of a table transform, read it
+  with `selection(single = True)`. The default reader joins separate ranges
+  and `replace_selection` sends the same replacement to each range. The
+  `bundled_markdown_table_replaces_only_one_selection` test checks the guard
+  and verifies single-selection replacement and undo.
 - Keep bundled FASTA and FASTQ logic in `src/ui/console/sequence.star`.
   Use `translate` for per-character maps over long sequences. An interpreted
   loop reached the execution limit on a 300,000-character sequence. The
