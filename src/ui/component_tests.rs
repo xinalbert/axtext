@@ -1231,6 +1231,9 @@ fn example_plugins_report_without_editing() {
     submit(&mut app, ":word_freq");
     assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "2\trust");
     assert_eq!(app.console.output.back().unwrap(), "1\tcafé");
+    submit(&mut app, "word_freq 1");
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "> word_freq 1");
+    assert_eq!(app.console.output.back().unwrap(), "2\trust");
     assert_eq!(app.buf().unwrap().plugin_text(), original);
     assert_eq!(app.buf().unwrap().regions(), regions);
     assert_eq!(app.buf().unwrap().revision(), revision);
@@ -1254,6 +1257,148 @@ fn example_plugins_report_without_editing() {
     submit(&mut app, ":fasta.fasta_stats");
     assert!(app.console.output.back().unwrap().contains("Empty FASTA record"));
     assert_eq!(app.buf().unwrap().plugin_text(), malformed);
+}
+
+#[test]
+fn example_plugins_load_text_tools_from_the_user_folder() {
+    let ctx = Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("text-tools.star"),
+        include_str!("../../examples/plugins/text-tools.star"),
+    )
+    .unwrap();
+    assert!(app.refresh_plugins());
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    let source = "// TODO: Café\r\n\r\n  # FIXME: 调整\r\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    app.tabs[0].locked = true;
+    app.run(Cmd::RunPlugin("plugin.text-tools.todo_list".into()), &ctx);
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "1\tTODO: Café");
+    assert_eq!(app.console.output.back().unwrap(), "3\tFIXME: 调整");
+    submit(&mut app, "todo_list 1");
+    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "1\tTODO: Café");
+    assert_eq!(app.console.output.back().unwrap(), "Showing 1 of 2 matching lines");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+    assert!(!app.buf().unwrap().dirty);
+    app.tabs[0].locked = false;
+
+    app.console.input = "number_li".into();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, "number_lines ");
+    app.console.output.clear();
+    assert!(!app.console.complete(app.locale));
+    let tab_help = app.console.output.clone();
+    for (index, example) in [":number_lines 100", ":number_lines 0", ":number_lines"].into_iter().enumerate() {
+        assert!(tab_help.iter().rev().nth(index).unwrap().ends_with(example));
+    }
+    app.console.output.clear();
+    submit(&mut app, "help number_lines");
+    assert_eq!(app.console.output.pop_front().as_deref(), Some("> help number_lines"));
+    assert!(tab_help.iter().any(|line| line.ends_with(":number_lines [start]")));
+    assert_eq!(app.console.output, tab_help);
+    submit(&mut app, "number_lines");
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "1\t// TODO: Café\r\n2\t\r\n3\t  # FIXME: 调整\r\n"
+    );
+    submit(&mut app, ":u");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+    submit(&mut app, "number_lines 100");
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "100\t// TODO: Café\r\n101\t\r\n102\t  # FIXME: 调整\r\n"
+    );
+    let revision = app.buf().unwrap().revision();
+    submit(&mut app, "number_lines -1");
+    assert!(app.console.output.iter().any(|line| line.contains("Expected a non-negative starting number")));
+    assert_eq!(app.buf().unwrap().revision(), revision);
+
+    app.tabs[0].buf = Buffer::from_text(" apple \n\n banana\n梨", &app.settings);
+    submit(&mut app, "join_comma");
+    assert_eq!(app.buf().unwrap().plugin_text(), "apple, banana, 梨");
+}
+
+#[test]
+fn example_plugins_run_line_and_name_commands() {
+    let ctx = Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    for (name, source) in [
+        ("line-tools.star", include_str!("../../examples/plugins/line-tools.star")),
+        ("name-tools.star", include_str!("../../examples/plugins/name-tools.star")),
+    ] {
+        std::fs::write(plugins.join(name), source).unwrap();
+    }
+    assert!(app.refresh_plugins());
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+
+    let source = "图10\r\n图2\r\n图02\r\n图02\r\n图2\r\n\r\n";
+    app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+    for (command, expected) in [
+        ("reverse_lines", "\r\n图2\r\n图02\r\n图02\r\n图2\r\n图10\r\n"),
+        ("uniq_adjacent", "图10\r\n图2\r\n图02\r\n图2\r\n\r\n"),
+        ("sort_natural", "\r\n图2\r\n图02\r\n图02\r\n图2\r\n图10\r\n"),
+    ] {
+        submit(&mut app, command);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), expected, "{command}");
+        submit(&mut app, ":u");
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
+    }
+    app.tabs[0].buf = Buffer::from_text("file10b2\nfile2b10\nfile2b3", &app.settings);
+    submit(&mut app, "sort_natural desc");
+    assert_eq!(app.buf().unwrap().plugin_text(), "file10b2\nfile2b10\nfile2b3");
+    app.tabs[0].buf = Buffer::from_text("Café\nCAFÉ\nother\ncafé\n", &app.settings);
+    submit(&mut app, "uniq_adjacent ignore-case");
+    assert_eq!(app.buf().unwrap().plugin_text(), "Café\nother\ncafé\n");
+
+    let label = "ÉtatHTTP2Server_name";
+    let source = format!("prefix {label} suffix\nother");
+    app.tabs[0].buf = Buffer::from_text(&source, &app.settings);
+    let region = Region::sel(Pt::new(0, 7), Pt::new(0, 7 + label.chars().count()));
+    for (command, formatted) in [
+        ("snake_case", "état_http2_server_name"),
+        ("kebab_case", "état-http2-server-name"),
+        ("camel_case", "étatHttp2ServerName"),
+    ] {
+        app.tabs[0].buf.set_regions(vec![region.clone()]);
+        app.run(Cmd::RunPlugin(format!("plugin.name-tools.{command}")), &ctx);
+        assert_eq!(app.buf().unwrap().plugin_text(), format!("prefix {formatted} suffix\nother"));
+        submit(&mut app, ":u");
+        assert_eq!(app.buf().unwrap().plugin_text(), source);
+    }
+
+    let revision = app.buf().unwrap().revision();
+    for regions in [
+        vec![Region::sel(Pt::new(0, 7), Pt::new(1, 5))],
+        vec![region, Region::sel(Pt::new(1, 0), Pt::new(1, 5))],
+        vec![Region::sel(Pt::default(), Pt::default())],
+    ] {
+        app.tabs[0].buf.set_regions(regions.clone());
+        submit(&mut app, "snake_case");
+        assert!(app.console.output.back().unwrap().contains("Select a name or phrase on one line"));
+        assert_eq!(app.buf().unwrap().regions(), regions);
+        assert_eq!(app.buf().unwrap().revision(), revision);
+    }
+
+    app.console.input = "help kebab_ca".into();
+    assert!(app.console.complete(app.locale));
+    app.submit_console(&ctx);
+    assert!(app.console.output.back().unwrap().ends_with(":kebab_case"));
 }
 
 #[test]

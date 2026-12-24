@@ -41,8 +41,13 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   printing. Starlark `repr()` can escape non-ASCII characters such as `é`.
   Keep report previews in the original Unicode for display, as checked by
   `bundled_reports_work_in_read_only_documents`.
-  Run `example_plugins_report_without_editing` when
-  changing the [example plugins](../../../docs/editor.md#example-plugins).
+  Run `cargo test --locked example_plugins_` when changing the
+  [example plugins](../../../docs/editor.md#example-plugins). For a plugin that
+  must support versions with `selection()` but without the `single` argument,
+  require a nonempty selection without a newline before replacing a name on
+  one line. The default selection reader inserts a newline between ranges.
+  The naming plugin test checks that both multiple ranges and multiline text
+  leave the document intact.
 - Keep plain TSV and Markdown table plugins in `src/ui/console/table.star`.
   Before replacing a selection with the result of a table transform, read it
   with `selection(single = True)`. The default reader joins separate ranges

@@ -344,14 +344,26 @@ stays intact.
 
 ### Example plugins
 
-Copy [text-stats.star](../examples/plugins/text-stats.star) into **Plugins →
-Open Plugins Folder**, then choose **Plugins → Reload Plugins**. These
-commands report results in the console and preserve the document and selections.
+Open **Plugins → Open Plugins Folder**, copy the `.star` files you want from
+[examples/plugins](../examples/plugins), then choose **Plugins → Reload Plugins**.
 
 | Command | Result |
 | --- | --- |
 | `:word_count` | Count whitespace-separated words and nonblank lines in the selection or whole document. |
-| `:word_freq` | Show the ten most frequent whitespace-separated words, ignoring case and keeping punctuation. |
+| `word_freq [count]` | Show the most frequent whitespace-separated words, ignoring case and keeping punctuation. The default is 10. Try `word_freq 20`. |
+| `todo_list [count]` | List lines containing `TODO:` or `FIXME:` with their document line numbers. The default limit is 20. Try `todo_list 5`. |
+| `number_lines [start]` | Prefix every line with a number and a tab, including blank lines. The default start is 1. Try `number_lines 100`. |
+| `:join_comma` | Trim nonblank lines and combine them into a single line separated by commas. |
+| `:reverse_lines` | Reverse all lines in the document, including blank lines. |
+| `uniq_adjacent [ignore-case]` | Collapse consecutive matching lines to their first line. The default compares whitespace and case. Try `uniq_adjacent ignore-case`. |
+| `sort_natural [asc\|desc]` | Sort lines with digit runs ordered by numeric value. The default puts `file2` before `file10`. Equal keys keep their original order. Try `sort_natural desc`. |
+| `:snake_case` | Convert a name or phrase selected on one line, for example `HTTP Server` to `http_server`. |
+| `:kebab_case` | Convert a name or phrase selected on one line, for example `HTTP Server` to `http-server`. |
+| `:camel_case` | Convert a name or phrase selected on one line, for example `HTTP Server` to `httpServer`. |
+
+The word and TODO reports appear in the console. The editing commands can each
+be undone with `:u`. The line tools are in [line-tools.star](../examples/plugins/line-tools.star)
+and the naming tools are in [name-tools.star](../examples/plugins/name-tools.star).
 
 [fasta.star](../examples/plugins/fasta.star) remains an example of a user
 plugin. If installed, its commands are available as `fasta.fasta_stats`
