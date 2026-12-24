@@ -9,6 +9,8 @@ search and replace, code folding, and TextMate syntax highlighting.
 ## Get started
 
 - **Download** from [GitHub Releases](https://github.com/xinalbert/axtext/releases) for your platform.
+- **Windows** — extract the ZIP and run `axtext.exe`. See [Windows setup](packaging/windows/README.md)
+  to register axtext for text files and show its icon on associated documents.
 - **Install the x86_64 Linux RPM with DNF** by downloading the release's `.rpm`
   and running `sudo dnf install ./axtext-<tag>-linux-x86_64.rpm`, replacing
   `<tag>` with the downloaded release tag. The build targets Enterprise Linux 9.

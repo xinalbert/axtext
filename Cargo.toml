@@ -38,8 +38,15 @@ tempfile = "3"
 trash = "5"
 unicode-segmentation = "1.13"
 
+[build-dependencies]
+embed-resource = "3.0"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+winreg = "0.56"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 xattr = "1.7"

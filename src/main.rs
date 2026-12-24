@@ -35,6 +35,8 @@ mod table;
 mod theme;
 mod ui;
 mod view;
+#[cfg(windows)]
+mod windows_file_types;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,12 +61,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 #[cfg(windows)]
                 attach_parent_console();
                 println!("usage: axtext [--version] [--screenshot <out.png>] [file …]");
+                #[cfg(windows)]
+                println!("       axtext --register-file-types | --unregister-file-types");
                 return Ok(());
             }
             "-V" | "--version" => {
                 #[cfg(windows)]
                 attach_parent_console();
                 println!("axtext {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            #[cfg(windows)]
+            "--register-file-types" | "--unregister-file-types" => {
+                attach_parent_console();
+                if a == "--register-file-types" {
+                    windows_file_types::register()?;
+                    println!("Registered axtext. Choose file defaults in Windows Settings.");
+                } else {
+                    windows_file_types::unregister()?;
+                    println!("Removed axtext file type registration.");
+                }
                 return Ok(());
             }
             other => files.push(PathBuf::from(other)),

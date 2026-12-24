@@ -148,6 +148,7 @@ jobs:
           New-Item -ItemType Directory -Path dist, $env:PACKAGE_NAME | Out-Null
           New-Item -ItemType Directory -Path "$env:PACKAGE_NAME/licenses" | Out-Null
           Copy-Item "target/$env:RELEASE_TARGET/release/axtext.exe" "$env:PACKAGE_NAME/"
+          Copy-Item packaging/windows/README.md "$env:PACKAGE_NAME/README.md"
           Copy-Item LICENSE "$env:PACKAGE_NAME/"
           Copy-Item assets/file-icons/LICENSE "$env:PACKAGE_NAME/licenses/catppuccin-icons.txt"
           Copy-Item -Recurse fonts "$env:PACKAGE_NAME/"
@@ -160,6 +161,26 @@ jobs:
             throw "Could not read axtext.exe version (exit $($process.ExitCode)): $version"
           }
           Write-Output $version
+          $exe = (Get-Item "$env:PACKAGE_NAME/axtext.exe").FullName
+          $capabilities = 'HKCU:\Software\axtext\Capabilities'
+          try {
+            $process = Start-Process -FilePath $exe -ArgumentList '--register-file-types' -Wait -PassThru
+            if ($process.ExitCode -ne 0) {
+              throw "Could not register axtext file types (exit $($process.ExitCode))"
+            }
+            $progId = Get-ItemPropertyValue "$capabilities\FileAssociations" -Name '.txt'
+            $handler = "HKCU:\Software\Classes\$progId"
+            $icon = (Get-Item "$handler\DefaultIcon").GetValue('')
+            $command = (Get-Item "$handler\shell\open\command").GetValue('')
+            if ($icon -ne ('"{0}",0' -f $exe) -or $command -ne ('"{0}" "%1"' -f $exe)) {
+              throw "axtext file type registration points to the wrong executable"
+            }
+          } finally {
+            $process = Start-Process -FilePath $exe -ArgumentList '--unregister-file-types' -Wait -PassThru
+            if ($process.ExitCode -ne 0 -or (Test-Path $capabilities)) {
+              throw "Could not remove axtext file type registration (exit $($process.ExitCode))"
+            }
+          }
           Compress-Archive -Path $env:PACKAGE_NAME -DestinationPath $env:ARCHIVE
 
       - name: Upload release archive

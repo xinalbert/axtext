@@ -87,7 +87,7 @@ release. GitHub's generated notes follow the highlights.
 
 | Platform | Files in the release |
 | --- | --- |
-| Windows | ZIP archives containing `axtext.exe`, `grammars/` and `fonts/` |
+| Windows | ZIP archives containing `axtext.exe` with its embedded icon, `grammars/`, `fonts/`, and the [file association guide](../windows/README.md) |
 | macOS | ZIP archives containing an ad-hoc-signed `axtext.app` with `Contents/Resources/grammars/` and `Contents/Resources/fonts/` |
 | Linux | `tar.gz` archives containing `axtext`, `grammars/` and `fonts/`, built on Ubuntu 24.04 |
 | Linux RPM (x86_64) | `axtext-<tag>-linux-x86_64.rpm`, installable with `sudo dnf install ./axtext-<tag>-linux-x86_64.rpm` |
