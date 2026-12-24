@@ -81,6 +81,10 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   traversal in the key handler, including before the field's focus filter
   takes effect. In component tests, send both press and release with
   `tap_tab` so egui treats the next press as a new keystroke.
+- The console's input and read-only output both own keyboard focus through
+  egui. Route the pane press before clipboard events so a paste in the same
+  frame reaches the command field. Restore input focus after a plain click
+  and preserve output focus while a text selection can be copied.
 
 ## Preserve buffer invariants
 

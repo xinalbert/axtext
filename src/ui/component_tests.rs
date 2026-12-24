@@ -390,13 +390,21 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
     let pal = app.pal;
     let check = |mut frame: egui::FullOutput, text: &str, colors: &[(&str, egui::Color32)]| {
         frame.textures_delta.clear();
-        let job = frame
+        let (job, start) = frame
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(shape) if shape.galley.text() == text => {
-                    Some(shape.galley.job.as_ref())
-                }
+                egui::Shape::Text(shape) => shape
+                    .galley
+                    .text()
+                    .match_indices(text)
+                    .find(|(index, _)| {
+                        let contents = shape.galley.text();
+                        (*index == 0 || contents[..*index].ends_with('\n'))
+                            && (contents.len() == index + text.len()
+                                || contents[index + text.len()..].starts_with('\n'))
+                    })
+                    .map(|(index, _)| (shape.galley.job.as_ref(), index)),
                 _ => None,
             })
             .unwrap_or_else(|| {
@@ -411,7 +419,7 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
                 panic!("missing colored console command {text:?} in {rendered:?}");
             });
         for &(token, color) in colors {
-            let index = egui::text::ByteIndex(text.find(token).unwrap());
+            let index = egui::text::ByteIndex(start + text.find(token).unwrap());
             assert_eq!(job.format_at_byte(index).color, color, "{token}");
         }
     };
@@ -428,7 +436,10 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
             ":plugin.text-tools.tidy",
             &[("plugin.text-tools.tidy", pal.support)][..],
         ),
-        (":help :clean", &[("help", pal.keyword), ("clean", pal.support)][..]),
+        (
+            ":help :clean",
+            &[("help", pal.keyword), ("clean", pal.support)][..],
+        ),
     ] {
         frame(&mut app, &ctx, vec![Event::Text(input.into())]);
         assert_eq!(app.console.input, input);
@@ -441,6 +452,147 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
             colors,
         );
     }
+}
+
+#[test]
+fn console_panel_click_routes_clipboard_to_the_command_input() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let document = "editor text";
+    app.tabs[0].buf = Buffer::from_text(document, &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(app.editor_has_input(&ctx));
+
+    let pos = app.reg.console.center();
+    frame(&mut app, &ctx, vec![Event::PointerMoved(pos)]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Paste("help stats".into()),
+        ],
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    assert_eq!(app.console.input, "help stats");
+
+    frame(&mut app, &ctx, vec![key(Key::A, Modifiers::COMMAND)]);
+    for event in [Event::Copy, Event::Cut] {
+        let output = render_frame(&mut app, &ctx, vec![event]);
+        assert!(output
+            .platform_output
+            .commands
+            .contains(&egui::OutputCommand::CopyText("help stats".into())));
+        output.drop_without_applying_deltas();
+    }
+    assert!(app.console.input.is_empty());
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), document);
+}
+
+#[test]
+fn console_copies_selected_output_and_pastes_into_the_command_input() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let document = "editor text";
+    let transcript = "first row\n第二行";
+    app.tabs[0].buf = Buffer::from_text(document, &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    app.console
+        .output
+        .extend(transcript.lines().map(str::to_owned));
+    frame(&mut app, &ctx, vec![]);
+    let output = render_frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+    assert!(app.editor_has_input(&ctx));
+    let text = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == transcript => Some(text),
+            _ => None,
+        })
+        .expect("visible transcript");
+    let first = text.galley.rows.first().unwrap().rect();
+    let last = text.galley.rows.last().unwrap().rect();
+    let from = text.pos + first.left_center().to_vec2();
+    let to = text.pos + last.right_center().to_vec2();
+    output.drop_without_applying_deltas();
+
+    frame(&mut app, &ctx, vec![Event::PointerMoved(to)]);
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::PointerButton {
+                pos: to,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
+
+    frame(&mut app, &ctx, vec![Event::PointerMoved(from)]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    frame(&mut app, &ctx, vec![Event::PointerMoved(to)]);
+    frame(
+        &mut app,
+        &ctx,
+        vec![Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert_eq!(app.focused_field(&ctx), Some(console_output_id()));
+
+    let output = render_frame(&mut app, &ctx, vec![Event::Copy]);
+    assert!(output
+        .platform_output
+        .commands
+        .contains(&egui::OutputCommand::CopyText(transcript.into())));
+    output.drop_without_applying_deltas();
+    frame(&mut app, &ctx, vec![Event::Paste("help".into())]);
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    assert_eq!(app.console.input, "help");
+    assert_eq!(
+        app.console
+            .output
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["first row", "第二行"]
+    );
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), document);
 }
 
 #[test]
@@ -459,18 +611,26 @@ fn console_scrolling_keeps_older_output_in_view_until_returning_to_latest() {
         output
             .shapes
             .iter()
-            .filter_map(|shape| {
+            .flat_map(|shape| {
                 let egui::Shape::Text(text) = &shape.shape else {
-                    return None;
+                    return Vec::new();
                 };
-                let pos = text.visual_bounding_rect().center();
-                let row = text
-                    .galley
-                    .text()
-                    .strip_prefix("Console row ")?
-                    .parse::<usize>()
-                    .ok()?;
-                shape.clip_rect.contains(pos).then_some((row, pos))
+                if !text.galley.text().starts_with("Console row ") {
+                    return Vec::new();
+                }
+                text.galley
+                    .rows
+                    .iter()
+                    .filter_map(|row| {
+                        let pos = text.pos + row.rect().center().to_vec2();
+                        if !shape.clip_rect.contains(pos) {
+                            return None;
+                        }
+                        let line: String = row.glyphs.iter().map(|glyph| glyph.chr).collect();
+                        let index = line.strip_prefix("Console row ")?.parse::<usize>().ok()?;
+                        Some((index, pos))
+                    })
+                    .collect()
             })
             .max_by_key(|&(row, _)| row)
             .expect("visible console row")

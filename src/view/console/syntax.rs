@@ -8,6 +8,17 @@ pub(super) fn command_job(
     is_plugin: impl Fn(&str) -> bool,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
+    append_command(&mut job, text, font, pal, is_plugin);
+    job
+}
+
+pub(super) fn append_command(
+    job: &mut LayoutJob,
+    text: &str,
+    font: &FontId,
+    pal: Palette,
+    is_plugin: impl Fn(&str) -> bool,
+) {
     let mut append = |text: &str, color| {
         if !text.is_empty() {
             job.append(text, 0.0, TextFormat::simple(font.clone(), color));
@@ -67,5 +78,4 @@ pub(super) fn command_job(
         }
     }
     append(rest, pal.panel_fg);
-    job
 }

@@ -28,14 +28,27 @@ pub(crate) fn console_id() -> Id {
     Id::unique("axtext.console.input")
 }
 
+pub(crate) fn console_output_id() -> Id {
+    Id::unique("axtext.console.output")
+}
+
 pub(crate) fn outline_id(tab: u64) -> Id {
     Id::unique("axtext.outline.search").with(tab)
 }
 
 /// All of our text fields, so focus can be checked in one pass.
-fn field_ids() -> [Id; 7] {
+fn field_ids() -> [Id; 8] {
     let [query, filter] = project_search::field_ids();
-    [overlay_id(), prompt_id(), find_id(), replace_id(), query, filter, console_id()]
+    [
+        overlay_id(),
+        prompt_id(),
+        find_id(),
+        replace_id(),
+        query,
+        filter,
+        console_id(),
+        console_output_id(),
+    ]
 }
 
 impl App {
@@ -196,6 +209,11 @@ impl App {
             if self.settings_prompt_open() || self.file_modal_visible() || self.exit_approved {
                 break;
             }
+            if matches!(ev, egui::Event::Text(_) | egui::Event::Paste(_))
+                && self.focused_field(ctx) == Some(console_output_id())
+            {
+                self.focus(ctx, console_id());
+            }
             let tab_before_event = self.tabs.get(self.cur).map(|tab| tab.id);
             if self.comparison_active() && matches!(ev,
                 egui::Event::PointerButton { .. } | egui::Event::PointerMoved(_)
@@ -294,6 +312,15 @@ impl App {
                 } => {
                     if pressed {
                         self.activate_pane_at(pos, ctx);
+                        // A paste later in this frame belongs to the console.
+                        if button == egui::PointerButton::Primary
+                            && self.console.open
+                            && self.reg.console.contains(pos)
+                            && self.overlay.is_none()
+                            && self.focused_field(ctx) != Some(console_output_id())
+                        {
+                            self.focus(ctx, console_id());
+                        }
                     }
                     if !self.table_preview_active() {
                         self.on_pointer_button(pos, pressed, button, time, modifiers, ctx);

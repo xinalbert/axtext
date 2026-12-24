@@ -128,13 +128,19 @@ hide the command console. The console opens in the active editor's right
 pane, even when right navigation is hidden. You can also open it from
 **View → Panels → Command Console** or search for **Toggle Command Console**
 in the command palette.
+
+Opening the console or clicking its panel focuses the command input. Use
+the usual copy, cut, and paste shortcuts in the input. Drag across the
+output and use the copy shortcut to copy the selected text. Pasting while
+the output has focus puts the clipboard text in the command input.
+
 Press Enter to run a command and ↑ or ↓ to recall earlier input. Escape
 returns keyboard focus to the editor. The close button restores the right-side
 view. In a split window, commands apply to the active document.
 
 The input and executed commands use the active theme to color command names,
 plugin names, and line numbers. Scroll the output with a wheel, trackpad, or
-scrollbar. Page Up and Page Down scroll the output when the console input has
+scrollbar. Page Up and Page Down scroll the output when the console has
 focus. The output follows new entries while at the bottom and stays in place
 when you scroll up. Use **↓** to return to the latest entry.
 

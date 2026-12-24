@@ -143,6 +143,7 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     match console_action {
         Some(console::Action::Toggle) => app.run(Cmd::ToggleConsole, ctx),
         Some(console::Action::Submit) => app.submit_console(ctx),
+        Some(console::Action::FocusInput) => app.focus(ctx, crate::ui::console_id()),
         None => {}
     }
 }
@@ -465,6 +466,7 @@ fn editor_pane(
         }
     }
     let action = if show_console {
+        app.reg.console = right;
         console::show(ui, right, &mut app.console, pal, locale)
     } else {
         None

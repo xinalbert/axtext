@@ -2,11 +2,12 @@
 
 mod syntax;
 
+use crate::i18n::Locale;
 use crate::theme::{self, Palette};
-use crate::ui::{console, console_id};
+use crate::ui::{console, console_id, console_output_id};
 use egui::{
-    Align, Align2, Event, ImeEvent, Key, Modifiers, Rect, RichText, ScrollArea, TextEdit, Ui,
-    UiBuilder, Vec2,
+    text::LayoutJob, Align, Align2, Event, ImeEvent, Key, Modifiers, Rect, RichText, ScrollArea,
+    TextEdit, TextFormat, Ui, UiBuilder, Vec2,
 };
 
 pub(super) const MIN_HEIGHT: f32 = 72.0;
@@ -14,6 +15,7 @@ pub(super) const MIN_HEIGHT: f32 = 72.0;
 pub(super) enum Action {
     Toggle,
     Submit,
+    FocusInput,
 }
 
 pub(super) fn show(
@@ -21,7 +23,7 @@ pub(super) fn show(
     rect: Rect,
     console: &mut console::Console,
     pal: Palette,
-    locale: crate::i18n::Locale,
+    locale: Locale,
 ) -> Option<Action> {
     ui.painter().rect_filled(rect, 0.0, pal.panel_bg);
     let inner = rect.shrink2(Vec2::new(6.0, 5.0));
@@ -45,7 +47,9 @@ pub(super) fn show(
     log.spacing_mut().scroll.floating = false;
     let jump_id = log.scope_id().with("latest");
     let jump = ui.data_mut(|data| data.remove_temp::<bool>(jump_id).unwrap_or_default());
-    let page = if ui.memory(|memory| memory.has_focus(id)) && !console.composing {
+    let page = if ui.memory(|memory| memory.has_focus(id) || memory.has_focus(console_output_id()))
+        && !console.composing
+    {
         ui.input_mut(|input| {
             let up = input.count_and_consume_key(Modifiers::NONE, Key::PageUp);
             let down = input.count_and_consume_key(Modifiers::NONE, Key::PageDown);
@@ -61,29 +65,23 @@ pub(super) fn show(
         .animated(false)
         .stick_to_bottom(true)
         .show(&mut log, |ui| {
-            if console.output.is_empty() {
-                ui.label(RichText::new(locale.text("console-hint")).color(pal.text_dim));
-            }
-            for line in &console.output {
-                if line.starts_with("> ") {
-                    let job = syntax::command_job(line, &font, pal, |name| {
-                        console.plugins.resolve(name).is_some()
-                    });
-                    ui.add(egui::Label::new(job).wrap());
-                } else {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(line).font(font.clone()).color(pal.panel_fg),
-                        )
-                        .wrap(),
-                    );
-                }
-            }
+            let selected = if console.output.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(locale.text("console-hint")).color(pal.text_dim),
+                    )
+                    .selectable(false),
+                );
+                false
+            } else {
+                show_output(ui, console, &font, pal)
+            };
             if jump {
                 ui.scroll_to_cursor(Some(Align::BOTTOM));
             } else if page != 0.0 {
                 ui.scroll_with_delta(egui::vec2(0.0, page));
             }
+            selected
         });
     let latest = close.translate(egui::vec2(-close.width(), 0.0));
     let show_latest =
@@ -136,6 +134,18 @@ pub(super) fn show(
             ..Default::default()
         });
     let response = ui.put(input_rect, field);
+    let focus_on_show = std::mem::take(&mut console.focus_on_show);
+    let clicked_in_panel =
+        ui.rect_contains_pointer(rect) && ui.input(|input| input.pointer.primary_clicked());
+    // A click on the pane hands the keyboard back to the prompt. Dragging or
+    // double-clicking the transcript can leave a selection with its own focus.
+    if ui.is_enabled()
+        && !response.has_focus()
+        && (focus_on_show || (clicked_in_panel && !scroll.inner))
+    {
+        console.composing = false;
+        return Some(Action::FocusInput);
+    }
     if !response.has_focus() {
         console.composing = false;
         return None;
@@ -186,4 +196,42 @@ pub(super) fn show(
         ui.ctx().request_repaint();
     }
     None
+}
+
+fn show_output(ui: &mut Ui, console: &console::Console, font: &egui::FontId, pal: Palette) -> bool {
+    let mut job = LayoutJob::default();
+    let format = TextFormat::simple(font.clone(), pal.panel_fg);
+    for (index, line) in console.output.iter().enumerate() {
+        if index > 0 {
+            job.append("\n", 0.0, format.clone());
+        }
+        if line.starts_with("> ") {
+            syntax::append_command(&mut job, line, font, pal, |name| {
+                console.plugins.resolve(name).is_some()
+            });
+        } else {
+            job.append(line, 0.0, format.clone());
+        }
+    }
+    let mut text = job.text.as_str();
+    let mut layouter = |ui: &Ui, _: &dyn egui::TextBuffer, width: f32| {
+        let mut job = job.clone();
+        job.wrap.max_width = width;
+        job.keep_trailing_whitespace = true;
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let output = TextEdit::multiline(&mut text)
+        .id(console_output_id())
+        .font(font.clone())
+        .desired_width(f32::INFINITY)
+        .desired_rows(1)
+        .frame(egui::Frame::NONE)
+        .layouter(&mut layouter)
+        .show(ui);
+    output.response.has_focus()
+        && output
+            .state
+            .cursor
+            .char_range()
+            .is_some_and(|range| !range.is_empty())
 }

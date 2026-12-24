@@ -37,6 +37,7 @@ const HISTORY_COMMANDS: &[Cmd] = &[Cmd::Undo, Cmd::Redo];
 #[derive(Default)]
 pub(crate) struct Console {
     pub open: bool,
+    pub focus_on_show: bool,
     pub input: String,
     pub output: VecDeque<String>,
     pub composing: bool,
@@ -332,6 +333,7 @@ impl App {
 
     pub(crate) fn toggle_console(&mut self, ctx: &egui::Context) {
         self.console.open = !self.console.open;
+        self.console.focus_on_show = self.console.open;
         self.console.composing = false;
         self.layout_dirty = true;
         if self.console.open {

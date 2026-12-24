@@ -51,7 +51,7 @@ pub mod workspace;
 pub(crate) use files::{file_name, FileDialog};
 pub(crate) use files::comparison::TAB_ID as FILE_COMPARISON_TAB;
 use fonts::install_fonts;
-pub(crate) use input::{console_id, outline_id};
+pub(crate) use input::{console_id, console_output_id, outline_id};
 pub use input::{edit_id, find_id, overlay_id, palette_id, prompt_id, replace_id};
 pub use screenshot::{image_spread, write_png, Shot};
 pub use tab::Tab;
@@ -92,6 +92,7 @@ pub struct SideRow {
 pub struct Reg {
     pub text: Rect,
     pub minimap: Rect,
+    pub console: Rect,
     pub tabs: Rect,
     pub side: Rect,
     pub panel: Rect,
@@ -104,6 +105,7 @@ impl Default for Reg {
         Self {
             text: Rect::NOTHING,
             minimap: Rect::NOTHING,
+            console: Rect::NOTHING,
             tabs: Rect::NOTHING,
             side: Rect::NOTHING,
             panel: Rect::NOTHING,
