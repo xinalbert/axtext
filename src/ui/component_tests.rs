@@ -1128,6 +1128,40 @@ fn example_plugins_report_without_editing() {
 }
 
 #[test]
+fn example_plugins_required_arguments_use_the_same_command_in_help_menu_and_console() {
+    let ctx = Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("words.star"),
+        r#"def echo_words():
+    """Display the words passed to this command.
+    Usage: <word> [word ...]
+    Example: hello
+    Example: hello 世界
+    """
+    print("|".join(args()))
+"#,
+    )
+    .unwrap();
+    assert!(app.refresh_plugins());
+
+    app.run(Cmd::RunPlugin("plugin.words.echo_words".into()), &ctx);
+    assert!(app.console.open);
+    assert_eq!(app.console.input, "echo_words ");
+    assert!(app.console.output.iter().rev().nth(1).unwrap().ends_with(":echo_words hello"));
+    assert!(app.console.output.back().unwrap().ends_with(":echo_words hello 世界"));
+    app.submit_console(&ctx);
+    assert!(app.console.output.back().unwrap().ends_with(":echo_words hello 世界"));
+    app.console.input = "echo_words   hello  世界".into();
+    app.submit_console(&ctx);
+    assert_eq!(app.console.output.back().unwrap(), "hello|世界");
+}
+
+#[test]
 fn bundled_fasta_reports_have_help_and_preserve_the_document() {
     let ctx = Context::default();
     let settings = Settings {
@@ -1165,7 +1199,7 @@ fn bundled_fasta_reports_have_help_and_preserve_the_document() {
         ("fasta_count", "fasta_count"),
         ("fasta_gc", "fasta_gc"),
         ("fasta_revcomp", "fasta_revcomp rna"),
-        ("fasta_wrap", "fasta_wrap 80"),
+        ("fasta_wrap", "fasta_wrap 120"),
         ("fasta_filter", "fasta_filter 100 1000"),
         ("fastq_stats", "fastq_stats"),
     ] {

@@ -27,8 +27,15 @@ const TICK_LIMIT: u64 = 200_000;
 const TIME_LIMIT: Duration = Duration::from_secs(1);
 const PRINT_LIMIT: usize = 64 * 1024;
 
+pub(in super::super) struct Arguments {
+    pub usage: String,
+    pub examples: Vec<String>,
+    pub required: bool,
+}
+
 pub(in super::super) struct Command {
     pub description: Option<String>,
+    pub arguments: Option<Arguments>,
     // Straight-line recipes can show their steps in help and expose read-only availability.
     pub steps: Option<Vec<&'static Cmd>>,
     function: OwnedFrozenValue,
@@ -84,14 +91,14 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
         ensure!(name.len() <= 48, "Plugin command name is too long: {name}");
         ensure!(
             def.params.is_empty(),
-            "Plugin command {name} must take no arguments. Start helper names with _."
+            "Declare plugin command {name} as def {name}() and read console arguments with args(). Start helper names with _."
         );
         let body = statements(&def.body);
-        let (description, body) = match body.split_first() {
+        let (docstring, body) = match body.split_first() {
             Some((first, rest)) => match &first.node {
                 StmtP::Expression(expr) => match &expr.node {
                     ExprP::Literal(AstLiteral::String(value)) => {
-                        (Some(value.node.trim().to_owned()), rest)
+                        (Some(value.node.as_str()), rest)
                     }
                     _ => (None, body),
                 },
@@ -99,11 +106,15 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
             },
             None => (None, body),
         };
+        let (description, arguments) = match docstring {
+            Some(docstring) => command_help(name, docstring)?,
+            None => (None, None),
+        };
         let steps = body.iter().map(literal_step).collect::<Result<Vec<_>>>()?;
         let steps = steps.into_iter().collect::<Option<Vec<_>>>();
         ensure!(
             functions
-                .insert(name.clone(), (description, steps))
+                .insert(name.clone(), (description, arguments, steps))
                 .is_none(),
             "Duplicate plugin command {name}"
         );
@@ -123,7 +134,7 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
 
     functions
         .into_iter()
-        .map(|(name, (description, steps))| {
+        .map(|(name, (description, arguments, steps))| {
             let function = frozen.get(&name)?;
             ensure!(
                 function.value().get_type() == "function",
@@ -133,12 +144,44 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
                 name,
                 Command {
                     description,
+                    arguments,
                     steps,
                     function,
                 },
             ))
         })
         .collect()
+}
+
+fn command_help(name: &str, docstring: &str) -> Result<(Option<String>, Option<Arguments>)> {
+    let docstring = docstring.trim();
+    let mut body = docstring;
+    let mut examples = Vec::new();
+    while let Some((rest, line)) = body.rsplit_once('\n') {
+        let Some(example) = line.trim().strip_prefix("Example:") else {
+            break;
+        };
+        examples.push(example.trim());
+        body = rest;
+    }
+    let (description, usage_line) = body.rsplit_once('\n').unwrap_or(("", body));
+    let Some(usage) = usage_line.trim().strip_prefix("Usage:").filter(|_| !examples.is_empty()) else {
+        return Ok((Some(docstring.to_owned()), None));
+    };
+    let usage = usage.trim();
+    ensure!(
+        usage.starts_with(['<', '[']) && examples.iter().all(|example| !example.is_empty()),
+        "Plugin command {name} needs Usage starting with < or [ and nonempty Example lines"
+    );
+    let description = description.trim();
+    Ok((
+        (!description.is_empty()).then(|| description.to_owned()),
+        Some(Arguments {
+            usage: usage.to_owned(),
+            examples: examples.into_iter().rev().map(str::to_owned).collect(),
+            required: usage.starts_with('<'),
+        }),
+    ))
 }
 
 fn statements(statement: &AstStmt) -> &[AstStmt] {

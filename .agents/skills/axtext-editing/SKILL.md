@@ -60,6 +60,12 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   usage and a runnable example. Plugin help derives its command and ordered
   steps from the compiled definition. Read the description from the AST's
   first string statement so comment markers inside it stay in the help text.
+  End parameterized plugin docstrings with `Usage:` and one or more
+  `Example:` lines that omit the command name. Help displays examples in
+  source order and first shows the bare command when arguments are optional.
+  The compiled metadata drives help, Tab completion and menu prompts for
+  bundled and user plugins. Keep public functions parameterless and validate
+  the whitespace-separated values from `args()` in the script.
 - Route plain Tab in the console to completion and cancel egui focus
   traversal in the key handler, including before the field's focus filter
   takes effect. In component tests, send both press and release with

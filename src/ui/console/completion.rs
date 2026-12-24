@@ -1,4 +1,4 @@
-use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands, ex, plugin};
+use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands, ex};
 use crate::i18n::Locale;
 
 impl Console {
@@ -14,6 +14,13 @@ impl Console {
                     Some(topic) => (topic.trim_start(), true, true),
                     None => (topic, true, false),
                 }
+            }
+            Some((name, arguments)) if arguments.trim().is_empty() => {
+                if self.plugins.resolve(name).and_then(|id| self.plugins.arguments(id)).is_some() {
+                    let name = name.to_owned();
+                    self.show_help(&name, locale);
+                }
+                return false;
             }
             Some(_) => return false,
         };
@@ -44,7 +51,7 @@ impl Console {
             let start = self.input.len() - topic.len();
             let colon = if *add_colon { ":" } else { "" };
             let accepts_arguments = matches!(name.as_str(), "help" | "goto-line")
-                || self.plugins.resolve(name).and_then(plugin::arguments).is_some();
+                || self.plugins.resolve(name).and_then(|id| self.plugins.arguments(id)).is_some();
             let space = if !help && accepts_arguments {
                 " "
             } else {

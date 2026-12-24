@@ -1,4 +1,4 @@
-use super::{Console, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number, plugin};
+use super::{Console, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number};
 use ex::LineCommand;
 use crate::buffer::LineTool;
 use crate::cmd::Cmd;
@@ -29,7 +29,13 @@ impl Console {
             .into_iter()
             .chain(edit_commands().map(edit_command_name))
             .map(str::to_owned)
-            .chain(self.plugins.ids().map(|id| self.plugins.command_name(id).to_owned()))
+            .chain(self.plugins.ids().map(|id| {
+                let name = self.plugins.command_name(id);
+                match self.plugins.arguments(id) {
+                    Some(args) => format!("{name} {}", args.usage),
+                    None => name.to_owned(),
+                }
+            }))
             .collect();
             for command in commands {
                 self.print(command);
@@ -62,18 +68,24 @@ impl Console {
                 .and_then(|plugin| plugin.steps.as_ref())
                 .filter(|steps| !steps.is_empty())
                 .map(|steps| steps.iter().map(|cmd| edit_command_name(cmd)).collect::<Vec<_>>().join(" → "));
-            let (usage, example) = match plugin::arguments(id) {
-                Some(args) => (
-                    format!("{command} {}", args.usage),
-                    format!("{command} {}", args.example),
-                ),
-                None => (command.clone(), command),
+            let mut examples = Vec::new();
+            let usage = if let Some(args) = self.plugins.arguments(id) {
+                if !args.required {
+                    examples.push(command.clone());
+                }
+                examples.extend(args.examples.iter().map(|args| format!("{command} {args}")));
+                format!("{command} {}", args.usage)
+            } else {
+                examples.push(command.clone());
+                command
             };
             if let Some(description) = description.filter(|text| !text.is_empty()) {
                 self.print(description);
             }
             self.print(locale.with("console-help-usage", [("command", usage.into())]));
-            self.print(locale.with("console-help-example", [("command", example.into())]));
+            for example in examples {
+                self.print(locale.with("console-help-example", [("command", example.into())]));
+            }
             if let Some(steps) = steps {
                 self.print(locale.text("console-help-plugin"));
                 self.print(steps);

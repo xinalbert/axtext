@@ -13,33 +13,6 @@ struct BundledCommand {
     help: &'static str,
 }
 
-pub(super) struct Arguments {
-    pub usage: &'static str,
-    pub example: &'static str,
-    pub required: bool,
-}
-
-pub(super) fn arguments(id: &str) -> Option<Arguments> {
-    Some(match id {
-        "plugin.built_in.fasta_revcomp" => Arguments {
-            usage: "[dna|rna]",
-            example: "rna",
-            required: false,
-        },
-        "plugin.built_in.fasta_wrap" => Arguments {
-            usage: "[width]",
-            example: "80",
-            required: false,
-        },
-        "plugin.built_in.fasta_filter" => Arguments {
-            usage: "<min> [max]",
-            example: "100 1000",
-            required: true,
-        },
-        _ => return None,
-    })
-}
-
 const BUNDLED_COMMANDS: &[BundledCommand] = &[
     BundledCommand {
         id: "plugin.built_in.clean",
@@ -212,6 +185,10 @@ impl Plugins {
 
     pub(super) fn command(&self, id: &str) -> Option<&Command> {
         self.commands.get(id)
+    }
+
+    pub(super) fn arguments(&self, id: &str) -> Option<&script::Arguments> {
+        self.command(id)?.arguments.as_ref()
     }
 
     pub(super) fn description(&self, id: &str, locale: Locale) -> Option<Cow<'_, str>> {

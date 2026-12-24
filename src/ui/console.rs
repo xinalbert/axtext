@@ -251,7 +251,7 @@ impl App {
 
     pub(crate) fn run_plugin(&mut self, name: &str, ctx: &egui::Context) {
         let label = self.console.plugins.command_name(name).to_owned();
-        if plugin::arguments(name).is_some_and(|args| args.required) {
+        if self.console.plugins.arguments(name).is_some_and(|args| args.required) {
             if !self.console.open {
                 self.toggle_console(ctx);
             } else {
@@ -387,10 +387,12 @@ impl App {
                         self.console.print(locale.text("console-no-args"));
                     }
                 } else if let Some(id) = self.console.plugins.resolve(name).map(str::to_owned) {
-                    if args.is_empty() || plugin::arguments(&id).is_some() {
-                        self.execute_plugin(&id, args, ctx);
-                    } else {
-                        self.console.print(locale.text("console-no-args"));
+                    match self.console.plugins.arguments(&id) {
+                        Some(arguments) if args.is_empty() && arguments.required => {
+                            self.console.show_help(name, locale);
+                        }
+                        None if !args.is_empty() => self.console.print(locale.text("console-no-args")),
+                        _ => self.execute_plugin(&id, args, ctx),
                     }
                 } else {
                     let message = self.console.plugins.ambiguity(name, locale).unwrap_or_else(|| {

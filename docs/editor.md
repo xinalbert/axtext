@@ -231,11 +231,34 @@ description. Starlark supports local variables, `if`, `for`, strings and
 lists. For example, `items.append(value)` adds an item, `items.remove(value)`
 removes its first occurrence, and `value in items` checks membership.
 
+To accept console arguments, end the description with a `Usage:` line and
+one or more `Example:` lines. Write only the arguments on these lines and
+keep the function's parameter list empty.
+
+```starlark
+def echo_words():
+    """Display the words passed to this command.
+    Usage: <word> [word ...]
+    Example: hello
+    Example: hello world
+    """
+    print(" | ".join(args()))
+```
+
+Enter `echo_words hello world` or `help echo_words` in the console. A usage
+starting with `<` requires an argument and opens a console prompt when
+selected from the Plugins menu. A usage starting with `[` allows running
+with no arguments and uses the script's defaults from the menu. Help shows
+the bare command for optional arguments, followed by the examples in
+the order written. Tab completion adds a space after the completed command.
+Press Tab again to see the same usage and examples. The script validates
+values and the number of arguments.
+
 | Editor function | Action |
 | --- | --- |
 | `text()` | Read the current document as a string with LF line separators. |
 | `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
-| `args()` | Read space-separated argument strings in bundled commands that accept arguments. User-defined commands still register as `def name():` and receive an empty list. |
+| `args()` | Read the command's arguments as strings split on whitespace. Returns an empty list when there are no arguments. |
 | `translate(value, source, target)` | Replace characters using equally long source and target strings. Each source character must be unique. Characters outside the source string keep their values. |
 | `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
 | `replace_text(value)` | Replace the whole document with a string. |

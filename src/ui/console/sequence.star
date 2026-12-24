@@ -111,7 +111,11 @@ def _replace_lines(lines, original):
     replace_text(result + "\n" if original.endswith("\n") else result.rstrip("\n"))
 
 def fasta_revcomp():
-    """Reverse-complement all records, preserving headers, case, and sequence line widths."""
+    """Reverse-complement all records, preserving headers, case, and sequence line widths.
+    Usage: [dna|rna]
+    Example: dna
+    Example: rna
+    """
     options = args()
     if len(options) > 1 or (options and options[0] not in ("dna", "rna")):
         fail("Expected dna or rna")
@@ -139,7 +143,11 @@ def _integer(value):
     return int(value)
 
 def fasta_wrap():
-    """Wrap sequence lines to a given width. The default is 60."""
+    """Wrap sequence lines to a given width. The default is 60.
+    Usage: [width]
+    Example: 80
+    Example: 120
+    """
     options = args()
     if len(options) > 1:
         fail("Expected a single width")
@@ -156,7 +164,11 @@ def fasta_wrap():
     _replace_lines(result, content)
 
 def fasta_filter():
-    """Keep whole records within the inclusive length bounds."""
+    """Keep whole records within the inclusive length bounds.
+    Usage: <min> [max]
+    Example: 100
+    Example: 100 1000
+    """
     options = args()
     if len(options) < 1 or len(options) > 2:
         fail("Expected a minimum length and an optional maximum length")
