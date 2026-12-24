@@ -29,6 +29,8 @@
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>Text documents</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>axtext.icns</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
@@ -47,6 +49,8 @@
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>Markdown and configuration files</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>axtext.icns</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>

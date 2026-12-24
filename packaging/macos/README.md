@@ -20,6 +20,10 @@ Move the app to Applications and choose
 The app registers `.txt`, `.md`, `.markdown`, `.json`, `.jsonc`, `.yaml`,
 `.yml`, `.toml`, `.ini`, `.log`, `.csv`, `.tsv` and `.xml`.
 Finder can open one or more files in the running editor or launch it with them.
+Each document type entry declares `axtext.icns` for the Finder document icon.
+Check the result on the target macOS version. On macOS 15.7.7, setting the
+packaged app as the opener for individual `.txt`, `.md`, and `.jsonc` test files
+left the icons returned by `NSWorkspace.icon(forFile:)` unchanged.
 
 ## Application icon
 
