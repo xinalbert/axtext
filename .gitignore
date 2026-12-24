@@ -1,16 +1,32 @@
-# macOS metadata
+# macOS and Windows filesystem metadata
 .DS_Store
+Thumbs.db
+Desktop.ini
 
 # Python release script cache
 __pycache__/
 *.pyc
 
-# Cargo outputs and local editor state
+# Build and packaging outputs
 /target/
 /temp/
 /dist/
+/axtext.app/
+.axtext-app.????????/
+
+# Release staging directories and packages copied to the repository root
+/axtext-[0-9]*-linux-*/
+/axtext-[0-9]*-windows-*/
+/axtext-[0-9]*-linux-*.tar.gz
+/axtext-[0-9]*-linux-x86_64.rpm
+/axtext-[0-9]*-macos-*.zip
+/axtext-[0-9]*-windows-*.zip
+
+# Local preferences and screenshots
 /data/Preferences.json
 /shots/
+/axtext.png
+/axtext-preview.png
 
 # Local Craft session and investigation artifacts
 /build-activity.log
