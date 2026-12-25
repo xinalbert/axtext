@@ -839,7 +839,7 @@
   {
    "name": "bundled symbol glyph fallback fonts",
    "group": "typography",
-   "value": ["Symbols Nerd Font Mono", "Noto Sans Symbols 2"],
+   "value": ["Symbols Nerd Font Mono", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Music"],
    "source": "src/ui/fonts.rs registers fallback fonts from disk after the native system font provider",
    "notes": "Release archives include fonts/. User and launch directories can override the shipped font files. See fonts/README.md for the search order."
   }

@@ -186,8 +186,9 @@ document receives the committed text in a single undo group. Tab stays with
 the input method during composition (`src/ui/input.rs`, `src/ui/keys.rs`, and
 `src/paint/preedit.rs`). For glyphs missing from the active font
 family, egui queries the native system font provider, then the fallback font
-directories. The release ships Symbols Nerd Font Mono and Noto Sans Symbols 2
-in `fonts/`. The [font guide](fonts/README.md) lists the search order.
+directories. The release ships Symbols Nerd Font Mono, Noto Sans Symbols 2,
+Noto Sans Symbols, and Noto Music in `fonts/`. The [font guide](fonts/README.md)
+lists the search order.
 
 ## 4. Keybindings reproduced (macOS "super" = Cmd, "primary" = Ctrl)
 

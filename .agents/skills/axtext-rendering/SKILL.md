@@ -71,6 +71,11 @@ wrapping, and selection behavior.
 To verify release font discovery, launch the packaged executable from a
 temporary working directory with an empty user configuration directory. This
 exercises the installed resource path listed in the [font guide](../../../fonts/README.md).
+Use archaic Roman numerals and both precomposed and combining musical glyphs
+when checking symbol fallback. The bundled music face can resolve a missing
+clef yet draw it across adjacent rows at full size. Check that the scaled clef
+fits the editor row and that the combining note shapes like its precomposed
+equivalent in `music_fallback_keeps_clefs_in_the_row_and_shapes_combining_notes`.
 Allow enough time for 60 rendered frames. A macOS capture took about 50 seconds
 and saved a valid PNG after a frame warning. Check the exit status and open the
 PNG before treating the warning as a rendering failure.

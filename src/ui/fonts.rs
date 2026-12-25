@@ -1,16 +1,19 @@
 //! Primary monospace font selection and glyph fallback from installation directories.
 
 use egui::{FontData, FontDefinitions};
-use epaint::text::{FallbackRequest, FontInsert};
+use epaint::text::{FallbackRequest, FontInsert, FontTweak};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+const MUSIC_FONT: &str = "NotoMusic-Regular.ttf";
 const BUNDLED_FALLBACKS: &[&str] = &[
     "SymbolsNerdFontMono-Regular.ttf",
     "NotoSansSymbols2-Regular.ttf",
+    "NotoSansSymbols[wght].ttf",
+    MUSIC_FONT,
 ];
 
 /// Prefer a system monospace face over egui's built-in one (Menlo on macOS).
@@ -83,7 +86,16 @@ impl FallbackFont {
             self.paths.iter().find_map(|path| {
                 let bytes = fs::read(path).ok()?;
                 FontRef::new(&bytes).ok()?;
-                Some(FontData::from_owned(bytes))
+                let data = FontData::from_owned(bytes);
+                if path.file_name().is_some_and(|name| name == MUSIC_FONT) {
+                    // Tall clefs extend above the editor's fixed-height rows at full size.
+                    Some(data.tweak(FontTweak {
+                        scale: 0.55,
+                        ..FontTweak::default()
+                    }))
+                } else {
+                    Some(data)
+                }
             })
         });
         let data = data.as_ref()?;
@@ -186,9 +198,37 @@ mod tests {
         ctx.run_ui(RawInput::default(), |ui| {
             ui.ctx().fonts_mut(|fonts| {
                 for id in [FontId::monospace(14.0), FontId::proportional(14.0)] {
-                    for character in ['\u{F09B}', '\u{F0001}', '\u{1FB00}', '\u{1FA00}'] {
+                    for character in [
+                        '\u{F09B}', '\u{F0001}', '\u{1FB00}', '\u{1FA00}', 'ↁ', '↋', '𝄞', '𝄢', '𝅘𝅥𝅮',
+                    ] {
                         assert!(fonts.has_glyph(&id, character), "missing {character:?}");
                     }
+                }
+            });
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn music_fallback_keeps_clefs_in_the_row_and_shapes_combining_notes() {
+        let ctx = Context::default();
+        add_fallback_fonts(&ctx, [bundled_fonts_dir()]);
+        ctx.run_ui(RawInput::default(), |ui| {
+            ui.ctx().fonts_mut(|fonts| {
+                for size in [12.0, 24.0] {
+                    let font = FontId::monospace(size);
+                    let mut layout = |text: &str| {
+                        fonts.layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE)
+                    };
+                    let height = layout("Hxg").size().y;
+                    let bounds = layout("𝄞 𝄢 𝄡 𝄣").mesh_bounds;
+                    assert!(
+                        bounds.top() >= 0.0 && bounds.bottom() <= height,
+                        "{bounds:?}, {height}"
+                    );
+                    let combined = layout("𝅘𝅥𝅮").mesh_bounds;
+                    assert!(combined.top() < layout("𝅘").mesh_bounds.top());
+                    assert!(combined.width() <= layout("𝅘𝅥𝅮").mesh_bounds.width() + 1.0);
                 }
             });
         })
@@ -199,7 +239,7 @@ mod tests {
     fn directories_support_font_overrides_and_skip_invalid_files() {
         let custom = tempfile::tempdir().unwrap();
         let bundled = bundled_fonts_dir();
-        let [nerd_name, noto_name] = BUNDLED_FALLBACKS else { unreachable!() };
+        let &[nerd_name, noto_name, ..] = BUNDLED_FALLBACKS else { unreachable!() };
         let nerd = bundled.join(nerd_name);
         let noto = bundled.join(noto_name);
         // Replace the Nerd face with Noto and provide the Nerd face under a new name.
@@ -209,7 +249,7 @@ mod tests {
         fs::create_dir(custom.path().join("directory.ttf")).unwrap();
 
         let fonts = fallback_fonts([custom.path().to_path_buf(), bundled]);
-        assert_eq!(fonts.len(), 3);
+        assert_eq!(fonts.len(), BUNDLED_FALLBACKS.len() + 1);
         assert!(fonts.iter().all(|font| font.data.get().is_none()));
         assert!(fonts[0].for_character('\u{F09B}').is_none());
         assert!(fonts[0].for_character('\u{1FB00}').is_some());
