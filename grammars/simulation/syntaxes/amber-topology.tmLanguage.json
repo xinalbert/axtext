@@ -1,0 +1,26 @@
+{
+  "name": "AMBER Topology",
+  "scopeName": "text.amber-topology",
+  "patterns": [
+    {
+      "name": "comment.line.percent.amber",
+      "match": "^%COMMENT\\b.*$"
+    },
+    {
+      "name": "keyword.control.record.amber",
+      "match": "^%(?:VERSION|FLAG|FORMAT)\\b"
+    },
+    {
+      "name": "entity.name.section.amber",
+      "match": "(?<=%FLAG)[ \\t]+[A-Za-z0-9_]+"
+    },
+    {
+      "name": "storage.type.format.amber",
+      "match": "(?<=%FORMAT)\\([^\\n]*\\)"
+    },
+    {
+      "name": "constant.numeric.amber",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    }
+  ]
+}

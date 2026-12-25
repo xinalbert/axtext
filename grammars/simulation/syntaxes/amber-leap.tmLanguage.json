@@ -1,0 +1,30 @@
+{
+  "name": "AMBER LEaP",
+  "scopeName": "source.amber-leap",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.leap",
+      "match": "#.*$"
+    },
+    {
+      "name": "string.quoted.double.leap",
+      "match": "\"[^\"\\n]*\""
+    },
+    {
+      "match": "(?i)(?:^\\s*|=\\s*)(source|check|desc|list|quit|loadpdb|loadpdbusingseq|loadmol2|loadoff|loadamberparams|saveamberparm|saveamberparmpol|savepdb|savemol2|saveoff|combine|sequence|set|addions|addionsrand|solvatebox|solvateoct|bond|remove)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.leap"
+        }
+      }
+    },
+    {
+      "name": "keyword.operator.assignment.leap",
+      "match": "="
+    },
+    {
+      "name": "constant.numeric.leap",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    }
+  ]
+}

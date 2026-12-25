@@ -428,6 +428,181 @@ mod tests {
     }
 
     #[test]
+    fn starlark_grammar_highlights_plugin_code_and_multiline_help() {
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        let scope = catalog
+            .scope(&Selection::Auto, Some(Path::new("text-tools.STAR")), "")
+            .unwrap();
+        assert_eq!(scope, "source.starlark");
+        assert_eq!(catalog.name(Some(scope)), "Starlark");
+        let mut session = catalog.session(scope).unwrap();
+        let mut state = session.initial_state();
+        for (index, (line, text, expected)) in [
+            ("def tidy():", "tidy", "entity.name.function.starlark"),
+            (
+                r#"    """Help text"#,
+                "Help text",
+                "string.quoted.triple.starlark",
+            ),
+            (
+                "    # still help",
+                "# still help",
+                "string.quoted.triple.starlark",
+            ),
+            (r#"    """"#, r#"""""#, "string.quoted.triple.starlark"),
+            (
+                "    # now a comment",
+                "# now a comment",
+                "comment.line.number-sign.starlark",
+            ),
+            ("    if True:", "if", "keyword.control.starlark"),
+            ("        count = 0x10", "0x10", "constant.numeric.starlark"),
+            ("        return None", "None", "constant.language.starlark"),
+            (
+                r#"    run("trim-lines")"#,
+                "run",
+                "support.function.axtext.starlark",
+            ),
+            (
+                r##"    raw = r"\"# literal"; print(raw)"##,
+                "# literal",
+                "string.quoted.raw.starlark",
+            ),
+            (
+                "    print(raw)",
+                "print",
+                "support.function.axtext.starlark",
+            ),
+            (
+                "    set_highlights([((1, 1), (1, 5))])",
+                "set_highlights",
+                "support.function.axtext.starlark",
+            ),
+            (
+                "    clear_highlights()",
+                "clear_highlights",
+                "support.function.axtext.starlark",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result =
+                session.tokenize_line(line, &state, index == 0, TokenizeOptions::default());
+            assert!(
+                result.tokens.iter().any(|token| {
+                    token.text(line).contains(text)
+                        && session.scope_names(token.scopes).contains(&expected)
+                }),
+                "{expected} for {text:?} in {line:?}"
+            );
+            state = result.state;
+        }
+    }
+
+    #[test]
+    fn simulation_grammars_detect_files_and_color_format_fields() {
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        for (file, scope, line, colored) in [
+            (
+                "model.PDB",
+                "text.pdb",
+                "HETATM    1  C1  LIG A   1      -1.200   2.000   3.000  1.00 20.00           C",
+                &[
+                    ("HETATM", "keyword."),
+                    ("C1", "entity."),
+                    ("-1.200", "constant.numeric."),
+                ][..],
+            ),
+            (
+                "md.resolved.mdp",
+                "source.gromacs-mdp",
+                "dt = 2e-3 ; in ps",
+                &[
+                    ("dt", "keyword."),
+                    ("2e-3", "constant.numeric."),
+                    ("; in ps", "comment."),
+                ][..],
+            ),
+            (
+                "molecule.itp",
+                "source.gromacs-topology",
+                "[ moleculetype ] ; local peptide",
+                &[("moleculetype", "entity."), ("; local peptide", "comment.")][..],
+            ),
+            (
+                "system.top",
+                "source.gromacs-topology",
+                "#include \"molecule.itp\"",
+                &[("#include", "keyword."), ("molecule.itp", "string.")][..],
+            ),
+            (
+                "leap.in",
+                "source.amber-leap",
+                "model = loadpdb \"model #1.pdb\"",
+                &[("loadpdb", "keyword."), ("model #1.pdb", "string.")][..],
+            ),
+            (
+                "sample.prmtop",
+                "text.amber-topology",
+                "%FLAG ATOM_NAME",
+                &[("%FLAG", "keyword."), ("ATOM_NAME", "entity.")][..],
+            ),
+            (
+                "packmol_example.inp",
+                "source.packmol",
+                "  inside box 0 0 0 2D1 20 20 # region",
+                &[
+                    ("inside", "keyword."),
+                    ("box", "support."),
+                    ("2D1", "constant.numeric."),
+                    ("# region", "comment."),
+                ][..],
+            ),
+        ] {
+            assert_eq!(
+                catalog.scope(&Selection::Auto, Some(Path::new(file)), line),
+                Some(scope)
+            );
+            let mut session = catalog.session(scope).unwrap();
+            let tokens = session.tokenize_line(
+                line,
+                &session.initial_state(),
+                true,
+                TokenizeOptions::default(),
+            );
+            for (value, prefix) in colored {
+                let start = line.find(value).unwrap();
+                assert!(
+                    tokens.tokens.iter().any(|token| {
+                        token.text(line).contains(value)
+                            && session
+                                .scope_names(token.scopes)
+                                .iter()
+                                .any(|scope| scope.starts_with(prefix))
+                    }),
+                    "{file}: expected {prefix} for {value:?} at {start}",
+                );
+            }
+        }
+        for (file, expected) in [
+            ("sample.inpcrd", "text.amber-coordinates"),
+            ("sample.RST7", "text.amber-coordinates"),
+            ("sample.parm7", "text.amber-topology"),
+            ("custom.leapin", "source.amber-leap"),
+        ] {
+            assert_eq!(
+                catalog.scope(&Selection::Auto, Some(Path::new(file)), ""),
+                Some(expected)
+            );
+        }
+        assert_eq!(
+            catalog.scope(&Selection::Auto, Some(Path::new("other.inp")), ""),
+            None,
+        );
+    }
+
+    #[test]
     fn new_associations_respect_detection_priority() {
         let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
         let shebang = "#!/usr/bin/env ruby";

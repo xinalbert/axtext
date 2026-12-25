@@ -1,0 +1,86 @@
+{
+  "name": "Starlark",
+  "scopeName": "source.starlark",
+  "fileTypes": ["star"],
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.starlark",
+      "match": "#[^\n]*"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "match": "\\b(def)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.starlark" },
+        "2": { "name": "entity.name.function.starlark" }
+      }
+    },
+    {
+      "name": "keyword.control.starlark",
+      "match": "\\b(?:break|continue|elif|else|for|if|lambda|load|pass|return)\\b"
+    },
+    {
+      "name": "keyword.operator.starlark",
+      "match": "\\b(?:and|in|not|or)\\b|[-+*/%&|^~<>=!]+"
+    },
+    {
+      "name": "constant.language.starlark",
+      "match": "\\b(?:True|False|None)\\b"
+    },
+    {
+      "name": "support.function.axtext.starlark",
+      "match": "(?<![.\\w])(?:args|carets|clear_diagnostic_marks|clear_highlights|cursor|diagnostic|file_name|locale|parse_number|print|range_text|replace_range|replace_ranges|replace_selection|replace_text|run|selection|selections|set_highlights|syntax|text|translate)(?=[ \\t]*\\()"
+    },
+    {
+      "name": "support.function.builtin.starlark",
+      "match": "(?<![.\\w])(?:all|any|bool|dict|enumerate|fail|float|int|len|list|max|min|range|repr|reversed|sorted|str|tuple|type|zip)(?=[ \\t]*\\()"
+    },
+    {
+      "name": "constant.numeric.starlark",
+      "match": "(?<![\\w.])(?:0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(?!\\w)"
+    },
+    {
+      "name": "punctuation.separator.starlark",
+      "match": "[()\\[\\]{},:;.]"
+    }
+  ],
+  "repository": {
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.raw.starlark",
+          "begin": "\\br(\"\"\"|''')",
+          "end": "\\1",
+          "patterns": [{ "include": "#raw-escape" }]
+        },
+        {
+          "name": "string.quoted.triple.starlark",
+          "begin": "(\"\"\"|''')",
+          "end": "\\1",
+          "patterns": [{ "include": "#escape" }]
+        },
+        {
+          "name": "string.quoted.raw.starlark",
+          "begin": "\\br(\"|')",
+          "end": "\\1|(?=\\n)",
+          "patterns": [{ "include": "#raw-escape" }]
+        },
+        {
+          "name": "string.quoted.starlark",
+          "begin": "(\"|')",
+          "end": "\\1|(?=\\n)",
+          "patterns": [{ "include": "#escape" }]
+        }
+      ]
+    },
+    "escape": {
+      "name": "constant.character.escape.starlark",
+      "match": "\\\\(?:[^\n]|\\n)"
+    },
+    "raw-escape": {
+      "match": "\\\\(?:[^\n]|\\n)"
+    }
+  }
+}

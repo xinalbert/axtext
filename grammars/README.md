@@ -7,9 +7,17 @@ override detection or switch to **Plain Text**.
 
 The bundled grammars cover C, C++, C#, Clojure, Dart, F#, Go, Groovy, Java,
 JavaScript, Julia, Lua, Objective-C, Objective-C++, Perl, PHP, Python, R,
-Raku, Ruby, Rust, SQL, Swift, TypeScript, PowerShell, Shell and Windows Batch.
+Raku, Ruby, Rust, SQL, Starlark (`.star`), Swift, TypeScript, PowerShell,
+Shell and Windows Batch.
 They also cover CSS, Less, SCSS, HTML, XML, JSON, YAML, TOML, Markdown,
 TeX, LaTeX, BibTeX, Dockerfiles, Makefiles, dotenv, diffs and Git files.
+
+The simulation grammars cover PDB (`.pdb`, `.ent`), GROMACS MDP (`.mdp`),
+GROMACS topology (`.itp`, `.top`), AMBER topology (`.prmtop`, `.parm7`),
+AMBER ASCII coordinates (`.inpcrd`, `.rst7`, `.restrt`), LEaP (`.leap`, `.leapin`,
+`leap.in`, `tleap.in`, and `leaprc*`), and Packmol (`.packmol` and filenames
+such as `packmol.inp` and `packmol_example.inp`). Use **Set Syntax…** to select
+**AMBER LEaP** or **Packmol** for generically named `.in` and `.inp` files.
 
 ## Add a grammar
 

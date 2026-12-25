@@ -1,0 +1,33 @@
+{
+  "name": "GROMACS MDP",
+  "scopeName": "source.gromacs-mdp",
+  "patterns": [
+    {
+      "name": "comment.line.semicolon.mdp",
+      "match": ";.*$"
+    },
+    {
+      "match": "^\\s*([A-Za-z0-9_-]+)\\s*(=)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.parameter.mdp"
+        },
+        "2": {
+          "name": "keyword.operator.assignment.mdp"
+        }
+      }
+    },
+    {
+      "name": "constant.language.mdp",
+      "match": "(?i)\\b(?:yes|no|none|true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.mdp",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?(?![\\w.])"
+    },
+    {
+      "name": "support.constant.mdp",
+      "match": "(?i)\\b(?:md|md-vv|steep|cg|verlet|pme|cut-off|enerpres|lincs|shake|xyz|v-rescale|nose-hoover|c-rescale|parrinello-rahman)\\b"
+    }
+  ]
+}

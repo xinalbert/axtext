@@ -1,0 +1,14 @@
+{
+  "name": "AMBER ASCII Coordinates",
+  "scopeName": "text.amber-coordinates",
+  "patterns": [
+    {
+      "name": "entity.name.title.amber",
+      "match": "\\A[^\\n]+"
+    },
+    {
+      "name": "constant.numeric.amber",
+      "match": "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?"
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "contributes": {
+    "languages": [
+      {
+        "id": "pdb",
+        "extensions": [
+          ".pdb",
+          ".ent"
+        ]
+      },
+      {
+        "id": "gromacs-mdp",
+        "extensions": [
+          ".mdp"
+        ]
+      },
+      {
+        "id": "packmol",
+        "extensions": [
+          ".packmol"
+        ],
+        "filenamePatterns": [
+          "packmol*.inp",
+          "packmol*.in",
+          "*_packmol.inp"
+        ]
+      },
+      {
+        "id": "gromacs-topology",
+        "extensions": [
+          ".itp",
+          ".top"
+        ]
+      },
+      {
+        "id": "amber-leap",
+        "extensions": [
+          ".leap",
+          ".leapin"
+        ],
+        "filenames": [
+          "leap.in",
+          "tleap.in",
+          "leap.inp",
+          "tleap.inp"
+        ],
+        "filenamePatterns": [
+          "leap_*.in",
+          "tleap_*.in",
+          "*_leap.in",
+          "*_tleap.in",
+          "leaprc*"
+        ]
+      },
+      {
+        "id": "amber-coordinates",
+        "extensions": [
+          ".inpcrd",
+          ".rst7",
+          ".restrt"
+        ]
+      },
+      {
+        "id": "amber-topology",
+        "extensions": [
+          ".prmtop",
+          ".parm7"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "pdb",
+        "scopeName": "text.pdb",
+        "path": "./syntaxes/pdb.tmLanguage.json"
+      },
+      {
+        "language": "gromacs-mdp",
+        "scopeName": "source.gromacs-mdp",
+        "path": "./syntaxes/gromacs-mdp.tmLanguage.json"
+      },
+      {
+        "language": "packmol",
+        "scopeName": "source.packmol",
+        "path": "./syntaxes/packmol.tmLanguage.json"
+      },
+      {
+        "language": "gromacs-topology",
+        "scopeName": "source.gromacs-topology",
+        "path": "./syntaxes/gromacs-topology.tmLanguage.json"
+      },
+      {
+        "language": "amber-leap",
+        "scopeName": "source.amber-leap",
+        "path": "./syntaxes/amber-leap.tmLanguage.json"
+      },
+      {
+        "language": "amber-coordinates",
+        "scopeName": "text.amber-coordinates",
+        "path": "./syntaxes/amber-coordinates.tmLanguage.json"
+      },
+      {
+        "language": "amber-topology",
+        "scopeName": "text.amber-topology",
+        "path": "./syntaxes/amber-topology.tmLanguage.json"
+      }
+    ]
+  }
+}

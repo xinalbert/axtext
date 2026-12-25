@@ -1,0 +1,30 @@
+{
+  "name": "GROMACS Topology",
+  "scopeName": "source.gromacs-topology",
+  "patterns": [
+    {
+      "name": "comment.line.semicolon.gromacs",
+      "match": ";.*$"
+    },
+    {
+      "name": "string.quoted.double.gromacs",
+      "match": "\"[^\"\\n]*\""
+    },
+    {
+      "name": "string.quoted.other.gromacs",
+      "match": "(?<=\\s)<[^>\\n]+>"
+    },
+    {
+      "name": "keyword.control.preprocessor.gromacs",
+      "match": "^\\s*#\\s*(?:include|define|undef|ifdef|ifndef|else|endif)\\b"
+    },
+    {
+      "name": "entity.name.section.gromacs",
+      "match": "^\\s*\\[\\s*[A-Za-z0-9_]+\\s*\\]"
+    },
+    {
+      "name": "constant.numeric.gromacs",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "name": "PDB",
+  "scopeName": "text.pdb",
+  "patterns": [
+    {
+      "name": "comment.line.pdb",
+      "match": "^REMARK\\b.*"
+    },
+    {
+      "match": "^(ATOM  |HETATM)(.{5}) (.{4}).(.{3}) (.{1})(.{4}).   (.{8})(.{8})(.{8})(.{6})?(.{6})?(?:.{10}(.{2}))?",
+      "captures": {
+        "1": {
+          "name": "keyword.record.pdb"
+        },
+        "2": {
+          "name": "constant.numeric.serial.pdb"
+        },
+        "3": {
+          "name": "entity.name.atom.pdb"
+        },
+        "4": {
+          "name": "support.type.residue.pdb"
+        },
+        "5": {
+          "name": "variable.other.chain.pdb"
+        },
+        "6": {
+          "name": "constant.numeric.residue.pdb"
+        },
+        "7": {
+          "name": "constant.numeric.coordinate.pdb"
+        },
+        "8": {
+          "name": "constant.numeric.coordinate.pdb"
+        },
+        "9": {
+          "name": "constant.numeric.coordinate.pdb"
+        },
+        "10": {
+          "name": "constant.numeric.occupancy.pdb"
+        },
+        "11": {
+          "name": "constant.numeric.temperature.pdb"
+        },
+        "12": {
+          "name": "support.type.element.pdb"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.pdb",
+      "match": "^(?:MODEL|ENDMDL|TER|END|CONECT|CRYST1|ANISOU|ATOM|HETATM)\\b"
+    },
+    {
+      "name": "keyword.other.pdb",
+      "match": "^(?:HEADER|TITLE|COMPND|SOURCE|KEYWDS|EXPDTA|AUTHOR|DBREF|SEQRES|HELIX|SHEET|MASTER)\\b"
+    }
+  ]
+}

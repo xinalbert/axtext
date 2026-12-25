@@ -32,6 +32,10 @@ description: Change or verify axtext visual behavior, including editor and panel
   page and latest-output jumps. Wheel and trackpad scrolling keep egui's own
   behavior. The console scroll component test checks that arrivals preserve the
   viewing position while reading earlier output.
+- For a bundled standalone TextMate grammar, use `fileTypes` to associate
+  extensions. For multiline rules, carry the tokenization state across lines
+  in `src/grammars.rs` tests so the closing delimiter and the following line
+  are both checked.
 - Use `add_input` in `src/view/settings.rs` for settings fields. A numeric
   `DragValue` switches from a button to a text field while editing, so the
   scoped style supplies both widget border strokes and the text focus stroke.

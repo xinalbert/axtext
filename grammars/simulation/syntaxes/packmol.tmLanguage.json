@@ -1,0 +1,38 @@
+{
+  "name": "Packmol",
+  "scopeName": "source.packmol",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.packmol",
+      "match": "#.*$"
+    },
+    {
+      "name": "string.quoted.double.packmol",
+      "match": "\"[^\"]*\""
+    },
+    {
+      "match": "(?i)^\\s*(end(?:\\s+(?:structure|atoms))?|structure|atoms)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.packmol"
+        }
+      }
+    },
+    {
+      "match": "(?i)^\\s*(tolerance|filetype|output|seed|number|resnumbers|chain|segid|pbc|nloop|nloop0|maxit|movebadrandom|check|inside|outside|above|over|below|fixed|radius|short_radius)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.other.directive.packmol"
+        }
+      }
+    },
+    {
+      "name": "support.type.packmol",
+      "match": "(?i)\\b(?:box|cube|sphere|ellipsoid|cylinder|plane|xygauss|pdb|xyz|tinker)\\b(?![./])"
+    },
+    {
+      "name": "constant.numeric.packmol",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    }
+  ]
+}
