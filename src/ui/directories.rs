@@ -104,6 +104,7 @@ impl App {
                     if is_dir {
                         out.push(Item {
                             label: format!("{name}/"),
+                            title: None,
                             detail,
                             cmd: Cmd::OpenFolder(Some(p.clone())),
                         });
@@ -113,6 +114,7 @@ impl App {
                     } else {
                         out.push(Item {
                             label: name.into_owned(),
+                            title: None,
                             detail,
                             cmd: Cmd::OpenPath(p.to_string_lossy().to_string()),
                         });
@@ -136,6 +138,7 @@ impl App {
             let abs = p.to_string_lossy().to_string();
             out.push(Item {
                 label: name,
+                title: None,
                 detail: self
                     .locale
                     .with("item-recent", [("path", abs.as_str().into())])

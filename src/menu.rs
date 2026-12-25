@@ -3,7 +3,6 @@
 use crate::buffer::LineTool;
 use crate::cmd::Cmd::{self, *};
 use crate::ui::{file_actions::FileAction as BrowserAction, App};
-use std::borrow::Cow;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
@@ -12,10 +11,9 @@ pub(crate) enum Entry {
     Command(Cmd),
     Separator,
     Submenu(&'static str, &'static [Cmd]),
-    PluginCommands,
 }
 
-use Entry::{Command, PluginCommands, Separator, Submenu};
+use Entry::{Command, Separator, Submenu};
 
 pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
     (
@@ -115,7 +113,12 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
     ),
     (
         "menu-plugins",
-        &[Command(OpenPluginsFolder), Command(ReloadPlugins), Separator, PluginCommands],
+        &[
+            Command(PluginPalette),
+            Separator,
+            Command(OpenPluginsFolder),
+            Command(ReloadPlugins),
+        ],
     ),
     (
         "menu-window",
@@ -140,7 +143,7 @@ pub(crate) fn commands(entries: &[Entry]) -> impl Iterator<Item = &Cmd> {
     entries.iter().flat_map(|entry| match entry {
         Command(cmd) => std::slice::from_ref(cmd),
         Submenu(_, commands) => commands,
-        Separator | PluginCommands => &[],
+        Separator => &[],
     })
 }
 
@@ -167,10 +170,6 @@ pub(crate) fn check_label(cmd: &Cmd) -> Option<&'static str> {
 
 pub(crate) fn label(cmd: &Cmd) -> &'static str {
     check_label(cmd).unwrap_or_else(|| cmd.describe().0)
-}
-
-pub(crate) fn plugin_label<'a>(app: &App, id: &'a str) -> Cow<'a, str> {
-    app.console.plugins.menu_label(id, app.locale)
 }
 
 pub(crate) fn is_checked(app: &App, cmd: &Cmd) -> bool {

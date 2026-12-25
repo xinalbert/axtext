@@ -71,6 +71,7 @@ pub enum Cmd {
     NextResult,
     GotoOverlay,
     CommandPalette,
+    PluginPalette,
     GotoLine,
     ToggleSideBar,
     ShowGit,
@@ -235,8 +236,9 @@ impl Cmd {
             ToggleRegex => ("cmd-toggle-regex", ""),
             HidePanel => ("cmd-hide-panel", "Esc"),
             NextResult => ("cmd-next-result", "F4"),
-            GotoOverlay => ("cmd-goto-overlay", "⌘P"),
+            GotoOverlay => ("cmd-goto-overlay", "⌘T"),
             CommandPalette => ("cmd-command-palette", "⇧⌘P"),
+            PluginPalette => ("plugins-search", "⌘P"),
             GotoLine => ("cmd-goto-line", "⌃G"),
             ToggleSideBar => ("cmd-toggle-side-bar", "⌘K ⌘B"),
             ShowGit => ("cmd-show-git", "⌃⇧G"),
@@ -315,7 +317,7 @@ impl Cmd {
             | FileFormat | Reload | ToggleReadOnly => "menu-file",
             Undo | Redo | Cut | Copy | RequestPaste | RemoveBidiControls | Paste(_) | SelectAll | FileAction(_) => "menu-edit",
             LineTool(_) | EditLineRange { .. } | ReplaceSpans { .. } => "menu-text",
-            RunPlugin(_) | ReloadPlugins | OpenPluginsFolder => "menu-plugins",
+            PluginPalette | RunPlugin(_) | ReloadPlugins | OpenPluginsFolder => "menu-plugins",
             SplitSelectionIntoLines
             | AddNextOccurrence
             | SkipOccurrence
@@ -452,6 +454,7 @@ pub enum PanelKind {
 pub enum OverlayMode {
     Files,
     Commands,
+    Plugins,
     ExternalCommands,
     Syntax,
     Language,
@@ -466,6 +469,7 @@ pub struct Overlay {
 
 pub struct Item {
     pub label: String,
+    pub title: Option<String>,
     pub detail: String,
     pub cmd: Cmd,
 }
@@ -506,7 +510,12 @@ impl OverlayCandidates {
             } else {
                 let mut scored = Vec::new();
                 for (id, item) in self.items.iter().enumerate() {
-                    let label = fuzzy_score(query, &item.label).map(|score| score + 40);
+                    let label = if let Some(title) = &item.title {
+                        fuzzy_score(query, &format!("{}  ·  {title}", item.label))
+                    } else {
+                        fuzzy_score(query, &item.label)
+                    }
+                    .map(|score| score + 40);
                     let detail = fuzzy_score(query, &item.detail).map(|score| score / 2);
                     if let Some(score) = label.into_iter().chain(detail).max() {
                         scored.push((id, score));
@@ -528,6 +537,7 @@ impl OverlayCandidates {
                 PaletteItem {
                     id,
                     label: &item.label,
+                    title: item.title.as_deref(),
                     detail: &item.detail,
                 }
             })

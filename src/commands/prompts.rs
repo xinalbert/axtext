@@ -70,6 +70,7 @@ pub(crate) fn command_list() -> Vec<Cmd> {
         HidePanel,
         GotoOverlay,
         CommandPalette,
+        PluginPalette,
         GotoLine,
         ToggleSideBar,
         ShowGit,
@@ -168,6 +169,7 @@ impl App {
         let all = match mode {
             OverlayMode::Files => self.file_items(),
             OverlayMode::Commands => self.command_items(ctx.os()),
+            OverlayMode::Plugins => self.plugin_items(),
             OverlayMode::ExternalCommands => {
                 let items = self.external_command_items(ctx.os());
                 if items.is_empty() {
@@ -182,6 +184,7 @@ impl App {
                     .choices()
                     .map(|(scope, name)| Item {
                         label: name.to_owned(),
+                        title: None,
                         detail: scope.to_owned(),
                         cmd: Cmd::SetSyntax(Selection::Grammar(scope.to_owned())),
                     })
@@ -189,11 +192,13 @@ impl App {
                 choices.sort_by(|left, right| left.label.cmp(&right.label));
                 let automatic = Item {
                     label: self.locale.text("syntax-automatic").into_owned(),
+                    title: None,
                     detail: String::new(),
                     cmd: Cmd::SetSyntax(Selection::Auto),
                 };
                 let plain = Item {
                     label: self.locale.text("syntax-plain").into_owned(),
+                    title: None,
                     detail: String::new(),
                     cmd: Cmd::SetSyntax(Selection::Plain),
                 };
@@ -201,6 +206,7 @@ impl App {
             }
             OverlayMode::Whitespace => crate::prefs::WhitespaceMode::ALL.into_iter().map(|mode| Item {
                 label: self.locale.text(mode.message()).into_owned(),
+                title: None,
                 detail: if self.settings.draw_white_space == mode { self.locale.text("language-current").into_owned() } else { String::new() },
                 cmd: Cmd::SetWhitespace(mode),
             }).collect(),
@@ -208,6 +214,7 @@ impl App {
                 .iter()
                 .map(|&language| Item {
                     label: self.locale.text(language.label()).into_owned(),
+                    title: None,
                     detail: if self.settings.interface_language == language {
                         self.locale.text("language-current").into_owned()
                     } else {
@@ -293,6 +300,7 @@ impl App {
                     } else {
                         format!("{label}  ·  {group}")
                     },
+                    title: None,
                     detail: self.settings.key_bindings.hint(c, os).unwrap_or_else(|| key.to_string()),
                     cmd: c.clone(),
                 }

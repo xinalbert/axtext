@@ -1,7 +1,8 @@
+use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Area, Button, Color32, Context, Event, EventFilter, FocusDirection, FontId, Frame, Id, IdSalt,
-    InnerResponse, Key, Margin, Order, Pos2, RichText, ScrollArea, Stroke, TextEdit, TextStyle,
-    Vec2,
+    Align2, Area, AtomExt, Button, Color32, Context, Direction, Event, EventFilter, FocusDirection,
+    FontId, Frame, Id, IdSalt, InnerResponse, Key, Margin, Order, Pos2, RichText, ScrollArea,
+    Sense, Stroke, TextEdit, TextStyle, TextWrapMode, Vec2, WidgetAtom, WidgetText,
 };
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -10,8 +11,12 @@ use std::hash::Hash;
 pub struct PaletteItem<'a, T> {
     pub id: T,
     pub label: &'a str,
+    pub title: Option<&'a str>,
     pub detail: &'a str,
 }
+
+const STACKED_LINE_GAP: f32 = 2.0;
+const STACKED_ROW_PADDING: Margin = Margin::symmetric(10, 5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandPaletteEvent<T> {
@@ -121,25 +126,19 @@ impl CommandPaletteStyle {
         }
     }
 
+    fn title_font(&self) -> FontId {
+        FontId::new(self.font.size, self.detail_font.family.clone())
+    }
+
     fn show_result<T: Copy + Hash + Debug>(
         &self,
         ui: &mut egui::Ui,
         item: &PaletteItem<'_, T>,
         selected: bool,
         height: f32,
+        stacked_detail: bool,
     ) -> egui::Response {
         ui.push_id(item.id, |ui| {
-            let color = if selected { self.text } else { self.muted_text };
-            let label = RichText::new(item.label)
-                .font(self.font.clone())
-                .color(color);
-            let detail = RichText::new(item.detail)
-                .font(self.detail_font.clone())
-                .color(color);
-            let button = Button::new(label)
-                .right_text(detail)
-                .truncate()
-                .stroke(Stroke::NONE);
             let size = Vec2::new(ui.available_width(), height);
             let rect = egui::Rect::from_min_size(ui.cursor().min, size);
             let fill = if selected {
@@ -149,7 +148,85 @@ impl CommandPaletteStyle {
             } else {
                 Color32::TRANSPARENT
             };
-            ui.add_sized(size, button.fill(fill).selected(selected))
+            if stacked_detail {
+                let width = (size.x - STACKED_ROW_PADDING.sum().x).max(0.0);
+                let mut heading =
+                    LayoutJob::simple(item.label.to_owned(), self.font.clone(), self.text, width);
+                if let Some(title) = item.title {
+                    let format = TextFormat::simple(self.title_font(), self.text);
+                    heading.append("  ·  ", 0.0, format.clone());
+                    heading.append(title, 0.0, format);
+                }
+                heading.wrap.max_rows = 1;
+                let heading = ui.fonts_mut(|fonts| fonts.layout_job(heading));
+                let detail = WidgetText::from(
+                    RichText::new(item.detail)
+                        .font(self.detail_font.clone())
+                        .color(if selected { self.text } else { self.muted_text }),
+                )
+                .into_galley(
+                    ui,
+                    Some(TextWrapMode::Truncate),
+                    width,
+                    TextStyle::Body,
+                );
+                let heading_elided = heading.elided;
+                let detail_elided = detail.elided;
+                let frame = Frame::new()
+                    .inner_margin(STACKED_ROW_PADDING)
+                    .corner_radius(5)
+                    .fill(fill);
+                let response = ui.add(
+                    WidgetAtom::new((
+                        heading.clone().atom_align(Align2::LEFT_CENTER),
+                        detail.atom_align(Align2::LEFT_CENTER),
+                    ))
+                    .direction(Direction::TopDown)
+                    .align2(Align2::LEFT_CENTER)
+                    .gap(STACKED_LINE_GAP)
+                    .min_size(size)
+                    .frame(frame)
+                    .sense(Sense::click()),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::accesskit::Role::Button,
+                        ui.is_enabled(),
+                        selected,
+                        heading.text(),
+                    )
+                });
+                if selected {
+                    let rect = response.rect;
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(rect.left() + 2.0, rect.top() + 6.0),
+                            Pos2::new(rect.left() + 2.0, rect.bottom() - 6.0),
+                        ],
+                        Stroke::new(2.0, self.accent),
+                    );
+                }
+                if heading_elided {
+                    response.on_hover_text(format!("{}\n{}", heading.text(), item.detail))
+                } else if detail_elided {
+                    response.on_hover_text(item.detail)
+                } else {
+                    response
+                }
+            } else {
+                let color = if selected { self.text } else { self.muted_text };
+                let label = RichText::new(item.label)
+                    .font(self.font.clone())
+                    .color(color);
+                let detail = RichText::new(item.detail)
+                    .font(self.detail_font.clone())
+                    .color(color);
+                let button = Button::new(label).right_text(detail).truncate();
+                ui.add_sized(
+                    size,
+                    button.stroke(Stroke::NONE).fill(fill).selected(selected),
+                )
+            }
         })
         .inner
     }
@@ -159,6 +236,9 @@ impl CommandPaletteStyle {
 pub struct CommandPalette<'a> {
     id: Id,
     prompt: &'a str,
+    hint: &'a str,
+    empty: &'a str,
+    stacked_detail: bool,
     width: f32,
     top_offset: f32,
     visible_rows: usize,
@@ -171,6 +251,9 @@ impl<'a> CommandPalette<'a> {
         Self {
             id,
             prompt: "Search",
+            hint: "",
+            empty: "",
+            stacked_detail: false,
             width: 560.0,
             top_offset: 32.0,
             visible_rows: 12,
@@ -185,6 +268,21 @@ impl<'a> CommandPalette<'a> {
 
     pub fn prompt(mut self, prompt: &'a str) -> Self {
         self.prompt = prompt;
+        self
+    }
+
+    pub fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    pub fn empty_message(mut self, empty: &'a str) -> Self {
+        self.empty = empty;
+        self
+    }
+
+    pub fn stacked_detail(mut self, stacked: bool) -> Self {
+        self.stacked_detail = stacked;
         self
     }
 
@@ -234,8 +332,6 @@ impl<'a> CommandPalette<'a> {
                 .top_offset
                 .clamp(0.0, (screen.height() - 100.0).max(0.0));
         let pos = Pos2::new(screen.center().x - width / 2.0, top);
-        let row_height = 22.0;
-
         Area::new(self.id)
             .order(Order::Foreground)
             .fixed_pos(pos)
@@ -245,6 +341,15 @@ impl<'a> CommandPalette<'a> {
                 frame
                     .show(ui, |ui| {
                         ui.set_width((width - frame.total_margin().sum().x).max(0.0));
+                        let input_font = if self.stacked_detail {
+                            let spacing = ui.spacing_mut();
+                            spacing.item_spacing.y = 3.0;
+                            spacing.scroll.floating = false;
+                            spacing.scroll.bar_width = 5.0;
+                            style.title_font()
+                        } else {
+                            style.font.clone()
+                        };
                         if state.focus_requested {
                             ctx.memory_mut(|memory| {
                                 if !memory.has_focus(input_id) {
@@ -266,15 +371,18 @@ impl<'a> CommandPalette<'a> {
                         };
                         let query = ui
                             .horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(self.prompt)
-                                        .font(style.font.clone())
-                                        .color(style.accent),
-                                );
+                                if !self.prompt.is_empty() {
+                                    ui.label(
+                                        RichText::new(self.prompt)
+                                            .font(style.font.clone())
+                                            .color(style.accent),
+                                    );
+                                }
                                 ui.add(
                                     TextEdit::singleline(&mut state.query)
                                         .id(input_id)
-                                        .font(style.font.clone())
+                                        .font(input_font)
+                                        .hint_text(self.hint.to_owned())
                                         .desired_width(ui.available_width().max(0.0))
                                         .return_key(None)
                                         .event_filter(EventFilter {
@@ -291,6 +399,17 @@ impl<'a> CommandPalette<'a> {
                         }
 
                         let items = results(&state.query);
+                        let row_height = if self.stacked_detail {
+                            let text_height = ui.fonts_mut(|fonts| {
+                                fonts
+                                    .row_height(&style.font)
+                                    .max(fonts.row_height(&style.title_font()))
+                                    + fonts.row_height(&style.detail_font)
+                            });
+                            (text_height + STACKED_ROW_PADDING.sum().y + STACKED_LINE_GAP).ceil()
+                        } else {
+                            22.0
+                        };
                         let stride = row_height + ui.spacing().item_spacing.y;
                         let available_height =
                             (screen.bottom() - ui.cursor().min.y - 22.0).max(row_height);
@@ -301,6 +420,10 @@ impl<'a> CommandPalette<'a> {
                         let action = state.navigate(keys, &items, page_rows);
 
                         ui.separator();
+                        if items.is_empty() && !self.empty.is_empty() {
+                            ui.label(RichText::new(self.empty).color(style.muted_text));
+                            return action;
+                        }
                         let view_height = page_rows as f32 * stride - ui.spacing().item_spacing.y;
                         let mut list = ScrollArea::vertical()
                             .id_salt(self.id.with("results"))
@@ -322,7 +445,16 @@ impl<'a> CommandPalette<'a> {
                             for index in visible {
                                 let item = &items[index];
                                 let selected = index == state.selected;
-                                if style.show_result(ui, item, selected, row_height).clicked() {
+                                if style
+                                    .show_result(
+                                        ui,
+                                        item,
+                                        selected,
+                                        row_height,
+                                        self.stacked_detail,
+                                    )
+                                    .clicked()
+                                {
                                     clicked = Some(CommandPaletteEvent::Submit(Some(item.id)));
                                 }
                             }

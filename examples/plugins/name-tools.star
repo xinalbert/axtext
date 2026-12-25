@@ -33,17 +33,32 @@ def _replace_name(value, formatted):
         replace_selection(formatted)
 
 def snake_case():
-    """Convert a selected name or phrase on one line to snake_case, such as HTTPServer to http_server."""
+    """Title: Convert to snake_case
+    Convert a selected name or phrase on one line to snake_case, such as HTTPServer to http_server.
+    @locale zh-CN
+    Title: 转为下划线命名
+    将单行选区转为小写下划线命名，例如将 HTTPServer 转为 http_server。
+    """
     value = _selected_name()
     _replace_name(value, "_".join(_words(value)))
 
 def kebab_case():
-    """Convert a selected name or phrase on one line to kebab-case, such as HTTPServer to http-server."""
+    """Title: Convert to kebab-case
+    Convert a selected name or phrase on one line to kebab-case, such as HTTPServer to http-server.
+    @locale zh-CN
+    Title: 转为连字符命名
+    将单行选区转为小写连字符命名，例如将 HTTPServer 转为 http-server。
+    """
     value = _selected_name()
     _replace_name(value, "-".join(_words(value)))
 
 def camel_case():
-    """Convert a selected name or phrase on one line to lower camelCase, such as HTTP Server to httpServer."""
+    """Title: Convert to camelCase
+    Convert a selected name or phrase on one line to lower camelCase, such as HTTP Server to httpServer.
+    @locale zh-CN
+    Title: 转为小驼峰命名
+    将单行选区转为小驼峰命名，例如将 HTTP Server 转为 httpServer。
+    """
     value = _selected_name()
     words = _words(value)
     _replace_name(value, words[0] + "".join([word.capitalize() for word in words[1:]]))

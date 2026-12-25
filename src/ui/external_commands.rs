@@ -29,6 +29,7 @@ impl App {
             .filter(|definition| definition.matches_file(file))
             .map(|definition| Item {
                 label: definition.name.clone(),
+                title: None,
                 detail: definition
                     .binding
                     .filter(|key| self.settings.key_bindings.command_at(*key).is_none())

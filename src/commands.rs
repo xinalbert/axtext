@@ -535,6 +535,7 @@ impl App {
             }
             GotoOverlay => self.open_overlay(OverlayMode::Files, ctx),
             CommandPalette => self.open_overlay(OverlayMode::Commands, ctx),
+            PluginPalette => self.open_overlay(OverlayMode::Plugins, ctx),
             RunExternalCommand => self.open_overlay(OverlayMode::ExternalCommands, ctx),
             LaunchExternalCommand(name) => self.launch_external_command(&name, ctx),
             StopExternalCommand => self.stop_external_command(),

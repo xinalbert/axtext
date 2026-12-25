@@ -7,12 +7,21 @@ def _document_lines():
     return content.split("\n"), ""
 
 def reverse_lines():
-    """Reverse the order of all lines in the document, including blank lines."""
+    """Title: Reverse Lines
+    Reverse the order of all lines in the document, including blank lines.
+    @locale zh-CN
+    Title: 反转行顺序
+    反转全文的行顺序，包括空行。
+    """
     lines, ending = _document_lines()
     replace_text("\n".join(lines[::-1]) + ending)
 
 def uniq_adjacent():
-    """Collapse consecutive matching lines, keeping the first line in each group. Matching is case-sensitive by default.
+    """Title: Remove Consecutive Duplicate Lines
+    Collapse consecutive matching lines, keeping the first line in each group. Matching is case-sensitive by default.
+    @locale zh-CN
+    Title: 去除相邻重复行
+    每组连续重复行保留第一行。默认区分大小写，可用 ignore-case 忽略大小写。
     Usage: [ignore-case]
     Example: ignore-case
     """
@@ -53,7 +62,11 @@ def _natural_key(line):
     return parts
 
 def sort_natural():
-    """Sort all lines by text and number. By default file2 comes before file10.
+    """Title: Natural Line Sort
+    Sort all lines by text and number. By default file2 comes before file10.
+    @locale zh-CN
+    Title: 按自然顺序排序
+    按文本和数字值排列全文。默认升序，例如 file2 排在 file10 前面。
     Usage: [asc|desc]
     Example: asc
     Example: desc

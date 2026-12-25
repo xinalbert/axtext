@@ -53,6 +53,12 @@ macro_rules! register_locales {
         impl Locale {
             const REGISTERED: &'static [(Self, &'static str)] = &[$((Self::$name, $tag),)+];
 
+            pub(crate) fn tag(self) -> &'static str {
+                match self {
+                    $(Self::$name => $tag,)+
+                }
+            }
+
             fn bundle(self) -> &'static Bundle {
                 match self {
                     $(Self::$name => {

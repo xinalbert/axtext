@@ -1,4 +1,6 @@
 def tsv_check():
+    clear_diagnostic_marks()
+    chinese = locale() == "zh-CN"
     expected = 0
     rows = 0
     mismatches = 0
@@ -12,11 +14,13 @@ def tsv_check():
         if columns != expected:
             mismatches += 1
             if mismatches <= 20:
-                print("Line {}: expected {} columns, found {}.".format(index + 1, expected, columns))
+                message = "应有 {} 列，实际有 {} 列。" if chinese else "Expected {} columns, found {}."
+                diagnostic("error", message.format(expected, columns), index + 1)
     if rows:
-        print("Rows: {} | Expected columns: {} | Mismatched rows: {}".format(rows, expected, mismatches))
+        summary = "行数：{} | 预期列数：{} | 列数不符：{}" if chinese else "Rows: {} | Expected columns: {} | Mismatched rows: {}"
+        print(summary.format(rows, expected, mismatches))
     else:
-        print("No TSV rows.")
+        print("没有 TSV 数据行。" if chinese else "No TSV rows.")
 
 def _rows(content):
     body = content[:-1] if content.endswith("\n") else content

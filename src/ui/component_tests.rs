@@ -183,7 +183,7 @@ fn console_button_runs_commands_in_the_active_pane() {
     assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nb\nz");
     assert_eq!(app.tabs[0].buf.line_text(0), "untouched");
     assert_eq!(app.focused_field(&ctx), Some(console_id()));
-    assert!(app.console.output.iter().any(|line| line == "> sort-lines"));
+    assert!(app.console.output_text().any(|line| line == "> sort-lines"));
 
     frame(&mut app, &ctx, vec![Event::Text("draft".into())]);
     frame(&mut app, &ctx, vec![key(Key::ArrowUp, Modifiers::NONE)]);
@@ -234,8 +234,7 @@ fn console_runs_vim_style_commands_without_changing_editor_input() {
     submit(&mut app, ":help sort");
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line.contains(":2,5sort"))
     );
     assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
@@ -300,15 +299,15 @@ fn console_line_commands_share_ranges_help_and_completion() {
         (":%s/old/new/g", ":%s/old/new/g"),
     ] {
         submit(&mut app, &format!(":help {topic}"));
-        assert!(app.console.output.iter().rev().take(3).any(|line| {
+        assert!(app.console.output_text().rev().take(3).any(|line| {
             line.starts_with("Example:") && line.contains(example)
         }));
     }
 
     submit(&mut app, ":2");
     submit(&mut app, ":.,3p");
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "first");
-    assert_eq!(app.console.output.back().unwrap(), "  第二行");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "first");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "  第二行");
     assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
 
     submit(&mut app, ":2,4j");
@@ -324,12 +323,12 @@ fn console_line_commands_share_ranges_help_and_completion() {
     assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
 
     submit(&mut app, ":4,2d");
-    assert!(app.console.output.back().unwrap().contains("ascending range"));
+    assert!(app.console.output_text().next_back().unwrap().contains("ascending range"));
     app.tabs[0].locked = true;
     submit(&mut app, ":%d");
     assert_eq!(app.buf().unwrap().as_text(&app.settings), text);
     submit(&mut app, ":$p");
-    assert_eq!(app.console.output.back().unwrap(), "end");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "end");
 
     app.tabs[0].locked = false;
     app.tabs[0].buf = Buffer::from_text("first\nlast\n", &app.settings);
@@ -375,16 +374,20 @@ fn console_substitution_replaces_matches_inside_the_addressed_lines() {
     assert!(!app.buf().unwrap().dirty);
 
     submit(&mut app, ":%s/[/bad/g");
-    assert!(app.console.output.back().unwrap().contains("Invalid regular expression"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Invalid regular expression"));
     submit(&mut app, ":%s/A/B/c");
-    assert!(app.console.output.back().unwrap().contains("Type :help s"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Type :help s"));
     assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
 }
 
 #[test]
-fn console_highlights_input_and_echo_with_the_active_palette() {
+fn console_highlights_input_and_output_with_the_active_palette() {
     let ctx = Context::default();
-    let mut app = App::new(Settings::default(), &[], None, None);
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
     app.run(Cmd::ToggleConsole, &ctx);
     frame(&mut app, &ctx, vec![]);
     let pal = app.pal;
@@ -416,7 +419,7 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
                         _ => None,
                     })
                     .collect();
-                panic!("missing colored console command {text:?} in {rendered:?}");
+                panic!("missing console text {text:?} in {rendered:?}");
             });
         for &(token, color) in colors {
             let index = egui::text::ByteIndex(start + text.find(token).unwrap());
@@ -440,6 +443,10 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
             ":help :clean",
             &[("help", pal.keyword), ("clean", pal.support)][..],
         ),
+        (
+            "pdb_check",
+            &[("pdb_check", pal.support)][..],
+        ),
     ] {
         frame(&mut app, &ctx, vec![Event::Text(input.into())]);
         assert_eq!(app.console.input, input);
@@ -452,6 +459,59 @@ fn console_highlights_input_and_echo_with_the_active_palette() {
             colors,
         );
     }
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        "Error: No ATOM or HETATM records found",
+        &[("Error:", pal.keyword)],
+    );
+
+    let submit = |app: &mut App, command: &str| {
+        app.console.output.clear();
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    submit(&mut app, "help fasta_filter");
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        "Example: :fasta_filter 100 1000",
+        &[("Example:", pal.text_dim), ("fasta_filter", pal.support), ("100", pal.number)],
+    );
+    app.apply_language(crate::i18n::Language::SimplifiedChinese);
+    submit(&mut app, "help pdb_check");
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        "用法：:pdb_check",
+        &[("用法：", pal.text_dim), ("pdb_check", pal.support)],
+    );
+
+    app.console.output.clear();
+    app.console.input = ":tsv-".to_owned();
+    assert!(!app.console.complete(app.locale));
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        ":tsv-check  :tsv-cut  :tsv-freq  :tsv-sort",
+        &[("tsv-check", pal.support), ("tsv-sort", pal.support)],
+    );
+
+    app.tabs[0].buf = Buffer::from_text("dt = 0.002\nnsteps = many\n", &app.settings);
+    submit(&mut app, "mdp_check");
+    let diagnostic = "错误: 第 2 行: nsteps 需要整数。";
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        diagnostic,
+        &[("错误:", pal.keyword), ("2", pal.support), ("nsteps", pal.panel_fg)],
+    );
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        "MDP | 赋值项：2 | 错误：1 | 警告：0",
+        &[("赋值项", pal.panel_fg), ("2", pal.number), ("1", pal.number), ("0", pal.number)],
+    );
+    app.console.print("help 2026");
+    check(
+        render_frame(&mut app, &ctx, vec![]),
+        "help 2026",
+        &[("help", pal.panel_fg), ("2026", pal.panel_fg)],
+    );
 }
 
 #[test]
@@ -511,13 +571,12 @@ fn console_panel_click_routes_clipboard_to_the_command_input() {
 fn console_copies_selected_output_and_pastes_into_the_command_input() {
     let ctx = Context::default();
     let mut app = App::new(Settings::default(), &[], None, None);
-    let document = "editor text";
-    let transcript = "first row\n第二行";
+    let document = "第二行";
+    let transcript = "> :p\n第二行";
     app.tabs[0].buf = Buffer::from_text(document, &app.settings);
     app.run(Cmd::ToggleConsole, &ctx);
-    app.console
-        .output
-        .extend(transcript.lines().map(str::to_owned));
+    app.console.input = ":p".to_owned();
+    app.submit_console(&ctx);
     frame(&mut app, &ctx, vec![]);
     let output = render_frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(app.editor_has_input(&ctx));
@@ -586,13 +645,85 @@ fn console_copies_selected_output_and_pastes_into_the_command_input() {
     assert_eq!(app.console.input, "help");
     assert_eq!(
         app.console
-            .output
-            .iter()
-            .map(String::as_str)
+            .output_text()
             .collect::<Vec<_>>(),
-        ["first row", "第二行"]
+        ["> :p", "第二行"]
     );
     assert_eq!(app.buf().unwrap().as_text(&app.settings), document);
+}
+
+#[test]
+fn console_wraps_long_commands_and_scrolls_to_the_caret() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    app.tabs[0].buf = Buffer::from_text("foo", &app.settings);
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+
+    let replacement = "中文 ".to_owned() + &"abcdefghijklmnopqrstuvwxyz".repeat(23);
+    let command = format!(":%s/foo/{replacement}/g");
+    let pasted = command.replace("中文 ", "中文\n");
+    frame(&mut app, &ctx, vec![Event::Paste(pasted)]);
+    assert_eq!(app.console.input, command);
+
+    let visible_rows = |output: &egui::FullOutput| {
+        let (text, clip) = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == command => {
+                    Some((text, shape.clip_rect))
+                }
+                _ => None,
+            })
+            .expect("rendered console input");
+        let rows: Vec<_> = text
+            .galley
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let center = text.pos + row.rect().center().to_vec2();
+                clip.contains(center).then_some((index, center))
+            })
+            .collect();
+        (rows, text.galley.rows.len())
+    };
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let (rows, total) = visible_rows(&output);
+    output.drop_without_applying_deltas();
+    assert!(rows.len() > 1 && rows.len() < total);
+    let &(last, pos) = rows.last().unwrap();
+    assert_eq!(last, total - 1);
+
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerMoved(pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 1000.0),
+                source: egui::MouseWheelSource::Trackpad,
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    let output = render_frame(&mut app, &ctx, vec![]);
+    assert_eq!(visible_rows(&output).0[0].0, 0);
+    output.drop_without_applying_deltas();
+
+    frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(app.console.input.is_empty());
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), replacement);
+
+    frame(&mut app, &ctx, vec![key(Key::ArrowUp, Modifiers::NONE)]);
+    assert_eq!(app.console.input, command);
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let (rows, total) = visible_rows(&output);
+    assert_eq!(rows.last().unwrap().0, total - 1);
+    output.drop_without_applying_deltas();
 }
 
 #[test]
@@ -602,9 +733,9 @@ fn console_scrolling_keeps_older_output_in_view_until_returning_to_latest() {
     let document = "editor text\n".repeat(150);
     app.tabs[0].buf = Buffer::from_text(&document, &app.settings);
     app.run(Cmd::ToggleConsole, &ctx);
-    app.console
-        .output
-        .extend((0..180).map(|row| format!("Console row {row}")));
+    for row in 0..180 {
+        app.console.print(format!("Console row {row}"));
+    }
     frame(&mut app, &ctx, vec![]);
 
     let visible_row = |output: &egui::FullOutput| {
@@ -673,7 +804,7 @@ fn console_scrolling_keeps_older_output_in_view_until_returning_to_latest() {
     let (older, _) = visible_row(&output);
     output.drop_without_applying_deltas();
     assert!(older < after_wheel);
-    app.console.output.push_back("Console row 180".to_owned());
+    app.console.print("Console row 180");
 
     let output = render_frame(&mut app, &ctx, vec![]);
     assert_eq!(visible_row(&output).0, older);
@@ -705,7 +836,7 @@ fn console_scrolling_keeps_older_output_in_view_until_returning_to_latest() {
     let output = render_frame(&mut app, &ctx, vec![]);
     assert_eq!(visible_row(&output).0, 180);
     output.drop_without_applying_deltas();
-    app.console.output.push_back("Console row 181".to_owned());
+    app.console.print("Console row 181");
     frame(&mut app, &ctx, vec![]);
     let output = render_frame(&mut app, &ctx, vec![]);
     assert_eq!(visible_row(&output).0, 181);
@@ -730,13 +861,13 @@ fn console_tab_suggests_and_completes_commands_without_running_them() {
     };
     frame(&mut app, &ctx, tap_tab(Modifiers::NONE));
     assert_eq!(app.focused_field(&ctx), Some(console_id()));
-    let candidates = app.console.output.back().unwrap();
+    let candidates = app.console.output_text().next_back().unwrap();
     assert!(candidates.contains(":sort") && candidates.contains("stats"));
     assert!(!candidates.contains("cmd-"));
 
     frame(&mut app, &ctx, type_and_complete(":so"));
     assert_eq!(app.console.input, ":so");
-    let candidates = app.console.output.back().unwrap();
+    let candidates = app.console.output_text().next_back().unwrap();
     assert!(candidates.contains(":sort") && candidates.contains(":sort-lines"));
 
     app.console.input.clear();
@@ -753,15 +884,14 @@ fn console_tab_suggests_and_completes_commands_without_running_them() {
     frame(&mut app, &ctx, type_and_complete("stat"));
     assert_eq!(app.console.input, ":help stats");
     frame(&mut app, &ctx, vec![key(Key::Enter, Modifiers::NONE)]);
-    assert!(app.console.output.back().unwrap().contains("Example"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Example"));
 
     frame(&mut app, &ctx, type_and_complete("not-a-command"));
     assert_eq!(app.console.input, "not-a-command");
     assert!(
         app.console
-            .output
-            .back()
-            .unwrap()
+            .output_text()
+            .next_back().unwrap()
             .starts_with("No matching")
     );
 
@@ -837,7 +967,7 @@ fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
             let start = app.console.output.len();
             app.console.input = format!(":help {topic}");
             app.submit_console(&ctx);
-            let mut output = app.console.output.iter().skip(start + 1);
+            let mut output = app.console.output_text().skip(start + 1);
             let description = output.next().expect("command description");
             assert!(!description.starts_with("console-help-"), "{topic}");
             let usage_line = output.next().unwrap();
@@ -852,7 +982,7 @@ fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
         }
         app.console.input = ":help unknown".to_owned();
         app.submit_console(&ctx);
-        assert!(app.console.output.back().unwrap().starts_with(unknown));
+        assert!(app.console.output_text().next_back().unwrap().starts_with(unknown));
         assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
         assert_eq!(app.buf().unwrap().revision(), revision);
         assert_eq!(app.buf().unwrap().regions(), regions);
@@ -911,54 +1041,46 @@ def upper_all():
     };
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line.contains("invalid.star") && line.contains("cmd-run-external"))
     );
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line.contains("invalid-import.star"))
     );
     let start = app.console.output.len();
     submit(&mut app, ":help");
-    assert!(app.console.output.iter().any(|line| line == "sort-lines"));
+    assert!(app.console.output_text().any(|line| line == "sort-lines"));
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .skip(start)
             .all(|line| !line.contains("cmd-"))
     );
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line == ":<first>,<last>sort")
     );
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line == "tidy")
     );
     assert!(
         app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line == "select_text")
     );
     assert!(
         !app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line == "trim")
     );
     assert!(
         !app.console
-            .output
-            .iter()
+            .output_text()
             .any(|line| line == "launch")
     );
     frame(&mut app, &ctx, vec![]);
@@ -973,7 +1095,7 @@ def upper_all():
     assert_eq!(app.console.input, ":help tidy");
     let start = app.console.output.len();
     submit(&mut app, ":help :plugin.text-tools.tidy");
-    let lines: Vec<_> = app.console.output.iter().skip(start).collect();
+    let lines: Vec<_> = app.console.output_text().skip(start).collect();
     assert_eq!(lines[1], "Tidy the #inventory list.");
     assert!(lines[2].starts_with("Usage") && lines[2].contains(":tidy"));
     assert!(lines[3].starts_with("Example") && lines[3].contains(":tidy"));
@@ -995,14 +1117,14 @@ def upper_all():
     submit(&mut app, "goto-line 2");
     assert_eq!(app.buf().unwrap().head(), Pt::new(1, 0));
     submit(&mut app, "stats");
-    assert!(app.console.output.back().unwrap().contains("2 lines"));
+    assert!(app.console.output_text().next_back().unwrap().contains("2 lines"));
     submit(&mut app, "plugin.text-tools.select_text");
     assert_eq!(app.buf().unwrap().selected_char_count(), 3);
     submit(&mut app, ":help dedup");
-    assert!(app.console.output.iter().rev().take(5).any(|line| {
+    assert!(app.console.output_text().rev().take(5).any(|line| {
         line.contains("first occurrence") && line.contains("original order")
     }));
-    assert_eq!(app.console.output.back().unwrap(), "trim-lines → unique-lines");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "trim-lines → unique-lines");
 
     app.tabs[0].buf = Buffer::from_text("Straße\u{202e}\nCafé", &app.settings);
     submit(&mut app, ":upper_all");
@@ -1015,7 +1137,7 @@ def upper_all():
 }
 
 #[test]
-fn plugins_menu_runs_recipes_with_the_console_closed() {
+fn plugins_menu_lists_management_actions_and_opens_search() {
     let ctx = Context::default();
     let settings = Settings {
         interface_language: crate::i18n::Language::English,
@@ -1026,12 +1148,16 @@ fn plugins_menu_runs_recipes_with_the_console_closed() {
     app.console.input = ":help ".to_owned();
     let click = |app: &mut App, label: &str| {
         let output = render_frame(app, &ctx, vec![]);
-        let position = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == label => {
-                Some(text.visual_bounding_rect().center())
-            }
-            _ => None,
-        }).unwrap_or_else(|| panic!("missing menu label {label}"));
+        let position = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing menu label {label}"));
         output.drop_without_applying_deltas();
         frame(app, &ctx, vec![Event::PointerMoved(position)]);
         for pressed in [true, false] {
@@ -1045,11 +1171,38 @@ fn plugins_menu_runs_recipes_with_the_console_closed() {
     };
 
     click(&mut app, "Plugins");
-    click(&mut app, "Clean, Sort, and Deduplicate Lines");
+    let output = render_frame(&mut app, &ctx, vec![]);
+    let labels = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"Search Plugins…"));
+    assert!(labels.contains(&"Open Plugins Folder"));
+    assert!(labels.contains(&"Reload Plugins"));
+    assert!(!labels.contains(&"Clean, Sort, and Deduplicate Lines"));
+    output.drop_without_applying_deltas();
+
+    click(&mut app, "Search Plugins…");
+    assert_eq!(
+        app.overlay.as_ref().unwrap().mode,
+        crate::cmd::OverlayMode::Plugins
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            Event::Text("sort-unique".into()),
+            key(Key::Enter, Modifiers::NONE),
+        ],
+    );
     assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nz");
     assert!(!app.console.open);
     assert_eq!(app.console.input, ":help ");
-    assert!(app.console.output.iter().any(|line| line == "> :sort-unique"));
+    assert!(app.console.output_text().any(|line| line == "> :sort-unique"));
 }
 
 #[test]
@@ -1102,7 +1255,7 @@ def too_long():
         app.submit_console(&ctx);
         assert_eq!(app.buf().unwrap().revision(), revision);
         assert_eq!(app.buf().unwrap().plugin_text(), original);
-        assert!(app.console.output.back().unwrap().contains(&command[1..]));
+        assert!(app.console.output_text().next_back().unwrap().contains(&command[1..]));
     }
 
     app.tabs[0].locked = true;
@@ -1135,6 +1288,227 @@ def too_long():
     app.console.input = ":u".to_owned();
     app.submit_console(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "first\nlast\n");
+}
+
+#[test]
+fn starlark_plugin_edits_unicode_ranges_and_reads_document_context() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::SimplifiedChinese,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.grammars = Arc::new(crate::grammars::Catalog::load([PathBuf::from(env!(
+        "CARGO_MANIFEST_DIR"
+    ))
+    .join("grammars")]));
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(
+        plugins.join("ranges.star"),
+        r#"
+def edit_ranges():
+    if cursor() != (3, 1) or carets() != [(1, 2), (2, 5), (3, 1)]:
+        fail("unexpected carets", cursor(), carets())
+    edits = [(start, end, range_text(start, end).upper()) for start, end in selections()]
+    replace_ranges(edits)
+    replace_range((3, 1), (3, 1), "✓")
+    replace_range((1, 1), (1, 2), "")
+    print("{} | {} | {}".format(file_name(), syntax(), locale()))
+
+def overlaps():
+    replace_range((1, 1), (1, 1), "partial")
+    replace_ranges([((1, 1), (1, 3), "a"), ((1, 2), (1, 4), "b")])
+
+def invalid_range():
+    replace_range((99, 1), (99, 1), "a")
+
+def document_context():
+    if file_name() != None or syntax() != None:
+        fail("untitled plain document must have no file name or scope")
+    print(locale())
+
+def report_edit():
+    diagnostic("info", "summary", line = None, column = None)
+    diagnostic("info", "before", 1, 2, end_column = 3)
+    replace_range((1, 1), (1, 1), "!")
+    diagnostic("info", "after", 1, 3, end_column = 4)
+
+def bad_diagnostic():
+    clear_diagnostic_marks()
+    diagnostic("error", "invalid", 1, 3, end_column = 2)
+
+def clear_marks():
+    clear_diagnostic_marks()
+"#,
+    )
+    .unwrap();
+    let original = "中aß\r\ncafé\r\nlast";
+    let regions = vec![
+        Region::sel(Pt::new(0, 3), Pt::new(0, 1)),
+        Region::sel(Pt::new(1, 0), Pt::new(1, 4)),
+        Region::caret(Pt::new(2, 0)),
+    ];
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    app.tabs[0].buf.path = Some(directory.path().join("测试.star"));
+    app.tabs[0].syntax = crate::grammars::Selection::Grammar("source.starlark".into());
+    app.tabs[0].buf.set_regions(regions.clone());
+    app.run(Cmd::ToggleConsole, &ctx);
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    let revision = app.buf().unwrap().revision();
+    for (command, error) in [
+        ("overlaps", "must not overlap"),
+        ("invalid_range", "outside the document"),
+    ] {
+        submit(&mut app, command);
+        assert!(app
+            .console
+            .output_text()
+            .next_back()
+            .unwrap()
+            .contains(error));
+        assert_eq!(app.buf().unwrap().revision(), revision);
+        assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    }
+    app.tabs[0].locked = true;
+    submit(&mut app, "edit_ranges");
+    assert_eq!(app.buf().unwrap().revision(), revision);
+    app.tabs[0].locked = false;
+    submit(&mut app, "edit_ranges");
+    assert_eq!(
+        app.console.output_text().next_back().unwrap(),
+        "测试.star | source.starlark | zh-CN"
+    );
+    assert_eq!(app.buf().unwrap().revision(), revision + 1);
+    assert_eq!(
+        app.buf().unwrap().as_text(&app.settings),
+        "ASS\r\nCAFÉ\r\n✓last"
+    );
+    submit(&mut app, "undo");
+    assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
+    assert_eq!(app.buf().unwrap().regions(), regions);
+    app.tabs[0].buf.path = None;
+    app.tabs[0].syntax = crate::grammars::Selection::Plain;
+    submit(&mut app, "document_context");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "zh-CN");
+
+    submit(&mut app, "report_edit");
+    let mut output = app.console.output.iter().rev();
+    assert_eq!(
+        output.next().unwrap().text,
+        "要清除当前标签页的编辑器标记，请运行 clear-marks"
+    );
+    let after = output.next().unwrap();
+    let before = output.next().unwrap();
+    let summary = output.next().unwrap();
+    assert_eq!(after.text, "提示: 第 1 行，第 3 列: after");
+    assert_eq!(summary.text, "提示: summary");
+    assert!(matches!(
+        summary.style,
+        console::OutputStyle::Diagnostic { target: None, .. }
+    ));
+    assert!(matches!(
+        before.style,
+        console::OutputStyle::Diagnostic { target: None, .. }
+    ));
+    let console::OutputStyle::Diagnostic {
+        target: Some(target),
+        ..
+    } = after.style
+    else {
+        panic!("final revision has no diagnostic link");
+    };
+    app.show_console_diagnostic(target, &ctx);
+    assert_eq!(app.buf().unwrap().head(), Pt::new(0, 2));
+    assert_eq!(
+        app.tabs[0].diagnostic_marks(),
+        [console::DiagnosticMark {
+            level: console::DiagnosticLevel::Info,
+            range: Pt::new(0, 2)..Pt::new(0, 3),
+        }]
+    );
+    submit(&mut app, "bad_diagnostic");
+    assert!(app
+        .console
+        .output_text()
+        .next_back()
+        .unwrap()
+        .contains("Diagnostic end column"));
+    assert_eq!(app.tabs[0].diagnostic_marks().len(), 1);
+    submit(&mut app, "clear_marks");
+    assert!(app.tabs[0].diagnostic_marks().is_empty());
+}
+
+#[test]
+fn plugin_diagnostic_links_follow_the_original_tab_and_expire_after_edit() {
+    let ctx = Context::default();
+    ctx.options_mut(|options| options.input_options.max_double_click_delay = 0.0);
+    let settings = Settings {
+        interface_language: crate::i18n::Language::SimplifiedChinese,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0].buf = Buffer::from_text("dt = 0.002\nnsteps = bad", &app.settings);
+    app.console.input = "mdp_check".into();
+    app.submit_console(&ctx);
+    let label = "错误: 第 2 行: nsteps 需要整数。";
+    assert!(app.console.output_text().any(|line| line == label));
+    assert!(app
+        .console
+        .output_text()
+        .any(|line| line == "MDP | 赋值项：2 | 错误：1 | 警告：0"));
+    let report_tab = app.tabs[0].id;
+    let other_tab = Tab::new(Buffer::from_text("other", &app.settings));
+    let other_id = other_tab.id;
+    app.tabs.push(other_tab);
+    let click_location = |app: &mut App| {
+        frame(app, &ctx, vec![]);
+        let rendered = render_frame(app, &ctx, vec![]);
+        let point = rendered
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    return None;
+                };
+                let (prefix, _) = text.galley.text().split_once(label)?;
+                let locate = prefix.chars().count() + "错误: 第".chars().count();
+                let caret = egui::text::CCursor::new(locate);
+                let pos = text.galley.pos_from_cursor(caret).center();
+                Some(text.pos + pos.to_vec2())
+            })
+            .expect("visible location link");
+        rendered.drop_without_applying_deltas();
+        frame(app, &ctx, vec![Event::PointerMoved(point)]);
+        for pressed in [true, false] {
+            frame(
+                app,
+                &ctx,
+                vec![Event::PointerButton {
+                    pos: point,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    app.select_tab(other_id, &ctx);
+    click_location(&mut app);
+    assert_eq!(app.active_tab_id(), Some(report_tab));
+    assert_eq!(app.buf().unwrap().head(), Pt::new(1, 0));
+
+    app.run(Cmd::Paste("; changed\n".into()), &ctx);
+    assert_eq!(app.buf().unwrap().line_text(1), "; changed");
+    app.select_tab(other_id, &ctx);
+    click_location(&mut app);
+    assert_eq!(app.active_tab_id(), Some(other_id));
+    assert_eq!(app.status, app.locale.text("console-diagnostic-stale"));
 }
 
 #[test]
@@ -1185,10 +1559,10 @@ fn bundled_reports_work_in_read_only_documents() {
     app.run(Cmd::RunPlugin("plugin.built_in.line_freq".into()), &ctx);
     assert!(app.console.open);
     assert_eq!(
-        app.console.output.iter().rev().nth(1).unwrap(),
+        app.console.output_text().rev().nth(1).unwrap(),
         "2\t\" Rust\""
     );
-    assert_eq!(app.console.output.back().unwrap(), "2\t\"Café\"");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "2\t\"Café\"");
     assert_eq!(app.buf().unwrap().regions(), regions);
     assert_eq!(app.buf().unwrap().revision(), revision);
     assert_eq!(app.buf().unwrap().plugin_text(), original);
@@ -1199,30 +1573,61 @@ fn bundled_reports_work_in_read_only_documents() {
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, ":tsv-check");
     submit(&mut app, ":tsv-check");
+    assert_eq!(
+        app.console.output_text().next_back(),
+        Some("To clear the editor marks in this tab, run clear-marks")
+    );
     let lines: Vec<_> = app
         .console
-        .output
-        .iter()
+        .output_text()
         .rev()
+        .skip(1)
         .take(3)
-        .map(String::as_str)
         .collect();
     assert_eq!(
         lines,
         [
             "Rows: 5 | Expected columns: 3 | Mismatched rows: 2",
-            "Line 6: expected 3 columns, found 4.",
-            "Line 4: expected 3 columns, found 2.",
+            "Error: line 6: Expected 3 columns, found 4.",
+            "Error: line 4: Expected 3 columns, found 2.",
         ]
     );
+    let tab = &app.tabs[0];
+    assert_eq!(
+        tab.diagnostic_marks()
+            .iter()
+            .map(|mark| mark.range.clone())
+            .collect::<Vec<_>>(),
+        [
+            Pt::new(3, 0)..Pt::new(3, tab.buf.line_len(3)),
+            Pt::new(5, 0)..Pt::new(5, tab.buf.line_len(5)),
+        ]
+    );
+    assert_eq!(
+        app.console
+            .output
+            .iter()
+            .filter(|entry| matches!(
+                entry.style,
+                console::OutputStyle::Diagnostic { target: Some(_), .. }
+            ))
+            .count(),
+        2
+    );
+    submit(&mut app, "clear-marks");
+    assert!(app.tabs[0].diagnostic_marks().is_empty());
+    assert!(app
+        .console
+        .output_text()
+        .any(|line| line == "Error: line 4: Expected 3 columns, found 2."));
     assert_eq!(app.buf().unwrap().plugin_text(), table);
     assert!(!app.buf().unwrap().dirty);
 
     submit(&mut app, ":help tsv-check");
-    assert!(app.console.output.iter().rev().take(3).any(|line| {
+    assert!(app.console.output_text().rev().take(3).any(|line| {
         line.contains("Empty fields count as columns")
     }));
-    assert!(app.console.output.back().unwrap().contains(":tsv-check"));
+    assert!(app.console.output_text().next_back().unwrap().contains(":tsv-check"));
 }
 
 #[test]
@@ -1243,7 +1648,7 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
     app.console.input = "tsv-".into();
     assert!(!app.console.complete(app.locale));
     assert_eq!(
-        app.console.output.back().unwrap(),
+        app.console.output_text().next_back().unwrap(),
         "tsv-check  tsv-cut  tsv-freq  tsv-sort"
     );
     for (prefix, name, examples) in [
@@ -1258,7 +1663,7 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
         assert_eq!(app.console.input.ends_with(' '), name != "md-table");
         app.console.output.clear();
         submit(&mut app, &format!("help {name}"));
-        let displayed: Vec<_> = app.console.output.iter()
+        let displayed: Vec<_> = app.console.output_text()
             .filter_map(|line| line.strip_prefix("Example: :"))
             .collect();
         assert_eq!(displayed, examples);
@@ -1285,11 +1690,9 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
     submit(&mut app, "tsv-freq 3");
     let counts: Vec<_> = app
         .console
-        .output
-        .iter()
+        .output_text()
         .rev()
         .take(4)
-        .map(String::as_str)
         .collect();
     assert_eq!(counts, ["1\t\"green\"", "1\t\"\"", "2\t\"blue\"", "Count\tValue"]);
     assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
@@ -1303,20 +1706,20 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
         "a\t9007199254740992\nz\t9007199254740993"
     );
     submit(&mut app, "tsv-freq 1 --no-header");
-    assert!(app.console.output.iter().rev().take(3).any(|line| line == "1\t\"a\""));
+    assert!(app.console.output_text().rev().take(3).any(|line| line == "1\t\"a\""));
 
     app.tabs[0].buf = Buffer::from_text("Name\tCount\na\tN/A\nz\t5\n", &app.settings);
     submit(&mut app, "tsv-sort 2");
     assert_eq!(app.buf().unwrap().plugin_text(), "Name\tCount\nz\t5\na\tN/A\n");
     let revision = app.buf().unwrap().revision();
     submit(&mut app, "tsv-cut 3");
-    assert!(app.console.output.back().unwrap().contains("Column 3 is outside"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Column 3 is outside"));
     assert_eq!(app.buf().unwrap().revision(), revision);
 
     let malformed = "Name\tCount\nz\n";
     app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
     submit(&mut app, "tsv-sort 2");
-    assert!(app.console.output.back().unwrap().contains("Line 2: expected 2 columns"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Line 2: expected 2 columns"));
     assert_eq!(app.buf().unwrap().plugin_text(), malformed);
     assert!(!app.buf().unwrap().dirty);
 }
@@ -1344,7 +1747,7 @@ fn bundled_markdown_table_replaces_only_one_selection() {
     app.tabs[0].buf.set_regions(regions.clone());
     app.console.input = "md-table".into();
     app.submit_console(&ctx);
-    assert!(app.console.output.back().unwrap().contains("Select one contiguous range"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Select one contiguous range"));
     assert_eq!(app.buf().unwrap().plugin_text(), source);
     assert_eq!(app.buf().unwrap().regions(), regions);
 
@@ -1385,15 +1788,15 @@ fn example_plugins_report_without_editing() {
     app.run(Cmd::RunPlugin("plugin.text-stats.word_count".into()), &ctx);
     assert!(app.console.open);
     assert_eq!(
-        app.console.output.back().unwrap(),
+        app.console.output_text().next_back().unwrap(),
         "Words: 3 | Nonblank lines: 2"
     );
     submit(&mut app, ":word_freq");
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "2\trust");
-    assert_eq!(app.console.output.back().unwrap(), "1\tcafé");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "2\trust");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "1\tcafé");
     submit(&mut app, "word_freq 1");
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "> word_freq 1");
-    assert_eq!(app.console.output.back().unwrap(), "2\trust");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "> word_freq 1");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "2\trust");
     assert_eq!(app.buf().unwrap().plugin_text(), original);
     assert_eq!(app.buf().unwrap().regions(), regions);
     assert_eq!(app.buf().unwrap().revision(), revision);
@@ -1402,20 +1805,20 @@ fn example_plugins_report_without_editing() {
     app.tabs[0].buf = Buffer::from_text(original, &app.settings);
     submit(&mut app, ":fasta.fasta_stats");
     assert_eq!(
-        app.console.output.back().unwrap(),
+        app.console.output_text().next_back().unwrap(),
         "Records: 2 | Total: 7 | Shortest: 3 | Longest: 4"
     );
     submit(&mut app, ":fasta.fasta_lengths");
-    assert_eq!(app.console.output.iter().rev().nth(2).unwrap(), "ID\tLength");
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "sample-1\t4");
-    assert_eq!(app.console.output.back().unwrap(), "sample-2\t3");
+    assert_eq!(app.console.output_text().rev().nth(2).unwrap(), "ID\tLength");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "sample-1\t4");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "sample-2\t3");
     assert_eq!(app.buf().unwrap().plugin_text(), original);
     assert!(!app.buf().unwrap().dirty);
 
     let malformed = ">missing-sequence\n>another\nAC\n";
     app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
     submit(&mut app, ":fasta.fasta_stats");
-    assert!(app.console.output.back().unwrap().contains("Empty FASTA record"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Empty FASTA record"));
     assert_eq!(app.buf().unwrap().plugin_text(), malformed);
 }
 
@@ -1442,11 +1845,11 @@ fn example_plugins_load_text_tools_from_the_user_folder() {
     app.tabs[0].buf = Buffer::from_text(source, &app.settings);
     app.tabs[0].locked = true;
     app.run(Cmd::RunPlugin("plugin.text-tools.todo_list".into()), &ctx);
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "1\tTODO: Café");
-    assert_eq!(app.console.output.back().unwrap(), "3\tFIXME: 调整");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "1\tTODO: Café");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "3\tFIXME: 调整");
     submit(&mut app, "todo_list 1");
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "1\tTODO: Café");
-    assert_eq!(app.console.output.back().unwrap(), "Showing 1 of 2 matching lines");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "1\tTODO: Café");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "Showing 1 of 2 matching lines");
     assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
     assert!(!app.buf().unwrap().dirty);
     app.tabs[0].locked = false;
@@ -1458,12 +1861,12 @@ fn example_plugins_load_text_tools_from_the_user_folder() {
     assert!(!app.console.complete(app.locale));
     let tab_help = app.console.output.clone();
     for (index, example) in [":number_lines 100", ":number_lines 0", ":number_lines"].into_iter().enumerate() {
-        assert!(tab_help.iter().rev().nth(index).unwrap().ends_with(example));
+        assert!(tab_help.iter().rev().nth(index).unwrap().text.ends_with(example));
     }
     app.console.output.clear();
     submit(&mut app, "help number_lines");
-    assert_eq!(app.console.output.pop_front().as_deref(), Some("> help number_lines"));
-    assert!(tab_help.iter().any(|line| line.ends_with(":number_lines [start]")));
+    assert_eq!(app.console.output.pop_front().unwrap().text, "> help number_lines");
+    assert!(tab_help.iter().any(|line| line.text.ends_with(":number_lines [start]")));
     assert_eq!(app.console.output, tab_help);
     submit(&mut app, "number_lines");
     assert_eq!(
@@ -1479,7 +1882,7 @@ fn example_plugins_load_text_tools_from_the_user_folder() {
     );
     let revision = app.buf().unwrap().revision();
     submit(&mut app, "number_lines -1");
-    assert!(app.console.output.iter().any(|line| line.contains("Expected a non-negative starting number")));
+    assert!(app.console.output_text().any(|line| line.contains("Expected a non-negative starting number")));
     assert_eq!(app.buf().unwrap().revision(), revision);
 
     app.tabs[0].buf = Buffer::from_text(" apple \n\n banana\n梨", &app.settings);
@@ -1550,7 +1953,7 @@ fn example_plugins_run_line_and_name_commands() {
     ] {
         app.tabs[0].buf.set_regions(regions.clone());
         submit(&mut app, "snake_case");
-        assert!(app.console.output.back().unwrap().contains("Select a name or phrase on one line"));
+        assert!(app.console.output_text().next_back().unwrap().contains("Select a name or phrase on one line"));
         assert_eq!(app.buf().unwrap().regions(), regions);
         assert_eq!(app.buf().unwrap().revision(), revision);
     }
@@ -1558,11 +1961,11 @@ fn example_plugins_run_line_and_name_commands() {
     app.console.input = "help kebab_ca".into();
     assert!(app.console.complete(app.locale));
     app.submit_console(&ctx);
-    assert!(app.console.output.back().unwrap().ends_with(":kebab_case"));
+    assert!(app.console.output_text().next_back().unwrap().ends_with(":kebab_case"));
 }
 
 #[test]
-fn example_plugins_required_arguments_use_the_same_command_in_help_menu_and_console() {
+fn example_plugins_required_arguments_use_the_same_command_in_help_prompt_and_console() {
     let ctx = Context::default();
     let directory = tempfile::tempdir().unwrap();
     let mut app = App::new(Settings::default(), &[], None, None);
@@ -1586,13 +1989,13 @@ fn example_plugins_required_arguments_use_the_same_command_in_help_menu_and_cons
     app.run(Cmd::RunPlugin("plugin.words.echo_words".into()), &ctx);
     assert!(app.console.open);
     assert_eq!(app.console.input, "echo_words ");
-    assert!(app.console.output.iter().rev().nth(1).unwrap().ends_with(":echo_words hello"));
-    assert!(app.console.output.back().unwrap().ends_with(":echo_words hello 世界"));
+    assert!(app.console.output_text().rev().nth(1).unwrap().ends_with(":echo_words hello"));
+    assert!(app.console.output_text().next_back().unwrap().ends_with(":echo_words hello 世界"));
     app.submit_console(&ctx);
-    assert!(app.console.output.back().unwrap().ends_with(":echo_words hello 世界"));
+    assert!(app.console.output_text().next_back().unwrap().ends_with(":echo_words hello 世界"));
     app.console.input = "echo_words   hello  世界".into();
     app.submit_console(&ctx);
-    assert_eq!(app.console.output.back().unwrap(), "hello|世界");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "hello|世界");
 }
 
 #[test]
@@ -1621,7 +2024,7 @@ fn bundled_fasta_reports_have_help_and_preserve_the_document() {
         ("fasta_gc", "GC: 60.00% (3/5)"),
     ] {
         submit(&mut app, command);
-        assert_eq!(app.console.output.back().unwrap(), output);
+        assert_eq!(app.console.output_text().next_back().unwrap(), output);
     }
     assert_eq!(app.buf().unwrap().plugin_text(), source);
     assert_eq!(app.buf().unwrap().regions(), regions);
@@ -1639,12 +2042,389 @@ fn bundled_fasta_reports_have_help_and_preserve_the_document() {
         ("fastq_stats", "fastq_stats"),
     ] {
         submit(&mut app, &format!("help {name}"));
-        let example_line = app.console.output.back().unwrap();
+        let example_line = app.console.output_text().next_back().unwrap();
         assert!(example_line.starts_with("Example") && example_line.ends_with(example));
     }
     app.console.input = "fasta_fil".into();
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, "fasta_filter ");
+}
+
+#[test]
+fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0].locked = true;
+    let submit = |app: &mut App, command: &str| {
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+    };
+    let valid_pdb =
+        "ATOM      1  CA  ALA A   1      -1.000   2.000   3.000  1.00 20.00           C  ";
+    let pdb = format!("MODEL        1\r\n{valid_pdb}\r\nENDMDL\r\nEND\r\n");
+    let broken_pdb = format!(
+        "ENDMDL\nMODEL        1\n{}\n",
+        valid_pdb.replace("  -1.000", "     NaN"),
+    );
+    let mdp = "; generated file\nintegrator = md\ndefine = -DOPTION=1 ; keep embedded '='\n\
+               comm-grps =\nref_t = 300\nref-t = ; default\n";
+    let broken_mdp = "dt = nan\nref_t = 300\nREF-T = 310\nnsteps 500\n";
+    let packmol = "# input\ntolerance 2D0\noutput packed.pdb\nfiletype pdb\n\
+                   structure model.pdb\nnumber 1\natoms 1 2\ninside box 0 0 0 10 10 10\n\
+                   end\nend structure\nstructure fixed.pdb\nfixed 0 0 0 0 0 0\nend structure\n";
+    let broken_packmol = "tolerance 0\nstructure model.pdb\nnumber 3.2\natoms 1\n\
+                          inside box 0 0 0 10\nend structure\n";
+    let itp = "#ifdef ENABLE\n[ moleculetype ]\nM 3\n[ atoms ]\n1 C 1 MOL C1 1\n#else\n#include \"alternate.itp\"\n#endif\n";
+    let top = "#include \"forcefield.itp\"\n[ system ]\nExample system\n[ molecules ]\nM 0\n";
+    let broken_top = "[ molecules ]\nM -1\n[ system ]\nExample\n#else\n[ atoms\n";
+    let leap = "source leaprc.gaff2\na = loadpdb \"model #1.pdb\"\nb = combine {\n a\n}\ncheck b ff\nsaveamberparm b b.prmtop b.inpcrd\nquit\n";
+    let coordinates = "\n  3  1.0D0  3.0E+02\n   1.0000000  -2.0000000   3.0000000   4.0000000   5.0000000   6.0000000\n   7.0000000   8.0000000   9.0000000\n";
+    let boxed = format!(
+        "{coordinates}  10.0000000  11.0000000  12.0000000  90.0000000  90.0000000  90.0000000\n"
+    );
+    let velocities = format!(
+        "{coordinates}{:>12.7}{:>12.7}{:>12.7}{:>12.7}{:>12.7}{:>12.7}\n{:>12.7}{:>12.7}{:>12.7}\n",
+        -100.0, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    );
+    let pointers = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        .into_iter()
+        .chain([0; 18])
+        .collect::<Vec<_>>()
+        .chunks(10)
+        .map(|row| {
+            row.iter()
+                .map(|value| format!("{value:>8}"))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let prmtop = format!(
+        "%VERSION VERSION_STAMP = V0001.000\n%FLAG POINTERS\n%FORMAT(10I8)\n{pointers}\n\
+        %FLAG ATOM_NAME\n%FORMAT(20a4)\nC1  \n%FLAG CHARGE\n%FORMAT(5E16.8)\n  0.00000000E+00\n\
+        %FLAG MASS\n%COMMENT Mass in atomic units\n%FORMAT(5E16.8)\n  1.20000000D+01\n\
+        %FLAG ATOM_TYPE_INDEX\n%FORMAT(10I8)\n       1\n\
+        %FLAG RESIDUE_LABEL\n%FORMAT(20a4)\nMOL \n%FLAG RESIDUE_POINTER\n%FORMAT(10I8)\n       1\n"
+    );
+    let broken_prmtop = prmtop.replace("C1  ", "C1  C2  ");
+    for (command, source, marked_line, expected) in [
+        (
+            "pdb_check",
+            pdb.as_str(),
+            None,
+            &["Errors: 0 | Warnings: 0"][..],
+        ),
+        (
+            "pdb_check",
+            broken_pdb.as_str(),
+            Some(3),
+            &[
+                "Error: line 1: ENDMDL without MODEL",
+                "Error: line 3, column 31: Invalid X coordinate",
+                "Warning: Missing END record",
+                "Errors: 3 | Warnings: 1",
+            ][..],
+        ),
+        ("mdp_check", mdp, None, &["Assignments: 5 | Errors: 0"][..]),
+        (
+            "mdp_check",
+            broken_mdp,
+            Some(1),
+            &[
+                "Error: line 1: dt requires a finite number",
+                "Error: line 3: Duplicate parameter ref-t",
+                "Error: line 4: Expected a key = value assignment",
+                "Errors: 3 | Warnings: 0",
+            ][..],
+        ),
+        (
+            "itp_check",
+            itp,
+            None,
+            &["Sections: 2 | Includes: 1 | Errors: 0"][..],
+        ),
+        (
+            "itp_check",
+            "#ifdef A\n[ bonds ]\n1 x 1\n",
+            Some(3),
+            &["Error: line 3:", "Error: line 1: Conditional block"][..],
+        ),
+        (
+            "top_check",
+            top,
+            None,
+            &["Sections: 2 | Includes: 1 | Errors: 0"][..],
+        ),
+        (
+            "top_check",
+            broken_top,
+            Some(5),
+            &[
+                "Error: line 2:",
+                "Error: line 5: Unmatched #else",
+                "Error: line 6: Expected a section",
+                "[ molecules ] must follow [ system ]",
+            ][..],
+        ),
+        (
+            "leap_check",
+            leap,
+            None,
+            &["Commands: 6 | check calls: 1 | Errors: 0"][..],
+        ),
+        (
+            "leap_check",
+            "check\nx = loadpdb \"broken\ncombine { x\n",
+            Some(2),
+            &[
+                "Error: line 1: check <unit> [parmset]",
+                "Error: line 2: Unclosed double quote",
+                "Error: line 3: Unclosed { list",
+            ][..],
+        ),
+        ("inpcrd_check", &boxed, None, &["Atoms: 3 | Errors: 0"][..]),
+        ("inpcrd_check", &velocities, None, &["Atoms: 3 | Errors: 0"][..]),
+        (
+            "inpcrd_check",
+            "",
+            None,
+            &["Error: Expected a positive atom count"][..],
+        ),
+        (
+            "inpcrd_check",
+            "Title\n3\n   1.0000000\n",
+            Some(3),
+            &[
+                "Error: line 3: Expected 6 coordinate values",
+                "Error: Truncated coordinates",
+            ][..],
+        ),
+        (
+            "prmtop_check",
+            &prmtop,
+            None,
+            &["Atoms: 1 | Residues: 1 | Errors: 0"][..],
+        ),
+        (
+            "prmtop_check",
+            &broken_prmtop,
+            Some(7),
+            &["ATOM_NAME contains 2 fields", "Errors: 1"][..],
+        ),
+        (
+            "packmol_check",
+            "tolerance 2\noutput x.pdb\npbc 0 0 0 0 10 10\nstructure x.pdb\nnumber 1\ninside plane 0 0 1 2\nend structure\n",
+            Some(3),
+            &[
+                "Error: line 3: PBC box lengths",
+                "Error: line 6: Invalid shape",
+            ][..],
+        ),
+        (
+            "packmol_check",
+            packmol,
+            Some(11),
+            &[
+                "Warning: line 11: Missing number directive",
+                "Structure blocks: 2 | Errors: 0 | Warnings: 1",
+            ][..],
+        ),
+        (
+            "packmol_check",
+            broken_packmol,
+            Some(1),
+            &[
+                "Error: line 1: Expected a positive tolerance",
+                "Error: line 3: Expected a positive integer after number",
+                "Error: line 4: atoms block has no matching end atoms",
+                "Error: line 5: inside box requires 6 numbers",
+                "Error: Missing output directive",
+            ][..],
+        ),
+    ] {
+        app.console.output.clear();
+        app.tabs[0].buf = Buffer::from_text(source, &app.settings);
+        app.tabs[0]
+            .buf
+            .set_regions(vec![Region::sel(Pt::default(), Pt::new(0, 3))]);
+        let buffer = app.buf().unwrap();
+        let selections = buffer.regions().to_vec();
+        let revision = buffer.revision();
+        let normalized = buffer.plugin_text();
+        submit(&mut app, command);
+        for fragment in expected {
+            assert!(
+                app.console
+                    .output_text()
+                    .any(|line| line.contains(fragment)),
+                "{command}: missing {fragment:?} in {:?}",
+                app.console.output,
+            );
+        }
+        let marks = app.tabs[0].diagnostic_marks();
+        let has_hint = app
+            .console
+            .output_text()
+            .any(|line| line.ends_with("run clear-marks"));
+        if let Some(line) = marked_line {
+            assert!(
+                marks.iter().any(|mark| mark.range.start.line + 1 == line),
+                "{command}: {marks:?}"
+            );
+            assert!(has_hint, "{command}");
+            submit(&mut app, "clear-marks");
+            assert!(app.tabs[0].diagnostic_marks().is_empty(), "{command}");
+        } else {
+            assert!(marks.is_empty(), "{command}: {marks:?}");
+            assert!(!has_hint, "{command}");
+        }
+        let buffer = app.buf().unwrap();
+        assert_eq!(buffer.plugin_text(), normalized);
+        assert_eq!(buffer.revision(), revision);
+        assert_eq!(buffer.regions(), selections);
+    }
+    for command in [
+        "pdb_check",
+        "mdp_check",
+        "itp_check",
+        "top_check",
+        "leap_check",
+        "inpcrd_check",
+        "prmtop_check",
+        "packmol_check",
+    ] {
+        submit(&mut app, &format!("help {command}"));
+        let example = app.console.output_text().next_back().unwrap();
+        assert!(example.starts_with("Example") && example.ends_with(command));
+        app.console.input = command.trim_end_matches("ck").to_owned();
+        assert!(app.console.complete(app.locale));
+        assert_eq!(app.console.input.trim_end(), command);
+    }
+}
+
+#[test]
+fn pdb_check_underlines_invalid_fields_and_expires_after_an_edit() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        word_wrap: "off".into(),
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let valid =
+        "ATOM      1  CA  ALA A   1      -1.000   2.000   3.000  1.00 20.00           C  \nEND\n";
+    let source = valid
+        .replace("  -1.000", "     NaN")
+        .replace("   3.000", "   wrong");
+    app.tabs[0].buf = Buffer::from_text(&source, &app.settings);
+    app.tabs[0].locked = true;
+    let submit = |app: &mut App| {
+        app.console.input = "pdb_check".into();
+        app.submit_console(&ctx);
+    };
+    let underlines = |app: &mut App| {
+        let frame = render_frame(app, &ctx, vec![]);
+        let segments = frame
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == app.pal.keyword
+                        && stroke.width == 1.5
+                        && app.reg.text.contains(points[0]) =>
+                {
+                    Some(*points)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        frame.drop_without_applying_deltas();
+        segments
+    };
+    submit(&mut app);
+    let tab = &app.tabs[0];
+    let fields = [
+        Pt::new(0, 30)..Pt::new(0, 38),
+        Pt::new(0, 46)..Pt::new(0, 54),
+    ];
+    assert_eq!(tab.diagnostic_marks().len(), fields.len());
+    for (mark, range) in tab.diagnostic_marks().iter().zip(fields) {
+        assert_eq!(mark.level, console::DiagnosticLevel::Error);
+        assert_eq!(mark.range, range);
+    }
+    assert_eq!(tab.buf.plugin_text(), source);
+    assert!(app
+        .console
+        .output_text()
+        .any(|line| line.starts_with("Error: line 1, column 47: Invalid Z coordinate")));
+    let segments = underlines(&mut app);
+    assert_eq!(app.tabs[0].doc.rows_of(0), 1);
+    assert_eq!(segments.len(), 2, "{segments:?}");
+    assert!(segments[0][1].x < segments[1][0].x);
+
+    app.settings.word_wrap = "on".into();
+    app.settings.wrap_width = 36;
+    let segments = underlines(&mut app);
+    assert!(segments.len() >= 2);
+    assert!(segments
+        .iter()
+        .any(|points| points[0].y != segments[0][0].y));
+
+    app.tabs[0].locked = false;
+    app.focus_editor(&ctx);
+    app.run(Cmd::Paste("REMARK modified\n".into()), &ctx);
+    assert!(app.tabs[0].diagnostic_marks().is_empty());
+    assert!(underlines(&mut app).is_empty());
+}
+
+#[test]
+fn bundled_pdb_check_reports_residue_templates_and_chain_termini() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let atom = |record: &str, serial: usize, atom: &str, name: &str, number: usize, code: char| {
+        format!(
+            "{record:<6}{serial:>5} {atom:<4} {name:>3} A{number:>4}{code}   {0:>8.3}{0:>8.3}{0:>8.3}\n",
+            0.0,
+        )
+    };
+    let source = format!(
+        "MODRES TEST FOO A    2A SER\nMODEL        9\n{}{}{}{}{}TER       6      ALA A   3\n{}{}TER\n{}{}{}{}{}ENDMDL\nEND\n",
+        atom("HETATM", 1, "C", "ACE", 0, ' '),
+        atom("ATOM", 2, "N", "ALA", 1, ' '),
+        atom("ATOM", 3, "OXT", "ALA", 1, ' '),
+        atom("HETATM", 4, "CA", "FOO", 2, 'A'),
+        atom("HETATM", 5, "N", "NME", 3, ' '),
+        atom("ATOM", 7, "CA", "GLY", 4, ' '),
+        atom("ATOM", 8, "OXT", "GLY", 4, ' '),
+        atom("HETATM", 9, "O", "HOH", 5, ' '),
+        atom("ATOM", 10, "C1", "LIG", 6, ' '),
+        atom("ATOM", 11, "N", "ZZZ", 7, ' '),
+        atom("ATOM", 12, "CA", "ZZZ", 7, ' '),
+        atom("ATOM", 13, "C", "ZZZ", 7, ' '),
+    );
+    app.tabs[0].buf = Buffer::from_text(&source, &app.settings);
+    app.tabs[0].locked = true;
+    app.console.input = "pdb_check".to_owned();
+    app.submit_console(&ctx);
+    let output = app.console.output_text().collect::<Vec<_>>().join("\n");
+    for expected in [
+        "Info: line 3: ACE 0 chain A model 9 is a candidate N-terminal cap.",
+        "Warning: line 5: OXT on ALA 1 chain A model 9 precedes a later peptide residue.",
+        "Info: line 6: FOO 2A chain A model 9 is a nonstandard amino acid (parent SER).",
+        "Info: line 7: NME 3 chain A model 9 is a candidate C-terminal cap.",
+        "Warning: line 8: TER does not match NME 3 chain A model 9.",
+        "Info: line 9: N-end GLY 4 chain A model 9, C-end GLY 4 chain A model 9 (OXT present).",
+        "Info: line 14: ZZZ 7 chain A model 9 has a peptide-like backbone and an unrecognized residue name.",
+        "Standard amino acids: 2 | Nonstandard amino acids: 1 | Named variants: 0 | Unrecognized peptide residues: 1 | Errors: 0 | Warnings: 2",
+    ] {
+        assert!(output.contains(expected), "missing {expected:?} in {output}");
+    }
+    assert!(!output.contains("HOH"), "{output}");
+    assert!(!output.contains("LIG"), "{output}");
+    assert_eq!(app.buf().unwrap().plugin_text(), source);
 }
 
 #[test]
@@ -1676,7 +2456,7 @@ fn bundled_fasta_table_converts_all_records_in_one_edit() {
     let malformed = ">valid\nAC\n>invalid\nPEP\n";
     app.tabs[0].buf = Buffer::from_text(malformed, &app.settings);
     submit(&mut app, "fasta_table");
-    assert!(app.console.output.back().unwrap().contains("Invalid nucleotide"));
+    assert!(app.console.output_text().next_back().unwrap().contains("Invalid nucleotide"));
     assert_eq!(app.buf().unwrap().plugin_text(), malformed);
     assert!(!app.buf().unwrap().dirty);
 }
@@ -1735,7 +2515,7 @@ fn bundled_fasta_edits_keep_whole_records_and_undo_once() {
     assert!(
         app.buf().unwrap().plugin_text() == format!(">long\n{}", "AGT".repeat(100_000)),
         "{}",
-        app.console.output.back().unwrap()
+        app.console.output_text().next_back().unwrap()
     );
 }
 
@@ -1755,7 +2535,7 @@ fn bundled_fastq_stats_validate_wrapped_quality_and_leave_input_intact() {
         app.tabs[0].locked = true;
         app.console.input = "fastq_stats".into();
         app.submit_console(&ctx);
-        let output = app.console.output.back().unwrap();
+        let output = app.console.output_text().next_back().unwrap();
         assert!(output.contains(expected), "{output}");
         assert_eq!(app.buf().unwrap().plugin_text(), content);
         assert!(!app.buf().unwrap().dirty);
@@ -1765,7 +2545,7 @@ fn bundled_fastq_stats_validate_wrapped_quality_and_leave_input_intact() {
     app.console.input = "fastq_stats".into();
     app.submit_console(&ctx);
     assert_eq!(
-        app.console.output.back().unwrap(),
+        app.console.output_text().next_back().unwrap(),
         "Reads: 1000 | Total: 150000 | Shortest: 150 | Longest: 150 | Mean: 150.00"
     );
 }
@@ -1784,6 +2564,7 @@ def report():
 
 def failed_report():
     print("partial report")
+    diagnostic("warning", "partial diagnostic", 1)
     replace_text("partial edit")
     fail("report failed")
 
@@ -1804,13 +2585,137 @@ def too_many_bytes():
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
         assert_eq!(app.console.output.len(), 2);
-        assert!(app.console.output.back().unwrap().contains(error));
+        assert!(app.console.output_text().next_back().unwrap().contains(error));
         assert_eq!(app.buf().unwrap().plugin_text(), "original");
     }
     app.console.input = ":report".to_owned();
     app.submit_console(&ctx);
-    assert_eq!(app.console.output.iter().rev().nth(1).unwrap(), "first");
-    assert_eq!(app.console.output.back().unwrap(), "second");
+    assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "first");
+    assert_eq!(app.console.output_text().next_back().unwrap(), "second");
+}
+
+#[test]
+fn plugin_highlights_follow_document_versions() {
+    let ctx = Context::default();
+    let directory = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    std::fs::write(plugins.join("marks.star"), r#"
+def mark():
+    set_highlights([((2, 1), (2, 3)), ((1, 3), (1, 7)), ((1, 4), (1, 6))])
+    diagnostic("warning", "example diagnostic", 1, 3)
+
+def clear_marks():
+    clear_highlights()
+
+def bad_mark():
+    set_highlights([((1, 1), (1, 2)), ((1, 2), (1, 999))])
+
+def failed_clear():
+    clear_highlights()
+    fail("keep the previous marks")
+
+def edit_and_mark():
+    replace_text("first line has several words\nsecond")
+    set_highlights([((1, 3), (2, 4))])
+
+def mark_then_edit():
+    set_highlights([((1, 1), (1, 2))])
+    replace_text("changed again")
+"#).unwrap();
+    let original = "前😀TODO suffix\nnext";
+    app.tabs[0].buf = Buffer::from_text(original, &app.settings);
+    app.tabs[0].locked = true;
+    app.run(Cmd::ToggleConsole, &ctx);
+    let run = |app: &mut App, command: &str| {
+        app.console.input = command.into();
+        app.submit_console(&ctx);
+    };
+    let rendered = |app: &mut App| {
+        let output = render_frame(app, &ctx, vec![]);
+        let count = output.shapes.iter().filter(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.fill == app.pal.find_match && rect.rect.intersect(shape.clip_rect).is_positive())
+        }).count();
+        output.drop_without_applying_deltas();
+        count
+    };
+    let selection = Region::sel(Pt::new(0, 0), Pt::new(0, 1));
+    app.tabs[0].buf.set_regions(vec![selection]);
+    let version = app.tabs[0].document_version();
+    run(&mut app, ":mark");
+    let expected = [Pt::new(0, 2)..Pt::new(0, 6), Pt::new(1, 0)..Pt::new(1, 2)];
+    assert_eq!(app.tabs[0].plugin_highlights(), expected);
+    assert_eq!(app.tabs[0].diagnostic_marks().len(), 1);
+    let hint = "To clear the editor marks in this tab, run clear-marks";
+    assert_eq!(app.console.output_text().filter(|line| *line == hint).count(), 1);
+    assert_eq!(rendered(&mut app), 2);
+    assert_eq!(app.tabs[0].buf.plugin_text(), original);
+    assert_eq!(app.tabs[0].buf.regions(), [selection]);
+    assert_eq!(app.tabs[0].document_version(), version);
+
+    for (command, error) in [
+        (":bad_mark", "outside the document"),
+        (":failed_clear", "keep the previous marks"),
+    ] {
+        run(&mut app, command);
+        assert!(app.console.output_text().next_back().unwrap().contains(error));
+        assert_eq!(app.tabs[0].plugin_highlights(), expected);
+    }
+
+    app.run(Cmd::New, &ctx);
+    assert_eq!(rendered(&mut app), 0);
+    run(&mut app, "clear-marks");
+    assert_eq!(app.tabs[0].plugin_highlights(), expected);
+    assert_eq!(app.tabs[0].diagnostic_marks().len(), 1);
+    app.select_tab(app.tabs[0].id, &ctx);
+    assert_eq!(rendered(&mut app), 2);
+
+    app.console.input = "help clear-ma".into();
+    assert!(app.console.complete(app.locale));
+    assert_eq!(app.console.input, "help clear-marks");
+    app.submit_console(&ctx);
+    assert_eq!(app.console.output_text().next_back(), Some("Example: clear-marks"));
+
+    run(&mut app, ":clear-marks");
+    assert!(app.tabs[0].diagnostic_marks().is_empty());
+    assert!(app.tabs[0].plugin_highlights().is_empty());
+    assert!(app.console.output_text().any(|line| line.contains("example diagnostic")));
+    assert_eq!(app.tabs[0].buf.plugin_text(), original);
+    assert_eq!(app.tabs[0].buf.regions(), [selection]);
+    assert_eq!(app.tabs[0].document_version(), version);
+    assert_eq!(rendered(&mut app), 0);
+
+    run(&mut app, ":mark");
+    run(&mut app, ":clear_marks");
+    assert_eq!(rendered(&mut app), 0);
+
+    app.tabs[0].locked = false;
+    app.run(Cmd::ToggleConsole, &ctx);
+    app.run(Cmd::RunPlugin("plugin.marks.edit_and_mark".into()), &ctx);
+    assert!(app.console.open);
+    assert_eq!(app.console.output_text().next_back(), Some(hint));
+    assert_eq!(app.tabs[0].plugin_highlights(), [Pt::new(0, 2)..Pt::new(1, 3)]);
+    assert_eq!(rendered(&mut app), 2);
+    app.settings.word_wrap = "on".into();
+    app.settings.wrap_width = 8;
+    assert!(rendered(&mut app) > 2);
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.tabs[0].buf.plugin_text(), original);
+    assert_eq!(rendered(&mut app), 0);
+
+    run(&mut app, ":mark_then_edit");
+    assert_eq!(app.tabs[0].buf.plugin_text(), "changed again");
+    assert!(app.tabs[0].plugin_highlights().is_empty());
+    run(&mut app, ":edit_and_mark");
+    app.tabs[0].replace_buffer(Buffer::from_text(original, &app.settings), None);
+    assert_eq!(rendered(&mut app), 0);
 }
 
 #[test]
@@ -1864,13 +2769,13 @@ fn plugin_aliases_keep_reserved_commands_and_report_ambiguous_names() {
     app.tabs[0].buf = Buffer::from_text(" z \n\na", &app.settings);
     for command in [":tidy", ":help tidy"] {
         submit(&mut app, command);
-        let output = app.console.output.back().unwrap();
+        let output = app.console.output_text().next_back().unwrap();
         assert!(output.contains(":one.tidy") && output.contains(":two.tidy"));
         assert_eq!(app.buf().unwrap().as_text(&app.settings), " z \n\na");
     }
     app.console.input = ":ti".to_owned();
     assert!(!app.console.complete(app.locale));
-    assert_eq!(app.console.output.back().unwrap(), ":one.tidy  :two.tidy");
+    assert_eq!(app.console.output_text().next_back().unwrap(), ":one.tidy  :two.tidy");
     assert_eq!(app.console.plugins.resolve("clean"), Some("plugin.built_in.clean"));
     assert_eq!(app.console.plugins.resolve("sort"), None);
     submit(&mut app, ":one.sort");
@@ -2879,6 +3784,109 @@ fn command_palette_executes_once_and_returns_editing_focus() {
         vec![Event::Text("typed in editor".to_owned())],
     );
     assert_eq!(app.buf().unwrap().line_text(0), "typed in editor");
+}
+
+#[test]
+fn plugin_palette_searches_descriptions_and_runs_registered_commands() {
+    let ctx = Context::default();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins_dir = directory.path().join("plugins");
+    std::fs::create_dir(&plugins_dir).unwrap();
+    std::fs::write(
+        plugins_dir.join("inventory.star"),
+        "def tidy():\n    \"\"\"Normalize the quartz\n    inventory.\"\"\"\n    run('trim-lines')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        plugins_dir.join("line-tools.star"),
+        include_str!("../../examples/plugins/line-tools.star"),
+    )
+    .unwrap();
+    app.run(Cmd::ReloadPlugins, &ctx);
+    app.tabs[0].buf = Buffer::from_text("  Quartz  ", &app.settings);
+    frame(&mut app, &ctx, vec![]);
+    app.run(Cmd::Find, &ctx);
+    let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    let tap = |which, modifiers| {
+        let mut released = key(which, modifiers);
+        if let Event::Key { pressed, .. } = &mut released {
+            *pressed = false;
+        }
+        [key(which, modifiers), released]
+    };
+    frame(&mut app, &ctx, tap(Key::P, command).to_vec());
+    let overlay = app.overlay.as_mut().unwrap();
+    assert_eq!(overlay.mode, crate::cmd::OverlayMode::Plugins);
+    assert_eq!(
+        overlay.candidates.results("quartz inventory")[0].detail,
+        "Normalize the quartz inventory."
+    );
+    assert_eq!(
+        overlay.candidates.results("natural line sort")[0].title,
+        Some("Natural Line Sort")
+    );
+    frame(
+        &mut app,
+        &ctx,
+        [Event::Text("quartz inventory".into())]
+            .into_iter()
+            .chain(tap(Key::Enter, Modifiers::NONE))
+            .collect(),
+    );
+    assert!(app.overlay.is_none());
+    assert!(!app.console.open);
+    assert_eq!(app.buf().unwrap().line_text(0), "Quartz");
+    assert!(app.edit_focus);
+
+    frame(&mut app, &ctx, tap(Key::P, command).to_vec());
+    assert!(app.overlay.is_some());
+    frame(
+        &mut app,
+        &ctx,
+        [Event::Text("tsv-cut".into())]
+            .into_iter()
+            .chain(tap(Key::Enter, Modifiers::NONE))
+            .collect(),
+    );
+    assert!(app.overlay.is_none());
+    assert!(app.console.open);
+    assert_eq!(app.console.input, "tsv-cut ");
+    assert_eq!(app.focused_field(&ctx), Some(console_id()));
+    assert!(
+        app.console
+            .output_text()
+            .any(|line| line.contains("<column>")),
+        "required arguments show the plugin's usage"
+    );
+
+    app.apply_language(crate::i18n::Language::SimplifiedChinese);
+    frame(&mut app, &ctx, tap(Key::P, command).to_vec());
+    let candidates = &mut app.overlay.as_mut().unwrap().candidates;
+    let results = candidates.results("数字值");
+    assert_eq!(results[0].label, "sort_natural");
+    assert_eq!(results[0].title, Some("按自然顺序排序"));
+    let description = results[0].detail.to_owned();
+    assert_eq!(candidates.results("反转行顺序")[0].label, "reverse_lines");
+    assert_eq!(
+        candidates.results("quartz inventory")[0].detail,
+        "Normalize the quartz inventory."
+    );
+    app.close_overlay(&ctx);
+    app.console.output.clear();
+    app.console.input = "help sort_natural".into();
+    app.submit_console(&ctx);
+    assert!(app.console.output_text().any(|line| line == description));
+    assert!(
+        app.console.output_text().any(|line| line.ends_with(":sort_natural [asc|desc]"))
+    );
+    assert!(app.console.output_text().next_back().unwrap().ends_with(":sort_natural desc"));
 }
 
 #[test]

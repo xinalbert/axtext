@@ -1,10 +1,10 @@
 //! Per-window command history, built-in dispatch, and plugin commands.
 
 use super::{App, console_id};
-use crate::buffer::{Buffer, LineTool};
-use crate::cmd::Cmd;
+use crate::buffer::{Buffer, LineTool, Pt};
+use crate::cmd::{Cmd, Item};
 use crate::i18n::Locale;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, ops::Range};
 use std::path::{Path, PathBuf};
 
 mod completion;
@@ -17,7 +17,7 @@ const OUTPUT_LIMIT: usize = 400;
 pub(crate) const INPUT_LIMIT: usize = 1024;
 const PLUGIN_LIMIT: u64 = 64 * 1024;
 
-const COMMANDS: &[&str] = &["help", "clear", "stats", "goto-line"];
+const COMMANDS: &[&str] = &["help", "clear", "clear-marks", "stats", "goto-line"];
 const EX_COMMANDS: &[&str] = &["$", ".", "%sort", "u", "w", "write", "q", "quit"];
 
 const PLUGIN_COMMANDS: &[Cmd] = &[
@@ -34,12 +34,52 @@ const PLUGIN_COMMANDS: &[Cmd] = &[
 ];
 const HISTORY_COMMANDS: &[Cmd] = &[Cmd::Undo, Cmd::Redo];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutputStyle {
+    Text,
+    Command { offset: usize },
+    Completions,
+    Plugin,
+    Diagnostic {
+        level: DiagnosticLevel,
+        severity_end: usize,
+        location_end: usize,
+        target: Option<DiagnosticTarget>,
+    },
+    Statistics,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum DiagnosticLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DiagnosticMark {
+    pub level: DiagnosticLevel,
+    pub range: Range<Pt>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DiagnosticTarget {
+    version: crate::buffer::DocumentVersion,
+    point: crate::buffer::Pt,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutputLine {
+    pub text: String,
+    pub style: OutputStyle,
+}
+
 #[derive(Default)]
 pub(crate) struct Console {
     pub open: bool,
     pub focus_on_show: bool,
     pub input: String,
-    pub output: VecDeque<String>,
+    pub output: VecDeque<OutputLine>,
     pub composing: bool,
     history: VecDeque<String>,
     recalled: Option<usize>,
@@ -48,11 +88,71 @@ pub(crate) struct Console {
 }
 
 impl Console {
-    fn print(&mut self, line: impl Into<String>) {
+    pub(super) fn print(&mut self, line: impl Into<String>) {
+        self.print_styled(line, OutputStyle::Text);
+    }
+
+    fn print_styled(&mut self, line: impl Into<String>, style: OutputStyle) {
         if self.output.len() == OUTPUT_LIMIT {
             self.output.pop_front();
         }
-        self.output.push_back(line.into());
+        self.output.push_back(OutputLine {
+            text: line.into(),
+            style,
+        });
+    }
+
+    fn print_diagnostic(
+        &mut self,
+        locale: Locale,
+        level: DiagnosticLevel,
+        message: &str,
+        location: Option<(u64, crate::buffer::Pt)>,
+        draft_revision: u64,
+        version: crate::buffer::DocumentVersion,
+    ) {
+        let label = locale.text(match level {
+            DiagnosticLevel::Error => "console-diagnostic-error",
+            DiagnosticLevel::Warning => "console-diagnostic-warning",
+            DiagnosticLevel::Info => "console-diagnostic-info",
+        });
+        let mut text = label.into_owned();
+        text.push_str(": ");
+        let severity_end = text.len();
+        let target = location.and_then(|(revision, point)| {
+            let line = (point.line + 1).into();
+            let position = if point.col == 0 {
+                locale.with("console-diagnostic-line", [("line", line)])
+            } else {
+                locale.with(
+                    "console-diagnostic-column",
+                    [("line", line), ("column", (point.col + 1).into())],
+                )
+            };
+            text.push_str(&position);
+            text.push_str(": ");
+            (revision == draft_revision).then_some(DiagnosticTarget { version, point })
+        });
+        let location_end = text.len();
+        text.push_str(message);
+        self.print_styled(
+            text,
+            OutputStyle::Diagnostic {
+                level,
+                severity_end,
+                location_end,
+                target,
+            },
+        );
+    }
+
+    fn echo(&mut self, command: &str) {
+        self.print_styled(format!("> {command}"), OutputStyle::Command { offset: 2 });
+    }
+
+    #[cfg(test)]
+    pub(super) fn output_text(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.output.iter().map(|line| line.text.as_str())
     }
 
     fn submit(&mut self) -> String {
@@ -250,6 +350,27 @@ impl App {
         })
     }
 
+    pub(crate) fn plugin_items(&self) -> Vec<Item> {
+        let plugins = &self.console.plugins;
+        plugins
+            .ids()
+            .filter(|id| self.available_plugin(id))
+            .map(|id| {
+                let name = plugins.command_name(id);
+                let title = plugins.title(id, self.locale);
+                let description = plugins
+                    .description(id, self.locale)
+                    .unwrap_or_else(|| self.locale.text("plugins-no-description"));
+                Item {
+                    label: name.to_owned(),
+                    title: (name != title).then(|| title.into_owned()),
+                    detail: description.split_whitespace().collect::<Vec<_>>().join(" "),
+                    cmd: Cmd::RunPlugin(id.to_owned()),
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn run_plugin(&mut self, name: &str, ctx: &egui::Context) {
         let label = self.console.plugins.command_name(name).to_owned();
         if self.console.plugins.arguments(name).is_some_and(|args| args.required) {
@@ -266,7 +387,7 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        self.console.print(format!("> :{label}"));
+        self.console.echo(&format!(":{label}"));
         self.execute_plugin(name, "", ctx);
     }
 
@@ -291,44 +412,112 @@ impl App {
         };
         tab.sync_editing_language(&self.grammars);
         let now = self.time * 1000.0;
-        let selection_only = command.steps.as_ref().is_some_and(|steps| {
-            steps.iter().all(|cmd| !cmd.edits_document())
-        });
-        let (result, output) = match command.run(&tab.buf, tab.is_read_only(), self.locale, now, args) {
-            Ok((draft, output)) => {
-                let selection_changed = tab.buf.regions() != draft.regions();
-                let changed = tab.buf.commit_plugin_draft(draft, now);
-                if changed || selection_changed || output.is_empty() {
-                    self.after_edit(ctx);
+        let selection_only = command
+            .steps
+            .as_ref()
+            .is_some_and(|steps| steps.iter().all(|cmd| !cmd.edits_document()));
+        let syntax = tab.grammar_scope(&self.grammars);
+        let (result, output, draft_revision, version, has_new_marks) =
+            match command.run(&tab.buf, tab.is_read_only(), self.locale, syntax, now, args) {
+                Ok(draft) => {
+                    let draft_revision = draft.buffer.revision();
+                    let selection_changed = tab.buf.regions() != draft.buffer.regions();
+                    let changed = tab.buf.commit_plugin_draft(draft.buffer, now);
+                    let version = tab.document_version();
+                    let marks_updated =
+                        draft.highlights.is_some() || draft.diagnostic_marks.is_some();
+                    let has_new_marks = draft
+                        .highlights
+                        .as_ref()
+                        .is_some_and(|ranges| !ranges.is_empty())
+                        || draft
+                            .diagnostic_marks
+                            .as_ref()
+                            .is_some_and(|marks| !marks.is_empty());
+                    if let Some(ranges) = draft.highlights {
+                        tab.set_plugin_highlights(ranges);
+                    }
+                    if let Some(marks) = draft.diagnostic_marks {
+                        tab.set_diagnostic_marks(marks);
+                    }
+                    if marks_updated {
+                        ctx.request_repaint();
+                    }
+                    if changed || selection_changed || (draft.output.is_empty() && !marks_updated) {
+                        self.after_edit(ctx);
+                    }
+                    let status =
+                        if changed || selection_only || marks_updated || !draft.output.is_empty() {
+                            "console-done"
+                        } else {
+                            "console-no-change"
+                        };
+                    (status, draft.output, draft_revision, version, has_new_marks)
                 }
-                let status = if changed || selection_only || !output.is_empty() {
-                    "console-done"
-                } else {
-                    "console-no-change"
-                };
-                (status, output)
-            }
-            Err(error) => {
-                self.console.print(self.locale.with(
-                    "console-plugin-run-error",
-                    [("name", self.console.plugins.command_name(id).into()), ("error", error.to_string().into())],
-                ));
-                self.set_message("console-plugin-failed");
-                return;
-            }
-        };
+                Err(error) => {
+                    self.console.print(self.locale.with(
+                        "console-plugin-run-error",
+                        [
+                            ("name", self.console.plugins.command_name(id).into()),
+                            ("error", error.to_string().into()),
+                        ],
+                    ));
+                    self.set_message("console-plugin-failed");
+                    return;
+                }
+            };
+        if (has_new_marks || !output.is_empty()) && !self.console.open {
+            self.toggle_console(ctx);
+        }
         if output.is_empty() {
             self.console.print(self.locale.text(result));
         } else {
-            if !self.console.open {
-                self.toggle_console(ctx);
-            }
             for line in output {
-                self.console.print(line);
+                match line {
+                    plugin::PluginOutput::Text(text) => {
+                        self.console.print_styled(text, OutputStyle::Plugin)
+                    }
+                    plugin::PluginOutput::Diagnostic {
+                        level,
+                        message,
+                        location,
+                    } => {
+                        self.console.print_diagnostic(
+                            self.locale,
+                            level,
+                            &message,
+                            location,
+                            draft_revision,
+                            version,
+                        );
+                    }
+                }
             }
             ctx.request_repaint();
         }
+        if has_new_marks {
+            self.console
+                .print_help_command(self.locale, "console-marks-hint", "clear-marks");
+        }
         self.set_message(result);
+    }
+
+    pub(crate) fn show_console_diagnostic(
+        &mut self,
+        target: DiagnosticTarget,
+        ctx: &egui::Context,
+    ) {
+        let current = self
+            .tabs
+            .iter()
+            .any(|tab| tab.document_version() == target.version);
+        if !current {
+            self.set_message("console-diagnostic-stale");
+            return;
+        }
+        self.select_tab(target.version.tab, ctx);
+        self.goto_point(target.point);
+        ctx.request_repaint();
     }
 
     pub(crate) fn toggle_console(&mut self, ctx: &egui::Context) {
@@ -355,7 +544,7 @@ impl App {
             self.console.output.clear();
             return;
         }
-        self.console.print(format!("> {command}"));
+        self.console.echo(&command);
         let locale = self.locale;
         let (name, args) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
         let args = args.trim();
@@ -365,21 +554,32 @@ impl App {
         }
         match name {
             "help" => self.console.show_help(args, locale),
+            "clear-marks" if args.is_empty() => {
+                if let Some(tab) = self.tabs.get_mut(self.cur) {
+                    tab.clear_plugin_marks();
+                    self.console.print(locale.text("console-marks-cleared"));
+                } else {
+                    self.console.print(locale.text("console-unavailable"));
+                }
+            }
             "stats" if args.is_empty() => {
                 if let Some(buf) = self.buf() {
                     let lines = buf.text_line_count();
                     let chars: usize = (0..lines).map(|line| buf.line_len(line)).sum();
-                    self.console.print(locale.with(
-                        "console-stats",
-                        [
-                            ("lines", lines.into()),
-                            ("chars", chars.into()),
-                            ("selected", buf.selected_char_count().into()),
-                        ],
-                    ));
+                    self.console.print_styled(
+                        locale.with(
+                            "console-stats",
+                            [
+                                ("lines", lines.into()),
+                                ("chars", chars.into()),
+                                ("selected", buf.selected_char_count().into()),
+                            ],
+                        ),
+                        OutputStyle::Statistics,
+                    );
                 }
             }
-            "clear" | "stats" => self.console.print(locale.text("console-no-args")),
+            "clear" | "clear-marks" | "stats" => self.console.print(locale.text("console-no-args")),
             "goto-line" => self.console_goto_line(args.parse().ok()),
             _ => {
                 if let Some(cmd) = edit_command(name) {

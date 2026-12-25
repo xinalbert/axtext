@@ -5,7 +5,11 @@ def _integer_option(default, error):
     return int(options[0]) if options else default
 
 def todo_list():
-    """List lines containing TODO: or FIXME: with their document line numbers. Count is 1 to 100 and defaults to 20.
+    """Title: List TODO and FIXME Lines
+    List lines containing TODO: or FIXME: with their document line numbers. Count is 1 to 100 and defaults to 20.
+    @locale zh-CN
+    Title: 列出待办和待修复项
+    列出含有 TODO: 或 FIXME: 的行及其行号。默认显示 20 条，可指定 1 到 100 条。
     Usage: [count]
     Example: 5
     Example: 50
@@ -33,7 +37,11 @@ def todo_list():
         print("Showing {} of {} matching lines".format(limit, matches))
 
 def number_lines():
-    """Prefix each document line with a number and a tab, including blank lines. Start at 1 by default.
+    """Title: Number Lines
+    Prefix each document line with a number and a tab, including blank lines. Start at 1 by default.
+    @locale zh-CN
+    Title: 为每行添加行号
+    在每行开头加上序号和制表符，包括空行。默认从 1 开始，可指定起始序号。
     Usage: [start]
     Example: 0
     Example: 100
@@ -49,7 +57,12 @@ def number_lines():
     replace_text("\n".join(numbered) + ("\n" if content.endswith("\n") else ""))
 
 def join_comma():
-    """Trim nonblank lines in the document and join them with commas on one line."""
+    """Title: Join Lines with Commas
+    Trim nonblank lines in the document and join them with commas on one line.
+    @locale zh-CN
+    Title: 用逗号合并行
+    去掉非空行首尾的空白，再用逗号把它们合并为一行。
+    """
     content = text()
     items = [line.strip() for line in content.split("\n") if line.strip()]
     if items:

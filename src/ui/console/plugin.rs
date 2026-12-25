@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 mod script;
+pub(super) use script::PluginOutput;
 pub(super) use script::Command;
 
 struct BundledCommand {
@@ -134,6 +135,54 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         label: "plugins-fastq-stats",
         help: "plugins-help-fastq-stats",
     },
+    BundledCommand {
+        id: "plugin.built_in.pdb_check",
+        name: "pdb_check",
+        label: "plugins-pdb-check",
+        help: "plugins-help-pdb-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.mdp_check",
+        name: "mdp_check",
+        label: "plugins-mdp-check",
+        help: "plugins-help-mdp-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.leap_check",
+        name: "leap_check",
+        label: "plugins-leap-check",
+        help: "plugins-help-leap-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.itp_check",
+        name: "itp_check",
+        label: "plugins-itp-check",
+        help: "plugins-help-itp-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.top_check",
+        name: "top_check",
+        label: "plugins-top-check",
+        help: "plugins-help-top-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.inpcrd_check",
+        name: "inpcrd_check",
+        label: "plugins-inpcrd-check",
+        help: "plugins-help-inpcrd-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.prmtop_check",
+        name: "prmtop_check",
+        label: "plugins-prmtop-check",
+        help: "plugins-help-prmtop-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.packmol_check",
+        name: "packmol_check",
+        label: "plugins-packmol-check",
+        help: "plugins-help-packmol-check",
+    },
 ];
 
 pub(crate) struct Plugins {
@@ -156,6 +205,9 @@ impl Default for Plugins {
         plugins
             .load("built_in", "sequence.star", include_str!("sequence.star"))
             .expect("bundled sequence plugins compile");
+        plugins
+            .load("built_in", "simulation.star", include_str!("simulation.star"))
+            .expect("bundled simulation plugins compile");
         plugins.refresh_aliases();
         plugins
     }
@@ -228,13 +280,18 @@ impl Plugins {
         if let Some(command) = bundled_command(id) {
             return Some(locale.text(command.help));
         }
-        self.commands.get(id)?.description.as_deref().map(Cow::Borrowed)
+        self.commands.get(id)?.description(locale).map(Cow::Borrowed)
     }
 
-    pub(crate) fn menu_label<'a>(&self, id: &'a str, locale: Locale) -> Cow<'a, str> {
+    pub(super) fn title<'a>(&'a self, id: &'a str, locale: Locale) -> Cow<'a, str> {
         match bundled_command(id) {
             Some(command) => locale.text(command.label),
-            None => Cow::Borrowed(self.command_name(id)),
+            None => Cow::Borrowed(
+                self.commands
+                    .get(id)
+                    .and_then(|command| command.title(locale))
+                    .unwrap_or_else(|| self.command_name(id)),
+            ),
         }
     }
 

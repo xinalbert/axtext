@@ -10,6 +10,12 @@ use egui::{os::OperatingSystem, Context, Key, Modifiers};
 impl App {
     pub(super) fn on_key(&mut self, key: egui::Key, m: &Modifiers, repeat: bool, ctx: &egui::Context) {
         use Cmd::*;
+        if key == Key::P && m.command && !m.alt && !m.shift && self.chord.is_none() {
+            if !repeat {
+                self.intents.push(Intent::Cmd(PluginPalette));
+            }
+            return;
+        }
         let field = self.focused_field(ctx);
         let console_focused = field == Some(console_id()) || field == Some(console_output_id());
         if key == Key::Escape
@@ -350,7 +356,7 @@ impl App {
             (true, true, false, egui::Key::F) => Replace,
             (true, false, true, egui::Key::F) => FindAll,
             (true, false, false, egui::Key::I) => IncrementalFind,
-            (true, false, false, egui::Key::P) | (true, false, false, egui::Key::T) => GotoOverlay,
+            (true, false, false, egui::Key::T) => GotoOverlay,
             (true, false, true, egui::Key::P) => CommandPalette,
             (true, false, false, egui::Key::M) => ToggleMinimap,
             (true, true, false, egui::Key::U) => Lowercase,

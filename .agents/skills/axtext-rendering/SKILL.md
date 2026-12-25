@@ -32,10 +32,32 @@ description: Change or verify axtext visual behavior, including editor and panel
   page and latest-output jumps. Wheel and trackpad scrolling keep egui's own
   behavior. The console scroll component test checks that arrivals preserve the
   viewing position while reading earlier output.
+- Measure the console input's wrapped galley before positioning the scrollback.
+  Use the same width and margins to render the input. Keep the single-line
+  text widget for clipboard normalization and give its wrapped rows their own
+  scroll area. Egui still paints the placeholder on the first paste into an
+  empty field, so reveal the last row on the next pass. The
+  `console_wraps_long_commands_and_scrolls_to_the_caret` test verifies this and
+  checks that recalled commands keep the caret in view.
+- Keep console output highlighting in the selectable transcript's LayoutJob.
+  Mark commands, localized help spans, and completions when adding them to
+  the transcript so rendering does not interpret document text as commands.
+  Verify the theme colors and copying with the console component tests.
+- Draw editor diagnostic underlines from `Doc::range_rects_on_line` so a
+  range follows wrapping without changing glyph colors or caret geometry.
+  For an empty range, draw a glyph-width marker at the mapped caret position.
+  The `pdb_check_underlines_invalid_fields_and_expires_after_an_edit` test
+  checks separated fields, wrapping, and expiry after editing.
 - For a bundled standalone TextMate grammar, use `fileTypes` to associate
   extensions. For multiline rules, carry the tokenization state across lines
   in `src/grammars.rs` tests so the closing delimiter and the following line
   are both checked.
+- For stacked palette rows, set left alignment on each text atom. Setting
+  the container's alignment alone leaves shorter lines centered in their
+  cells. Include both lines, their gap, and the row padding in the height
+  used for virtual scrolling and keyboard paging. The
+  `palette_stacked_details_fit_and_share_the_result_hit_area` test checks
+  truncation, shared left edges, and clicks on the description.
 - Use `add_input` in `src/view/settings.rs` for settings fields. A numeric
   `DragValue` switches from a button to a text field while editing, so the
   scoped style supplies both widget border strokes and the text focus stroke.

@@ -4,7 +4,7 @@
 
 ## Menus and default shortcuts
 
-The menus are **File**, **Edit**, **Search**, **View**, **Text**, **Window**, and
+The menus are **File**, **Edit**, **Search**, **View**, **Text**, **Plugins**, **Window**, and
 **Help**. **View** puts **Word Wrap** and **Column Rulers** at the top level and
 groups related controls under **Panels**, **Text Markers**, and **Font Size**.
 A checkmark shows when a toggle is on.
@@ -22,7 +22,8 @@ fold into **Menu** in narrow windows. On Linux, the menus sit above the tabs.
 | ⌘/ | Toggle comments |
 | ⌘F / ⌘⌥F / ⌘I | Find, replace or incremental find |
 | ⌥⇧⌘F (Ctrl+Alt+Shift+F on Windows/Linux) | Find in Files |
-| ⌘P / ⌘⇧P / Ctrl G | Go to file, open the command palette or go to line |
+| ⌘P (Ctrl+P on Windows/Linux) | Search plugins by name or description |
+| ⌘T / ⌘⇧P / Ctrl G | Go to file, open the command palette or go to line |
 | ⌘K ⌘B | Toggle the sidebar |
 | Tab | Insert a tab or spaces at the caret. Advance to the next stop within leading spaces in space indentation mode. Indent lines when text is selected. |
 | Shift + Tab | Outdent the current or selected lines |

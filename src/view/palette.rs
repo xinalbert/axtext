@@ -13,8 +13,9 @@ pub(super) fn overlay(app: &mut App, ctx: &egui::Context) {
     };
     let pal = app.pal;
     let id = crate::ui::palette_id();
+    let plugins = overlay.mode == OverlayMode::Plugins;
     let frame = pal.popup_frame(&ctx.global_style(), Margin::ZERO);
-    let style = CommandPaletteStyle {
+    let mut style = CommandPaletteStyle {
         fill: Color32::TRANSPARENT,
         border: Stroke::new(frame.stroke.width, Color32::TRANSPARENT),
         accent: pal.caret,
@@ -25,12 +26,27 @@ pub(super) fn overlay(app: &mut App, ctx: &egui::Context) {
         font: mono(theme::UI_FONT),
         detail_font: mono(theme::UI_FONT_SM),
     };
-    let palette = CommandPalette::new(id)
+    if plugins {
+        style.detail_font = egui::FontId::proportional(theme::UI_FONT_SM);
+        style.muted_text = theme::blend(pal.overlay_fg, 0.55, pal.text_dim);
+        style.selection_fill = theme::blend(pal.overlay_fg, 0.12, pal.overlay_bg);
+        style.hover_fill = theme::blend(pal.overlay_fg, 0.06, pal.overlay_bg);
+    }
+    let hint = app.locale.text("plugins-search-hint");
+    let empty = app.locale.text("plugins-no-matches");
+    let mut palette = CommandPalette::new(id)
         .prompt(prompt_text(overlay.mode))
         .width(OVERLAY_W)
         .top_offset(24.0 + app.reg.tabs.height().max(theme::TAB_BAR_H))
         .visible_rows(OVERLAY_ROWS)
         .style(style);
+    if plugins {
+        palette = palette
+            .hint(&hint)
+            .empty_message(&empty)
+            .stacked_detail(true)
+            .visible_rows(8);
+    }
     // Reserve the shared frame behind the palette widgets once the area is sized.
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id));
     let background = egui::AreaState::load(ctx, id)
@@ -41,7 +57,10 @@ pub(super) fn overlay(app: &mut App, ctx: &egui::Context) {
     });
     app.reg.palette = response.response.rect;
     if let Some(background) = background {
-        painter.set(background, frame.paint(app.reg.palette - frame.total_margin()));
+        painter.set(
+            background,
+            frame.paint(app.reg.palette - frame.total_margin()),
+        );
     }
     match response.inner {
         Some(CommandPaletteEvent::Submit(id)) => app.overlay_activate(id, ctx),
@@ -54,6 +73,10 @@ fn prompt_text(mode: OverlayMode) -> &'static str {
     match mode {
         OverlayMode::Files => "> ",
         OverlayMode::Commands => ": ",
-        OverlayMode::Syntax | OverlayMode::Language | OverlayMode::Whitespace | OverlayMode::ExternalCommands => "",
+        OverlayMode::Plugins
+        | OverlayMode::Syntax
+        | OverlayMode::Language
+        | OverlayMode::Whitespace
+        | OverlayMode::ExternalCommands => "",
     }
 }

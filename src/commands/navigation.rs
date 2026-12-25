@@ -127,16 +127,22 @@ impl App {
     }
 
     pub(crate) fn goto_line(&mut self, line: usize) {
+        self.goto_point(Pt::new(line, 0));
+    }
+
+    pub(crate) fn goto_point(&mut self, point: Pt) {
         let Some(t) = self.tabs.get_mut(self.cur) else {
             return;
         };
-        let last = t.buf.lines().len().saturating_sub(1);
-        let line = line.min(last);
-        t.show_line(line);
-        let y = t.doc.y_of(line);
-        t.buf.set_single_caret(Pt::new(line, 0));
+        let point = t.buf.clamp(point);
+        t.show_line(point.line);
+        let y = t.doc.y_of(point.line);
+        t.buf.set_single_caret(point);
         t.buf.scroll_y = (y - 300.0).max(0.0);
         self.layout_dirty = true;
+        if point.col != 0 {
+            self.scroll_to_caret();
+        }
     }
 
     pub(super) fn caret_edge(&mut self, to_end: bool, extend: bool) {

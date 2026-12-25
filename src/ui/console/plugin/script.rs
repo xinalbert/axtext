@@ -1,7 +1,13 @@
 //! Compiles a plugin once and exposes editor operations on a disposable buffer.
 
-use super::super::{find_editor_command, OUTPUT_LIMIT, PLUGIN_COMMANDS};
-use crate::{buffer::Buffer, cmd::Cmd, i18n::Locale};
+use super::super::{
+    find_editor_command, DiagnosticLevel, DiagnosticMark, OUTPUT_LIMIT, PLUGIN_COMMANDS,
+};
+use crate::{
+    buffer::{Buffer, Pt},
+    cmd::Cmd,
+    i18n::Locale,
+};
 use anyhow::{anyhow, bail, ensure, Result};
 use starlark::{
     any::ProvidesStaticType,
@@ -12,11 +18,16 @@ use starlark::{
         ast::{ArgumentP, AstLiteral, AstStmt, ExprP, StmtP},
         AstModule, Dialect,
     },
-    values::{none::NoneType, Heap, OwnedFrozenValue, Value},
+    values::{
+        list::UnpackList,
+        none::{NoneOr, NoneType},
+        Heap, OwnedFrozenValue, Value,
+    },
 };
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    ops::Range,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -27,6 +38,24 @@ const TICK_LIMIT: u64 = 200_000;
 const TIME_LIMIT: Duration = Duration::from_secs(1);
 const PRINT_LIMIT: usize = 64 * 1024;
 
+type ScriptPoint = (i32, i32);
+
+pub(in super::super) struct RunResult {
+    pub buffer: Buffer,
+    pub output: Vec<PluginOutput>,
+    pub highlights: Option<Vec<Range<Pt>>>,
+    pub diagnostic_marks: Option<Vec<DiagnosticMark>>,
+}
+
+pub(in super::super) enum PluginOutput {
+    Text(String),
+    Diagnostic {
+        level: DiagnosticLevel,
+        message: String,
+        location: Option<(u64, Pt)>,
+    },
+}
+
 pub(in super::super) struct Arguments {
     pub usage: String,
     pub examples: Vec<String>,
@@ -34,28 +63,78 @@ pub(in super::super) struct Arguments {
 }
 
 pub(in super::super) struct Command {
-    pub description: Option<String>,
+    help: CommandHelp,
     pub arguments: Option<Arguments>,
     // Straight-line recipes can show their steps in help and expose read-only availability.
     pub steps: Option<Vec<&'static Cmd>>,
     function: OwnedFrozenValue,
 }
 
+#[derive(Default)]
+struct HelpText {
+    title: Option<String>,
+    description: Option<String>,
+}
+
+impl HelpText {
+    fn parse(text: &str) -> Self {
+        let text = text.trim();
+        let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+        let (title, description) = match first.strip_prefix("Title:") {
+            Some(title) => (
+                Some(title.trim()).filter(|title| !title.is_empty()),
+                rest.trim(),
+            ),
+            None => (None, text),
+        };
+        Self {
+            title: title.map(str::to_owned),
+            description: (!description.is_empty()).then(|| description.to_owned()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct CommandHelp {
+    default: HelpText,
+    localized: BTreeMap<String, HelpText>,
+}
+
 impl Command {
+    pub(super) fn title(&self, locale: Locale) -> Option<&str> {
+        self.help
+            .localized
+            .get(locale.tag())
+            .and_then(|help| help.title.as_deref())
+            .or(self.help.default.title.as_deref())
+    }
+
+    pub(super) fn description(&self, locale: Locale) -> Option<&str> {
+        self.help
+            .localized
+            .get(locale.tag())
+            .and_then(|help| help.description.as_deref())
+            .or(self.help.default.description.as_deref())
+    }
+
     pub fn run(
         &self,
         buf: &Buffer,
         read_only: bool,
         locale: Locale,
+        syntax: Option<&str>,
         now: f64,
         args: &str,
-    ) -> Result<(Buffer, Vec<String>)> {
+    ) -> Result<RunResult> {
         check_size(buf.plugin_text_bytes())?;
         let draft = Draft {
             buffer: RefCell::new(buf.plugin_draft()),
             output: RefCell::new(Output::default()),
+            highlights: RefCell::new(None),
+            diagnostic_marks: RefCell::new(None),
             read_only,
             locale,
+            syntax: syntax.map(str::to_owned),
             now,
             args: args.split_whitespace().map(str::to_owned).collect(),
         };
@@ -68,7 +147,26 @@ impl Command {
                 .map_err(starlark_error)?;
             check_limits(&eval, start)
         })?;
-        Ok((draft.buffer.into_inner(), draft.output.into_inner().lines))
+        let buffer = draft.buffer.into_inner();
+        let highlights = draft.highlights.into_inner().map(|(revision, ranges)| {
+            if revision == buffer.revision() {
+                ranges
+            } else {
+                Vec::new()
+            }
+        });
+        let diagnostic_marks = draft.diagnostic_marks.into_inner().map(|marks| {
+            marks
+                .into_iter()
+                .filter_map(|(revision, mark)| (revision == buffer.revision()).then_some(mark))
+                .collect()
+        });
+        Ok(RunResult {
+            buffer,
+            output: draft.output.into_inner().lines,
+            highlights,
+            diagnostic_marks,
+        })
     }
 }
 
@@ -106,15 +204,15 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
             },
             None => (None, body),
         };
-        let (description, arguments) = match docstring {
+        let (help, arguments) = match docstring {
             Some(docstring) => command_help(name, docstring)?,
-            None => (None, None),
+            None => (CommandHelp::default(), None),
         };
         let steps = body.iter().map(literal_step).collect::<Result<Vec<_>>>()?;
         let steps = steps.into_iter().collect::<Option<Vec<_>>>();
         ensure!(
             functions
-                .insert(name.clone(), (description, arguments, steps))
+                .insert(name.clone(), (help, arguments, steps))
                 .is_none(),
             "Duplicate plugin command {name}"
         );
@@ -134,7 +232,7 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
 
     functions
         .into_iter()
-        .map(|(name, (description, arguments, steps))| {
+        .map(|(name, (help, arguments, steps))| {
             let function = frozen.get(&name)?;
             ensure!(
                 function.value().get_type() == "function",
@@ -143,7 +241,7 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
             Ok((
                 name,
                 Command {
-                    description,
+                    help,
                     arguments,
                     steps,
                     function,
@@ -153,9 +251,38 @@ pub(super) fn compile(filename: &str, source: &str) -> Result<BTreeMap<String, C
         .collect()
 }
 
-fn command_help(name: &str, docstring: &str) -> Result<(Option<String>, Option<Arguments>)> {
+fn command_help(name: &str, docstring: &str) -> Result<(CommandHelp, Option<Arguments>)> {
+    let (docstring, arguments) = command_arguments(name, docstring.trim())?;
     let docstring = docstring.trim();
-    let mut body = docstring;
+    let line_starts = std::iter::once(0).chain(docstring.match_indices('\n').map(|(end, _)| end + 1));
+    let mut sections = line_starts
+        .filter_map(|start| {
+            let header = docstring[start..].lines().next()?.trim();
+            Some((start, header.strip_prefix("@locale ")?))
+        })
+        .peekable();
+    let default_end = sections.peek().map_or(docstring.len(), |&(start, _)| start);
+    let mut localized = BTreeMap::new();
+    while let Some((start, tag)) = sections.next() {
+        let end = sections.peek().map_or(docstring.len(), |&(start, _)| start);
+        let block = &docstring[start..end];
+        let text = block.split_once('\n').map_or("", |(_, text)| text);
+        ensure!(
+            localized
+                .insert(tag.trim().to_owned(), HelpText::parse(text))
+                .is_none(),
+            "Plugin command {name} has more than one @locale {tag} section"
+        );
+    }
+    let help = CommandHelp {
+        default: HelpText::parse(&docstring[..default_end]),
+        localized,
+    };
+    Ok((help, arguments))
+}
+
+fn command_arguments<'a>(name: &str, mut body: &'a str) -> Result<(&'a str, Option<Arguments>)> {
+    let original = body;
     let mut examples = Vec::new();
     while let Some((rest, line)) = body.rsplit_once('\n') {
         let Some(example) = line.trim().strip_prefix("Example:") else {
@@ -165,17 +292,20 @@ fn command_help(name: &str, docstring: &str) -> Result<(Option<String>, Option<A
         body = rest;
     }
     let (description, usage_line) = body.rsplit_once('\n').unwrap_or(("", body));
-    let Some(usage) = usage_line.trim().strip_prefix("Usage:").filter(|_| !examples.is_empty()) else {
-        return Ok((Some(docstring.to_owned()), None));
+    let Some(usage) = usage_line
+        .trim()
+        .strip_prefix("Usage:")
+        .filter(|_| !examples.is_empty())
+    else {
+        return Ok((original, None));
     };
     let usage = usage.trim();
     ensure!(
         usage.starts_with(['<', '[']) && examples.iter().all(|example| !example.is_empty()),
         "Plugin command {name} needs Usage starting with < or [ and nonempty Example lines"
     );
-    let description = description.trim();
     Ok((
-        (!description.is_empty()).then(|| description.to_owned()),
+        description,
         Some(Arguments {
             usage: usage.to_owned(),
             examples: examples.into_iter().rev().map(str::to_owned).collect(),
@@ -244,28 +374,37 @@ fn check_limits(eval: &Evaluator, start: Instant) -> Result<()> {
 struct Draft {
     buffer: RefCell<Buffer>,
     output: RefCell<Output>,
+    highlights: RefCell<Option<(u64, Vec<Range<Pt>>)>>,
+    diagnostic_marks: RefCell<Option<Vec<(u64, DiagnosticMark)>>>,
     read_only: bool,
     locale: Locale,
+    syntax: Option<String>,
     now: f64,
     args: Vec<String>,
 }
 
 #[derive(Default)]
 struct Output {
-    lines: Vec<String>,
+    lines: Vec<PluginOutput>,
     bytes: usize,
 }
 
 impl Output {
-    fn append(&mut self, message: &str) -> Result<()> {
-        let bytes = self.bytes + message.len() + 1;
-        let lines = message.split('\n');
+    fn reserve(&mut self, bytes: usize, lines: usize) -> Result<()> {
+        let bytes = self.bytes + bytes + 1;
         ensure!(
-            bytes <= PRINT_LIMIT && self.lines.len() + lines.clone().count() <= OUTPUT_LIMIT,
+            bytes <= PRINT_LIMIT && self.lines.len() + lines <= OUTPUT_LIMIT,
             "Plugin output exceeds 64 KiB or 400 lines"
         );
-        self.lines.extend(lines.map(str::to_owned));
         self.bytes = bytes;
+        Ok(())
+    }
+
+    fn append(&mut self, message: &str) -> Result<()> {
+        let lines = message.split('\n');
+        self.reserve(message.len(), lines.clone().count())?;
+        self.lines
+            .extend(lines.map(|line| PluginOutput::Text(line.to_owned())));
         Ok(())
     }
 }
@@ -302,6 +441,56 @@ fn check_size(bytes: usize) -> Result<()> {
     Ok(())
 }
 
+fn document_point((line, column): ScriptPoint, buffer: &Buffer) -> Result<Pt> {
+    ensure!(line > 0 && column > 0, "Document coordinates start at 1");
+    let point = Pt::new(line as usize - 1, column as usize - 1);
+    ensure!(
+        buffer.clamp(point) == point,
+        "Coordinate ({line}, {column}) is outside the document"
+    );
+    Ok(point)
+}
+
+fn script_point(point: Pt) -> (usize, usize) {
+    (point.line + 1, point.col + 1)
+}
+
+fn document_range(start: ScriptPoint, end: ScriptPoint, buffer: &Buffer) -> Result<Range<Pt>> {
+    let start = document_point(start, buffer)?;
+    let end = document_point(end, buffer)?;
+    ensure!(start <= end, "Range end must be at or after its start");
+    Ok(start..end)
+}
+
+fn apply_replacements<'a>(
+    draft: &Draft,
+    edits: impl IntoIterator<Item = (ScriptPoint, ScriptPoint, &'a str)>,
+) -> Result<NoneType> {
+    draft.writable()?;
+    let mut buffer = draft.buffer.borrow_mut();
+    let mut bytes = 0;
+    let mut edits = edits
+        .into_iter()
+        .map(|(start, end, value)| {
+            bytes += value.len();
+            check_size(bytes)?;
+            Ok((document_range(start, end, &buffer)?, value))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    edits.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    ensure!(
+        edits.windows(2).all(|pair| {
+            let (right, left) = (&pair[0].0, &pair[1].0);
+            left.start < right.start && left.end <= right.start
+        }),
+        "Replacement ranges must not overlap or share a start"
+    );
+    if buffer.replace_ranges(edits, draft.now).is_some() {
+        draft.finish_edit(&mut buffer)?;
+    }
+    Ok(NoneType)
+}
+
 #[starlark_module]
 fn editor_api(builder: &mut GlobalsBuilder) {
     fn args(eval: &mut Evaluator) -> anyhow::Result<Vec<String>> {
@@ -331,6 +520,76 @@ fn editor_api(builder: &mut GlobalsBuilder) {
         Ok(active_draft(eval)?.buffer.borrow().plugin_text())
     }
 
+    fn cursor(eval: &mut Evaluator) -> anyhow::Result<(usize, usize)> {
+        Ok(script_point(active_draft(eval)?.buffer.borrow().head()))
+    }
+
+    fn carets(eval: &mut Evaluator) -> anyhow::Result<Vec<(usize, usize)>> {
+        let buffer = active_draft(eval)?.buffer.borrow();
+        Ok(buffer
+            .regions()
+            .iter()
+            .map(|region| script_point(region.head))
+            .collect())
+    }
+
+    fn selections(eval: &mut Evaluator) -> anyhow::Result<Vec<((usize, usize), (usize, usize))>> {
+        let buffer = active_draft(eval)?.buffer.borrow();
+        Ok(buffer
+            .regions()
+            .iter()
+            .filter(|region| !region.is_empty())
+            .map(|region| {
+                let range = region.range();
+                (script_point(range.start), script_point(range.end))
+            })
+            .collect())
+    }
+
+    fn range_text(
+        start: ScriptPoint,
+        end: ScriptPoint,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<String> {
+        let buffer = active_draft(eval)?.buffer.borrow();
+        Ok(buffer.text_in(document_range(start, end, &buffer)?))
+    }
+
+    fn replace_range(
+        start: ScriptPoint,
+        end: ScriptPoint,
+        value: &str,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<NoneType> {
+        apply_replacements(active_draft(eval)?, [(start, end, value)])
+    }
+
+    fn replace_ranges(
+        edits: UnpackList<(ScriptPoint, ScriptPoint, &str)>,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<NoneType> {
+        apply_replacements(active_draft(eval)?, edits)
+    }
+
+    fn file_name(eval: &mut Evaluator) -> anyhow::Result<NoneOr<String>> {
+        let buffer = active_draft(eval)?.buffer.borrow();
+        Ok(NoneOr::from_option(
+            buffer
+                .path
+                .as_deref()
+                .and_then(std::path::Path::file_name)
+                .map(|name| name.to_string_lossy().into_owned()),
+        ))
+    }
+
+    fn syntax(eval: &mut Evaluator) -> anyhow::Result<NoneOr<String>> {
+        Ok(NoneOr::from_option(active_draft(eval)?.syntax.clone()))
+    }
+
+    fn locale(eval: &mut Evaluator) -> anyhow::Result<&'static str> {
+        Ok(active_draft(eval)?.locale.tag())
+    }
+
     fn selection(
         #[starlark(require = named, default = false)] single: bool,
         eval: &mut Evaluator,
@@ -341,6 +600,32 @@ fn editor_api(builder: &mut GlobalsBuilder) {
             "Select one contiguous range of text"
         );
         Ok(buffer.selection_text())
+    }
+
+    fn set_highlights(
+        ranges: UnpackList<(ScriptPoint, ScriptPoint)>,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<NoneType> {
+        let draft = active_draft(eval)?;
+        let buffer = draft.buffer.borrow();
+        let mut highlights = Vec::with_capacity(ranges.items.len());
+        for (start, end) in ranges {
+            let start = document_point(start, &buffer)?;
+            let end = document_point(end, &buffer)?;
+            ensure!(start < end, "Highlight end must come after its start");
+            highlights.push(start..end);
+        }
+        draft
+            .highlights
+            .replace(Some((buffer.revision(), highlights)));
+        Ok(NoneType)
+    }
+
+    fn clear_highlights(eval: &mut Evaluator) -> anyhow::Result<NoneType> {
+        let draft = active_draft(eval)?;
+        let revision = draft.buffer.borrow().revision();
+        draft.highlights.replace(Some((revision, Vec::new())));
+        Ok(NoneType)
     }
 
     fn parse_number<'v>(value: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
@@ -357,6 +642,79 @@ fn editor_api(builder: &mut GlobalsBuilder) {
 
     fn print(message: &str, eval: &mut Evaluator) -> anyhow::Result<NoneType> {
         active_draft(eval)?.output.borrow_mut().append(message)?;
+        Ok(NoneType)
+    }
+
+    fn diagnostic(
+        level: &str,
+        message: &str,
+        #[starlark(default = NoneOr::None)] line: NoneOr<i32>,
+        #[starlark(default = NoneOr::None)] column: NoneOr<i32>,
+        #[starlark(require = named, default = NoneOr::None)] end_column: NoneOr<i32>,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<NoneType> {
+        let draft = active_draft(eval)?;
+        let line = line.into_option();
+        let column = column.into_option();
+        let end_column = end_column.into_option();
+        let level = match level {
+            "error" => DiagnosticLevel::Error,
+            "warning" => DiagnosticLevel::Warning,
+            "info" => DiagnosticLevel::Info,
+            _ => bail!("Diagnostic level must be error, warning, or info"),
+        };
+        ensure!(
+            !message.trim().is_empty() && !message.contains(['\r', '\n']),
+            "Diagnostic message must contain one nonempty line"
+        );
+        ensure!(
+            line.is_some() || (column.is_none() && end_column.is_none()),
+            "A diagnostic column requires a line"
+        );
+        let buffer = draft.buffer.borrow();
+        let location = line
+            .map(|line| document_point((line, column.unwrap_or(1)), &buffer))
+            .transpose()?;
+        let revision = buffer.revision();
+        let mark = match (line, location, end_column) {
+            (Some(line), Some(start), Some(end_column)) => {
+                let end = document_point((line, end_column), &buffer)?;
+                ensure!(
+                    start <= end,
+                    "Diagnostic end column must be at or after its start"
+                );
+                Some(start..end)
+            }
+            (_, Some(start), None) if level != DiagnosticLevel::Info => {
+                let line_len = buffer.line_len(start.line);
+                let end_column = if column.is_some() {
+                    (start.col + 1).min(line_len)
+                } else {
+                    line_len
+                };
+                Some(start..Pt::new(start.line, end_column))
+            }
+            _ => None,
+        };
+        let mut output = draft.output.borrow_mut();
+        output.reserve(message.len(), 1)?;
+        let mut marks = draft.diagnostic_marks.borrow_mut();
+        let marks = marks.get_or_insert_with(Vec::new);
+        if let Some(range) = mark {
+            marks.push((revision, DiagnosticMark { level, range }));
+        }
+        output.lines.push(PluginOutput::Diagnostic {
+            level,
+            message: message.to_owned(),
+            location: location.map(|point| (revision, point)),
+        });
+        Ok(NoneType)
+    }
+
+    fn clear_diagnostic_marks(eval: &mut Evaluator) -> anyhow::Result<NoneType> {
+        active_draft(eval)?
+            .diagnostic_marks
+            .replace(Some(Vec::new()));
         Ok(NoneType)
     }
 

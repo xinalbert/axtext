@@ -28,7 +28,12 @@ def _lengths(content):
     return records
 
 def fasta_stats():
-    """Report the record count and total, shortest, and longest sequence lengths in the active FASTA document."""
+    """Title: FASTA Summary
+    Report the record count and total, shortest, and longest sequence lengths in the active FASTA document.
+    @locale zh-CN
+    Title: FASTA 序列概览
+    统计当前 FASTA 文档的记录数、总长度、最短和最长序列长度。
+    """
     lengths = [length for _, length in _lengths(text())]
     total = 0
     for length in lengths:
@@ -38,7 +43,12 @@ def fasta_stats():
     ))
 
 def fasta_lengths():
-    """List identifiers and sequence lengths for the first 100 records in the active FASTA document."""
+    """Title: FASTA Sequence Lengths
+    List identifiers and sequence lengths for the first 100 records in the active FASTA document.
+    @locale zh-CN
+    Title: FASTA 逐条长度
+    列出当前 FASTA 文档前 100 条记录的标识符和序列长度。
+    """
     records = _lengths(text())
     print("ID\tLength")
     for identifier, length in records[:100]:

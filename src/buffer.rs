@@ -339,7 +339,7 @@ impl Buffer {
         }
     }
 
-    fn text_in(&self, range: Range<Pt>) -> String {
+    pub(crate) fn text_in(&self, range: Range<Pt>) -> String {
         let mut text = String::new();
         self.append_range(range, &mut text);
         text

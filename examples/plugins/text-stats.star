@@ -2,7 +2,12 @@ def _input():
     return selection() or text()
 
 def word_count():
-    """Count whitespace-separated words and nonblank lines in the selection or document."""
+    """Title: Word and Line Count
+    Count whitespace-separated words and nonblank lines in the selection or document.
+    @locale zh-CN
+    Title: 统计词数和非空行
+    统计选区或全文中的非空行数，以及按空白字符分隔的词数。
+    """
     content = _input()
     nonblank = 0
     for line in content.split("\n"):
@@ -11,7 +16,11 @@ def word_count():
     print("Words: {} | Nonblank lines: {}".format(len(content.split()), nonblank))
 
 def word_freq():
-    """Show the most frequent whitespace-separated words, ignoring case and keeping punctuation. Count is 1 to 100 and defaults to 10.
+    """Title: Word Frequencies
+    Show the most frequent whitespace-separated words, ignoring case and keeping punctuation. Count is 1 to 100 and defaults to 10.
+    @locale zh-CN
+    Title: 统计词频
+    按空白字符分词，忽略大小写，保留标点。默认显示前 10 项，可指定 1 到 100 项。
     Usage: [count]
     Example: 5
     Example: 20

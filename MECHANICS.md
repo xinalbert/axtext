@@ -160,7 +160,7 @@ or Plain Text.
 | Text line tools | Sort, exact deduplication, blank-line removal and trimming use whole logical lines. With one empty selection the scope is the document. Adjacent selection ranges form one group. Each edit is one undo step. | `src/buffer/text_tools.rs` |
 | Custom editor shortcuts | The `key_bindings` object stores user overrides for the default [editor shortcuts](docs/shortcuts.md#custom-editor-shortcuts). The settings form records single key combinations and writes to the shared JSON draft. Configured keys use stable command IDs and are dispatched while the document has focus. | `src/prefs/key_bindings.rs`, `src/ui/keys.rs` and `src/ui/settings_page/shortcuts.rs` |
 | External commands | `external_commands` defaults to an empty list. User commands run from the palette or an editor shortcut, with path substitution in individual arguments and working directory. Each window runs one program at a time and displays stdout, stderr and exit status in the read-only output panel. Output lines are capped at 4096 input bytes and the panel holds 400 lines. | `src/prefs/external_commands.rs`, `src/ui/external_commands.rs` and `src/ui.rs` |
-| Command console history | The window keeps 100 command entries and 400 output entries. Output scrolls independently of the editor and follows new entries at the bottom. Command input is capped at 1,024 characters. Each window loads Starlark `.star` plugins up to 64 KiB each from `plugins/` beside the user's preferences. Opening the console or choosing Plugins → Reload Plugins refreshes the list for that window. Plugins process up to 8 MiB of document text. The interpreter checks a one-second execution deadline, 200,000 ticks, and 64 MiB of interpreter heap. Each successful plugin can print up to 400 lines and 64 KiB including newlines. | `src/ui/console.rs` and `src/view/console.rs` |
+| Command console history | The window keeps 100 command entries and 400 output entries. Output scrolls independently of the editor and follows new entries at the bottom. Command input is capped at 1,024 characters and wraps to the pane width. It grows to five display lines where the pane has space and scrolls within the field beyond that. Each window loads Starlark `.star` plugins up to 64 KiB each from `plugins/` beside the user's preferences. Opening the console or choosing Plugins → Reload Plugins refreshes the list for that window. Plugins process up to 8 MiB of document text. The interpreter checks a one-second execution deadline, 200,000 ticks, and 64 MiB of interpreter heap. Each successful plugin can print up to 400 lines and 64 KiB including newlines. | `src/ui/console.rs` and `src/view/console.rs` |
 | Code snippets | Python `def` and Rust `fn` expand with Tab. The `snippets` preference replaces the default templates by language and prefix. Expansion uses a single caret, inherits indentation and creates one undo step. Tab and Shift+Tab navigate numbered stops. | `data/Preferences.default.jsonc`, `src/prefs/snippets.rs` and `src/buffer/snippets.rs` |
 | Find Across File Pages | Searches the preview file with a literal query of up to 4,096 characters and returns up to 2,000 results. A result opens its starting page. The search and jump check the file stamp. | `src/project_search/preview.rs` and `src/ui/project_search.rs` |
 | Find in Files | Searches all sidebar roots in the background. Single-file search options and shortcuts are separate. The file size limit is 32 MiB and the result limit is 2,000 matches. The current window's loaded buffers take precedence over disk reads. | `src/project_search.rs`, `src/ui/project_search.rs` and `src/view/project_search.rs` |
@@ -202,7 +202,7 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `super+shift+u`/`super+ctrl+u` upper/lowercase · `super+shift+j` join_lines · `super+l` select_line ·
 `primary+shift+up/down` select_lines · `super+g`/`super+shift+g` find_next/find_prev ·
 `super+f` incremental_find panel · `super+alt+f` replace panel · `super+i` incremental find ·
-`super+p` goto overlay · `super+t` command palette · `super+shift+p` command palette ·
+`super+p` plugin search · `super+t` goto file · `super+shift+p` command palette ·
 `primary+g` goto line · `super+alt+left/right` prev/next sheet ·
 `super+[`/`super+]` indent/outdent · `super+enter` run_tile_command(add_line_below) ·
 `super+shift+enter` add_line_above · `primary+super+up/down` swap_line_up/down ·
@@ -210,7 +210,13 @@ split_selection_into_lines · `super+d` find_under_expand · `super+k super+d` f
 `super+shift+up/down` select_line (up/down variants) · `primary+shift+d` duplicate_line (linux-style).
 
 The [platform shortcut table](docs/shortcuts.md#document-navigation-and-editing) lists
-the document editor bindings. Tab inserts a tab or the configured indentation
+the document editor bindings. The Plugins menu lists Search Plugins, Open
+Plugins Folder, and Reload Plugins. Plugin search matches command names, titles,
+and descriptions and opens the console prompt for required arguments. The result
+list shows up to eight rows at a time, with the description below each command
+and a tooltip when text is truncated.
+
+Tab inserts a tab or the configured indentation
 spaces at each caret. In space indentation mode, Tab and Backspace move to the
 next or previous indentation stop by adding or deleting leading spaces.
 In Plain Text, Tab replaces a selection within one line. A selection spanning

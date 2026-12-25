@@ -144,6 +144,7 @@ pub(super) fn editor(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         Some(console::Action::Toggle) => app.run(Cmd::ToggleConsole, ctx),
         Some(console::Action::Submit) => app.submit_console(ctx),
         Some(console::Action::FocusInput) => app.focus(ctx, crate::ui::console_id()),
+        Some(console::Action::Diagnostic(target)) => app.show_console_diagnostic(target, ctx),
         None => {}
     }
 }
@@ -566,6 +567,12 @@ fn paint_text(
     let painter = ui.painter_at(content);
     let left = content.left() + TEXT_PAD - g.scroll.x;
     let top_for = |line| content.top() + tab.doc.y_of(line) - g.scroll.y;
+    let coords_for = |line| {
+        Vec2::new(
+            left + tab.doc.column_offset(line) as f32 * g.glyph_w,
+            top_for(line),
+        )
+    };
     if settings.highlight_line && lines.contains(&g.head.line) {
         let y = top_for(g.head.line);
         painter.rect_filled(
@@ -601,6 +608,21 @@ fn paint_text(
         draw_ruler(content.center().x);
     }
 
+    let plugin_highlights = tab.plugin_highlights();
+    if !plugin_highlights.is_empty() {
+        for &line in lines {
+            let first = plugin_highlights.partition_point(|range| range.end.line < line);
+            let coords = coords_for(line);
+            for range in plugin_highlights[first..]
+                .iter()
+                .take_while(|range| range.start.line <= line)
+            {
+                for rect in tab.doc.range_rects_on_line(line, range, g.glyph_w) {
+                    painter.rect_filled(rect.translate(coords), 0.0, pal.find_match);
+                }
+            }
+        }
+    }
     selection::show(&painter, tab, g, lines, left, top_for, pal);
     let occurrences = if g.show_occurrences {
         selection::Occurrences::new(document)
@@ -613,15 +635,15 @@ fn paint_text(
         settings.indent_guide_width,
         configured_color(settings.indent_guide_color.as_deref(), pal.indent_guide),
     );
+    let diagnostic_marks = tab.diagnostic_marks();
     let mut fold_clicked = None;
     for &line in lines {
         let Some(galley) = tab.doc.galley(line) else {
             continue;
         };
-        let y = top_for(line);
         let columns = tab.doc.visible_columns(line);
-        let x = left + columns.start as f32 * g.glyph_w;
-        let coords = Vec2::new(x, y);
+        let coords = coords_for(line);
+        let Vec2 { x, y } = coords;
         let bound = |col| tab.doc.galley_column(line, col);
 
         if guides {
@@ -681,6 +703,33 @@ fn paint_text(
             }
         }
         painter.galley(Pos2::new(x, y), galley.clone(), pal.foreground);
+
+        let first_mark = diagnostic_marks.partition_point(|mark| mark.range.start.line < line);
+        for mark in diagnostic_marks[first_mark..]
+            .iter()
+            .take_while(|mark| mark.range.start.line == line)
+        {
+            let stroke = Stroke::new(1.5, super::diagnostic_color(mark.level, pal));
+            let underline = |rect: Rect| {
+                let rect = rect.translate(coords);
+                let y = rect.bottom() - 1.0;
+                painter.line_segment(
+                    [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+                    stroke,
+                );
+            };
+            if mark.range.is_empty() {
+                let column = mark.range.start.col;
+                if (columns.start..=columns.end).contains(&column) {
+                    let rect = paint::caret_rect(galley, bound(column), g.row_h);
+                    underline(rect.with_max_x(rect.left() + g.glyph_w));
+                }
+            } else {
+                for rect in tab.doc.range_rects_on_line(line, &mark.range, g.glyph_w) {
+                    underline(rect);
+                }
+            }
+        }
 
         if let Some(pair) = g.brackets {
             for point in pair

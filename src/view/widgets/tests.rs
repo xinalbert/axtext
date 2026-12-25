@@ -2,7 +2,7 @@ use super::{
     CommandPalette, CommandPaletteEvent, CommandPaletteState, PaletteItem, StatusBarStyle,
     StatusItem, TabBar, TabBarEvent, TabBarStyle, TabItem,
 };
-use egui::{pos2, vec2, Context, Event, Id, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
+use egui::{Context, Event, Id, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 
 fn input(events: Vec<Event>) -> RawInput {
     RawInput {
@@ -153,7 +153,7 @@ fn tab_drag_only_detaches_on_release_outside_the_bar() {
 
 #[test]
 fn connected_tabs_keep_selection_and_outline_keyboard_focus() {
-    use egui::{epaint::Shape, Color32};
+    use egui::{Color32, epaint::Shape};
 
     let ctx = Context::default();
     let id = Id::unique("connected-tabs");
@@ -224,6 +224,7 @@ fn run_palettes(
                     .map(|(id, label)| PaletteItem {
                         id,
                         label,
+                        title: None,
                         detail: "",
                     })
                     .collect()
@@ -235,6 +236,7 @@ fn run_palettes(
                 vec![PaletteItem {
                     id: 42,
                     label: "Second palette",
+                    title: None,
                     detail: "",
                 }]
             })
@@ -282,6 +284,7 @@ fn palette_pages_keeps_the_selected_id_after_reordering_and_dismisses() {
                                 position
                             },
                             label: "Result",
+                            title: None,
                             detail: "",
                         })
                         .collect()
@@ -304,6 +307,81 @@ fn palette_pages_keeps_the_selected_id_after_reordering_and_dismisses() {
         frame(vec![key(Key::Escape)], true),
         Some(CommandPaletteEvent::Dismiss)
     );
+}
+
+#[test]
+fn palette_stacked_details_fit_and_share_the_result_hit_area() {
+    let ctx = Context::default();
+    let id = Id::unique("description_palette");
+    let mut state = CommandPaletteState::default();
+    state.request_focus();
+    let detail = "A long plugin description that should fit on one line in a narrow palette.";
+    let mut draw = |events| {
+        let mut action = None;
+        let output = ctx.run_ui(input(events), |_| {
+            action = CommandPalette::new(id)
+                .width(300.0)
+                .stacked_detail(true)
+                .show(&ctx, &mut state, |_| {
+                    vec![
+                        PaletteItem {
+                            id: 7,
+                            label: "first",
+                            title: Some("First plugin"),
+                            detail,
+                        },
+                        PaletteItem {
+                            id: 8,
+                            label: "second_plugin",
+                            title: None,
+                            detail: "Another description",
+                        },
+                    ]
+                })
+                .inner
+                .or(action);
+        });
+        (action, output)
+    };
+    draw(vec![]).1.drop_without_applying_deltas();
+    let (_, output) = draw(vec![]);
+    let text = |expected| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == expected => {
+                    assert!(shape.clip_rect.contains_rect(text.visual_bounding_rect()));
+                    Some(text)
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let first = text("first  ·  First plugin");
+    let description = text(detail);
+    let second = text("second_plugin");
+    let bounds = description.visual_bounding_rect();
+    assert!(description.galley.elided);
+    assert!(first.visual_bounding_rect().bottom() < bounds.top());
+    assert!(bounds.bottom() + 4.0 < second.visual_bounding_rect().top());
+    assert_eq!(first.pos.x, description.pos.x);
+    assert_eq!(first.pos.x, second.pos.x);
+    assert_eq!(second.pos.x, text("Another description").pos.x);
+    assert_eq!(
+        first.galley.job.sections[0].format.color,
+        description.galley.job.sections[0].format.color
+    );
+    output.drop_without_applying_deltas();
+    let pos = bounds.center();
+    for (pressed, expected) in [
+        (true, None),
+        (false, Some(CommandPaletteEvent::Submit(Some(7)))),
+    ] {
+        let (action, output) = draw(pointer(pos, pressed));
+        output.drop_without_applying_deltas();
+        assert_eq!(action, expected);
+    }
 }
 
 #[test]

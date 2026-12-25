@@ -6,16 +6,21 @@ use crate::i18n::Locale;
 use crate::theme::{self, Palette};
 use crate::ui::{console, console_id, console_output_id};
 use egui::{
-    text::LayoutJob, Align, Align2, Event, ImeEvent, Key, Modifiers, Rect, RichText, ScrollArea,
-    TextEdit, TextFormat, Ui, UiBuilder, Vec2,
+    Align, Align2, Event, ImeEvent, Key, Margin, Modifiers, Rect, RichText, ScrollArea, TextEdit,
+    TextFormat, Ui, UiBuilder, Vec2, scroll_area::ScrollBarVisibility, text::LayoutJob,
 };
 
 pub(super) const MIN_HEIGHT: f32 = 72.0;
+const INPUT_MIN_HEIGHT: f32 = 23.0;
+const INPUT_MAX_ROWS: f32 = 5.0;
+const INPUT_MARGIN: Margin = Margin::symmetric(5, 3);
+const SECTION_GAP: f32 = 4.0;
 
 pub(super) enum Action {
     Toggle,
     Submit,
     FocusInput,
+    Diagnostic(console::DiagnosticTarget),
 }
 
 pub(super) fn show(
@@ -36,12 +41,45 @@ pub(super) fn show(
     {
         return Some(Action::Toggle);
     }
-    let input_rect = inner.with_min_y(inner.bottom() - 23.0);
-    let log_rect = inner
-        .with_min_y(header.bottom() + 4.0)
-        .with_max_y(input_rect.top() - 4.0);
     let font = super::mono(theme::UI_FONT);
+    let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
     let id = console_id();
+    let plugins = &console.plugins;
+    let layout_input = |ui: &Ui, text: &str, width: f32| {
+        let mut job = syntax::command_job(text, &font, pal, |name| plugins.resolve(name).is_some());
+        job.wrap.max_width = width;
+        job.break_on_newline = false;
+        job.keep_trailing_whitespace = true;
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    };
+    let measure_input = |width: f32| {
+        let galley = layout_input(ui, &console.input, width - INPUT_MARGIN.sum().x);
+        (galley.size().y + INPUT_MARGIN.sum().y)
+            .ceil()
+            .max(INPUT_MIN_HEIGHT)
+    };
+    let input_height = measure_input(inner.width());
+    let input_limit = (row_height * INPUT_MAX_ROWS + INPUT_MARGIN.sum().y)
+        .ceil()
+        .min(inner.bottom() - header.bottom() - 2.0 * SECTION_GAP - row_height)
+        .max(INPUT_MIN_HEIGHT);
+    let input_rect = inner.with_min_y(inner.bottom() - input_height.min(input_limit));
+    let reveal_end_id = id.with("reveal-end");
+    let reveal_end =
+        ui.data_mut(|data| data.remove_temp::<bool>(reveal_end_id).unwrap_or_default());
+    let scroll_style = egui::style::ScrollStyle::thin();
+    let overflow = input_height > input_limit;
+    let scroll_offset = if !overflow {
+        Some(0.0)
+    } else if reveal_end {
+        let height = measure_input(inner.width() - scroll_style.allocated_width());
+        Some(height - input_rect.height())
+    } else {
+        None
+    };
+    let log_rect = inner
+        .with_min_y(header.bottom() + SECTION_GAP)
+        .with_max_y(input_rect.top() - SECTION_GAP);
     let mut log = ui.new_child(UiBuilder::new().id_salt("console-log").max_rect(log_rect));
     log.set_clip_rect(ui.clip_rect().intersect(log_rect));
     log.spacing_mut().scroll.floating = false;
@@ -72,9 +110,9 @@ pub(super) fn show(
                     )
                     .selectable(false),
                 );
-                false
+                (false, None)
             } else {
-                show_output(ui, console, &font, pal)
+                show_output(ui, console, &font, pal, locale)
             };
             if jump {
                 ui.scroll_to_cursor(Some(Align::BOTTOM));
@@ -83,6 +121,7 @@ pub(super) fn show(
             }
             selected
         });
+    let (output_selected, diagnostic) = scroll.inner;
     let latest = close.translate(egui::vec2(-close.width(), 0.0));
     let show_latest =
         scroll.content_size.y - scroll.inner_rect.height() - scroll.state.clamped_offset().y > 1.0;
@@ -110,22 +149,19 @@ pub(super) fn show(
             pal.panel_fg,
         );
 
-    let plugins = &console.plugins;
-    let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
-        let mut job = syntax::command_job(text.as_str(), &font, pal, |name| {
-            plugins.resolve(name).is_some()
-        });
-        job.break_on_newline = false;
-        job.keep_trailing_whitespace = true;
-        ui.fonts_mut(|fonts| fonts.layout_job(job))
-    };
+    let mut layouter =
+        |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| layout_input(ui, text.as_str(), width);
+    let was_empty = console.input.is_empty();
     let field = TextEdit::singleline(&mut console.input)
         .id(id)
         .font(font.clone())
+        .align(Align2::LEFT_TOP)
+        .margin(INPUT_MARGIN)
+        .min_size(egui::vec2(0.0, INPUT_MIN_HEIGHT))
         .layouter(&mut layouter)
         .hint_text(locale.text("console-placeholder"))
         .char_limit(console::INPUT_LIMIT)
-        .desired_width(input_rect.width())
+        .desired_width(f32::INFINITY)
         .return_key(None)
         .event_filter(egui::EventFilter {
             tab: true,
@@ -133,15 +169,49 @@ pub(super) fn show(
             vertical_arrows: true,
             ..Default::default()
         });
-    let response = ui.put(input_rect, field);
+    let mut input_ui = ui.new_child(
+        UiBuilder::new()
+            .id_salt("console-input")
+            .max_rect(input_rect),
+    );
+    input_ui.set_clip_rect(ui.clip_rect().intersect(input_rect));
+    input_ui.spacing_mut().scroll = scroll_style;
+    let mut input_scroll = ScrollArea::vertical()
+        .max_height(input_rect.height())
+        .min_scrolled_height(0.0)
+        .content_margin(Margin::ZERO)
+        .auto_shrink([false, false])
+        .animated(false)
+        .scroll_bar_visibility(if overflow {
+            ScrollBarVisibility::AlwaysVisible
+        } else {
+            ScrollBarVisibility::AlwaysHidden
+        });
+    if let Some(offset) = scroll_offset {
+        input_scroll = input_scroll.vertical_scroll_offset(offset);
+    }
+    let response = input_scroll
+        .show(&mut input_ui, |ui| field.show(ui).response)
+        .inner;
+    if response.changed() {
+        // Egui paints the placeholder for the first edit of an empty field.
+        if was_empty && !console.input.is_empty() {
+            ui.data_mut(|data| data.insert_temp(reveal_end_id, true));
+        }
+        ui.ctx().request_repaint();
+    }
     let focus_on_show = std::mem::take(&mut console.focus_on_show);
+    if let Some(target) = diagnostic {
+        console.composing = false;
+        return Some(Action::Diagnostic(target));
+    }
     let clicked_in_panel =
         ui.rect_contains_pointer(rect) && ui.input(|input| input.pointer.primary_clicked());
     // A click on the pane hands the keyboard back to the prompt. Dragging or
     // double-clicking the transcript can leave a selection with its own focus.
     if ui.is_enabled()
         && !response.has_focus()
-        && (focus_on_show || (clicked_in_panel && !scroll.inner))
+        && (focus_on_show || (clicked_in_panel && !output_selected))
     {
         console.composing = false;
         return Some(Action::FocusInput);
@@ -191,6 +261,7 @@ pub(super) fn show(
             .cursor
             .set_char_range(Some(egui::text::CCursorRange::one(end)));
         state.store(ui.ctx(), id);
+        ui.data_mut(|data| data.insert_temp(reveal_end_id, true));
     }
     if move_cursor || tab_pressed {
         ui.ctx().request_repaint();
@@ -198,20 +269,33 @@ pub(super) fn show(
     None
 }
 
-fn show_output(ui: &mut Ui, console: &console::Console, font: &egui::FontId, pal: Palette) -> bool {
+fn show_output(
+    ui: &mut Ui,
+    console: &console::Console,
+    font: &egui::FontId,
+    pal: Palette,
+    locale: Locale,
+) -> (bool, Option<console::DiagnosticTarget>) {
     let mut job = LayoutJob::default();
+    let mut links = Vec::new();
     let format = TextFormat::simple(font.clone(), pal.panel_fg);
     for (index, line) in console.output.iter().enumerate() {
         if index > 0 {
             job.append("\n", 0.0, format.clone());
         }
-        if line.starts_with("> ") {
-            syntax::append_command(&mut job, line, font, pal, |name| {
-                console.plugins.resolve(name).is_some()
-            });
-        } else {
-            job.append(line, 0.0, format.clone());
+        if let console::OutputStyle::Diagnostic {
+            severity_end,
+            location_end,
+            target: Some(target),
+            ..
+        } = line.style
+        {
+            let start = job.text.len();
+            links.push((start + severity_end..start + location_end, target));
         }
+        syntax::append_output(&mut job, line, font, pal, |name| {
+            console.plugins.resolve(name).is_some()
+        });
     }
     let mut text = job.text.as_str();
     let mut layouter = |ui: &Ui, _: &dyn egui::TextBuffer, width: f32| {
@@ -228,10 +312,34 @@ fn show_output(ui: &mut Ui, console: &console::Console, font: &egui::FontId, pal
         .frame(egui::Frame::NONE)
         .layouter(&mut layouter)
         .show(ui);
-    output.response.has_focus()
+    let selected = output.response.has_focus()
         && output
             .state
             .cursor
             .char_range()
-            .is_some_and(|range| !range.is_empty())
+            .is_some_and(|range| !range.is_empty());
+    let pointer = output
+        .response
+        .hover_pos()
+        .filter(|&point| !links.is_empty() && output.text_clip_rect.contains(point));
+    let hovered = pointer.and_then(|pointer| {
+        let index = output
+            .galley
+            .cursor_from_pos(pointer - output.galley_pos)
+            .index;
+        let (byte, _) = job.text.char_indices().nth(index.into())?;
+        links
+            .iter()
+            .find(|(range, _)| range.contains(&byte))
+            .map(|(_, location)| *location)
+    });
+    if hovered.is_some() {
+        egui::Response::clone(&output.response)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(locale.text("console-diagnostic-jump"));
+    }
+    (
+        selected,
+        hovered.filter(|_| output.response.clicked() && !selected),
+    )
 }

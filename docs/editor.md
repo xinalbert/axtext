@@ -134,12 +134,16 @@ the usual copy, cut, and paste shortcuts in the input. Drag across the
 output and use the copy shortcut to copy the selected text. Pasting while
 the output has focus puts the clipboard text in the command input.
 
-Press Enter to run a command and ↑ or ↓ to recall earlier input. Escape
+Long commands wrap to the pane width. The input grows to five display lines
+when space permits and scrolls within the field when more lines are needed.
+Press Enter to run the whole command and ↑ or ↓ to recall earlier input. Escape
 returns keyboard focus to the editor. The close button restores the right-side
 view. In a split window, commands apply to the active document.
 
-The input and executed commands use the active theme to color command names,
-plugin names, and line numbers. Scroll the output with a wheel, trackpad, or
+The console uses the active theme to highlight command names and numeric
+arguments, including in help and Tab completions. Plugin output highlights
+diagnostics, line numbers, and numeric values in summaries and tables.
+Scroll the output with a wheel, trackpad, or
 scrollbar. Page Up and Page Down scroll the output when the console has
 focus. The output follows new entries while at the bottom and stays in place
 when you scroll up. Use **↓** to return to the latest entry.
@@ -181,12 +185,24 @@ The console also accepts `stats` and `goto-line 12`. The line tools `sort-lines`
 normal selection and undo rules.
 `stats` counts lines and text characters in the active document and reports
 the number of selected characters. `clear` clears the output.
+Run `clear-marks` to remove plugin highlights and diagnostic underlines in the
+active tab. The document and console output are retained. See `help clear-marks`.
 
 ## Plugins
 
-Use the top-level **Plugins** menu to run a plugin on the active document.
-You can also run it from the command console, use Tab to complete its name,
-or use `:help` with its name to see its usage, example, and steps.
+Press **⌘P** (**Ctrl+P** on Windows and Linux) or choose **Plugins → Search
+Plugins…**. Search built-in and user plugins by command name, title, or
+description. Use ↑ and ↓ to select a result and Enter to run it on the active
+document. Hover over a truncated result to read the full text. If a command
+requires arguments, the console opens with its usage and examples.
+
+The **Plugins** menu contains **Search Plugins…**, **Open Plugins Folder**,
+and **Reload Plugins**. You can also run plugins from the command console.
+Use Tab to complete a command name or `:help <command>` to see its usage,
+examples, and steps.
+
+Plugin search uses the interface language for available titles and descriptions.
+The console uses the same descriptions in help.
 
 | Built-in plugin | Console command | Action |
 | --- | --- | --- |
@@ -196,7 +212,7 @@ or use `:help` with its name to see its usage, example, and steps.
 | Trim Trailing Whitespace | `:rtrim` | Remove trailing whitespace throughout the document and preserve indentation on lines with text. |
 | Collapse Consecutive Blank Lines | `:squeeze` | Keep the first line in each run of blank or whitespace-only lines in the document. |
 | Count Repeated Lines | `:line-freq` | Report the ten most frequent repeated nonblank lines in the selection or document. Matching is exact and case-sensitive. |
-| Check TSV Column Counts | `:tsv-check` | Use the first nonempty row as the expected width and report column counts for the first 20 mismatched rows. Treat quotes literally, count empty fields, and skip empty lines. |
+| Check TSV Column Counts | `:tsv-check` | Use the first nonempty row as the expected width. Report and underline the first 20 mismatched rows. Treat quotes literally, count empty fields, and skip empty lines. |
 
 For example, in a TSV document with three columns in the header, `:tsv-check`
 reports a two-column row with its line number. Use `:help tsv-check` for its
@@ -226,7 +242,8 @@ each be undone with `:u`.
 
 Choose **Plugins → Open Plugins Folder** and save a UTF-8 Starlark file named
 `text-tools.star` there. The folder is `plugins/` beside
-[Preferences.json](settings.md#preferences).
+[Preferences.json](settings.md#preferences). Open a `.star` file in axtext
+to use Starlark highlighting for the script and its editor API calls.
 
 ```starlark
 def tidy():
@@ -239,7 +256,7 @@ def tidy():
 
 Axtext reads the folder when a window opens. After editing a plugin file, use
 **Plugins → Reload Plugins** or reopen the console in that window. Run
-**tidy** from the menu or enter `:tidy` in the console. The function name works
+**tidy** from plugin search or enter `:tidy` in the console. The function name works
 on its own when it is unique and does not match an editor, Vim-style, or
 built-in plugin command. Use `:text-tools.tidy` to specify the file when names
 overlap. Existing names such as `:plugin.text-tools.tidy` still work.
@@ -252,17 +269,27 @@ The loader reads `.star` files. To migrate a `.py` plugin written with
 `def` and `run(...)`, change its extension to `.star` and reload. Public
 functions such as `def tidy():` register commands. Prefix helper function
 names with `_`. The first string in a command function becomes its help
-description. Starlark supports local variables, `if`, `for`, strings and
-lists. For example, `items.append(value)` adds an item, `items.remove(value)`
-removes its first occurrence, and `value in items` checks membership.
+description and appears in plugin search. Starlark supports local variables,
+`if`, `for`, strings and lists. For example, `items.append(value)` adds an item,
+`items.remove(value)` removes its first occurrence, and `value in items` checks
+membership.
 
-To accept console arguments, end the description with a `Usage:` line and
-one or more `Example:` lines. Write only the arguments on these lines and
-keep the function's parameter list empty.
+Use an optional `Title:` line for the title in plugin search. Add a line such
+as `@locale zh-CN` followed by the translated title and description to match an
+interface language. When a translation is missing, axtext uses the default
+text at the start of the docstring. The function name remains the command name.
+
+To accept console arguments, put a shared `Usage:` line and one or more
+`Example:` lines at the end of the docstring, after any translations. Write
+only the arguments on these lines and keep the function's parameter list empty.
 
 ```starlark
 def echo_words():
-    """Display the words passed to this command.
+    """Title: Show Command Arguments
+    Display the words passed to this command.
+    @locale zh-CN
+    Title: 显示命令参数
+    逐项显示传入的参数。
     Usage: <word> [word ...]
     Example: hello
     Example: hello world
@@ -272,8 +299,8 @@ def echo_words():
 
 Enter `echo_words hello world` or `help echo_words` in the console. A usage
 starting with `<` requires an argument and opens a console prompt when
-selected from the Plugins menu. A usage starting with `[` allows running
-with no arguments and uses the script's defaults from the menu. Help shows
+selected in plugin search. A usage starting with `[` allows running
+with no arguments and uses the script's defaults. Help shows
 the bare command for optional arguments, followed by the examples in
 the order written. Tab completion adds a space after the completed command.
 Press Tab again to see the same usage and examples. The script validates
@@ -284,12 +311,24 @@ values and the number of arguments.
 | `text()` | Read the current document as a string with LF line separators. |
 | `selection()` | Read selected text in document order, joining multiple selections with LF. Returns an empty string without a selection. |
 | `selection(single = True)` | Read a single contiguous selection or return an empty string without a selection. Raises an error if there are multiple selections. |
+| `cursor()` / `carets()` | Return the current caret as `(line, column)`, or all caret heads in document order. |
+| `selections()` | Return nonempty selection ranges as `(start, end)` pairs in document order, with the earlier endpoint first. |
+| `range_text(start, end)` | Read a range, using LF for line separators. |
+| `replace_range(start, end, value)` | Replace a range. Equal endpoints insert text, and an empty value deletes the range. |
+| `replace_ranges(edits)` | Apply a list of `(start, end, value)` replacements against the same document snapshot. Ranges can touch and must have distinct starts and no overlap. |
+| `file_name()` | Return the current file's basename, or `None` for an untitled document. |
+| `syntax()` | Return the selected or detected TextMate scope, such as `source.starlark`, or `None` for plain text. |
+| `locale()` | Return the interface locale, for example `en-US` or `zh-CN`. |
 | `args()` | Read the command's arguments as strings split on whitespace. Returns an empty list when there are no arguments. |
 | `parse_number(value)` | Read a string as a signed 64-bit integer or finite float, ignoring leading and trailing whitespace. Returns `None` for other values. |
 | `translate(value, source, target)` | Replace characters using equally long source and target strings. Each source character must be unique. Characters outside the source string keep their values. |
-| `print(message)` | Send a string to the command console after the script succeeds. Opens the console when run from the Plugins menu. |
+| `print(message)` | Send a string to the command console after the script succeeds. Opens the console when the plugin is run from search. |
+| `diagnostic(level, message, line = None, column = None, end_column = None)` | Report a single line with severity `error`, `warning`, or `info`. Include a line to link to that position. Errors and warnings underline the line or the given column. Pass a named `end_column` (exclusive) to underline a range at any severity. |
+| `clear_diagnostic_marks()` | Start a fresh set of editor diagnostic marks, including for checks that may find no issues. The console transcript is retained. |
 | `replace_text(value)` | Replace the whole document with a string. |
 | `replace_selection(value)` | Replace each nonempty selection with the same string. Requires a selection. |
+| `set_highlights(ranges)` | Replace the active tab's temporary plugin highlights with the given ranges, using the theme's search-match background. |
+| `clear_highlights()` | Clear the active tab's plugin highlights. |
 | `run(name)` | Run an editor command from the table below. Later script steps see the resulting text and selection. |
 
 ```starlark
@@ -302,12 +341,63 @@ def remove_todos():
     replace_text("\n".join(kept))
 ```
 
+Each position is `(line, column)`. A highlight or selection is a pair of
+positions `((start_line, start_column), (end_line, end_column))`. Lines and
+columns start at 1. Each Unicode code point counts as one column. The end is
+exclusive and may be one past the last character on a line. Ranges can span
+lines. Out-of-bounds positions and reversed ranges raise an error. Highlights
+require a nonempty range.
+
+```starlark
+def uppercase_selections():
+    """Convert each selected range to uppercase."""
+    edits = [(start, end, range_text(start, end).upper()) for start, end in selections()]
+    replace_ranges(edits)
+
+def check_tabs():
+    """Mark the first tab on each of the first 100 lines."""
+    clear_diagnostic_marks()
+    message = "此行含制表符" if locale() == "zh-CN" else "This line contains a tab"
+    for line, value in enumerate(text().split("\n")[:100], 1):
+        if "\t" in value:
+            column = len(list(value.split("\t", 1)[0].codepoints())) + 1
+            diagnostic("warning", message, line, column)
+```
+
+Click a diagnostic's underlined location in the console to open its originating
+tab and move to the line or column. Diagnostics can be copied with the rest
+of the console output. The editor uses theme colors for the severity underlines.
+When a built-in or user plugin adds diagnostic underlines or temporary
+background highlights, the console shows the shared `clear-marks` command.
+Editing or reloading the document expires those marks. When a command edits
+and reports on the result, emit the diagnostic after its last edit.
+
+For example, `diagnostic("error", "Invalid X coordinate", 2, 31, end_column = 39)`
+marks columns 31 through 38 of line 2.
+
+```starlark
+def mark_todos():
+    """Highlight TODO at the start of each line."""
+    ranges = []
+    for index, line in enumerate(text().split("\n")):
+        if line.startswith("TODO"):
+            number = index + 1
+            ranges.append(((number, 1), (number, 5)))
+    set_highlights(ranges)
+```
+
+Highlights work on read-only tabs and preserve the current selection and
+document text. They appear after the script succeeds and expire when the
+document is edited or replaced. If a script edits text and sets highlights,
+call `set_highlights()` after its last text edit. Pass an empty list to clear
+the marks, or call `clear_highlights()`.
+
 All changes from a successful script are grouped into one undo step. An error
 leaves the document and selections as they were before the script ran. The
 host exposes editor functions for the active document and supports scripts up
 to 64 KiB and document text up to 8 MiB. Execution also has time, instruction,
-and interpreter heap checks. A command can print up to 400 lines and 64 KiB in
-total, counting a newline per call. Starlark plugins cannot import Python
+and interpreter heap checks. A command can emit up to 400 lines and 64 KiB of
+message text, counting a newline per call. Starlark plugins cannot import Python
 modules or load other scripts.
 
 | Command name for `run` | Action |
@@ -348,10 +438,62 @@ wrapping, and filtering preserve the FASTA headers. A rewritten document uses
 the active line ending. If the length filter matches no records, the document
 stays intact.
 
+### Simulation input checks
+
+Open the file and run a check in the command console. The commands check the
+whole document, including unsaved edits, and print line numbers and a count
+of errors and warnings in the interface language. Click an underlined location
+to jump to the source. Errors and warnings listed for a line are also underlined
+in the editor. PDB field checks mark individual fields, including atom serials,
+residue names, coordinates, and occupancy. When a check adds marks, the console
+shows how to clear them with `clear-marks`. You can find these checks in plugin
+search. Use Tab for completion or run `help leap_check`, `help top_check`, or another
+`help <command>` topic for usage and examples.
+
+| Command | Checks |
+| --- | --- |
+| `pdb_check` | Fixed-width fields, MODEL blocks, standard and nonstandard amino acids, peptide termini, and common terminal caps. Reports a missing END as a warning. |
+| `mdp_check` | Assignment syntax, duplicate keys and types for common numeric options. Accepts semicolon comments, empty defaults, and additional equals signs in free-form values such as `define`. |
+| `itp_check` | Section headers, common atom and interaction columns, `#include` syntax and conditional blocks in a GROMACS include file. |
+| `top_check` | The ITP checks plus the system sections in a standalone GROMACS topology. |
+| `leap_check` | Quoted arguments, `{ }` lists, and argument counts for common LEaP commands such as `check unit [parmset]` and `saveamberparm`. |
+| `inpcrd_check` | AMBER ASCII coordinate or restart files. Checks atom count, fixed-width coordinates and any velocity and box records. |
+| `prmtop_check` | AMBER `%FLAG` and `%FORMAT` records, `POINTERS`, and field counts in common atom and residue arrays. |
+| `packmol_check` | Global directives, `structure` and `atoms` blocks, molecule counts, `pbc` bounds, and common restraint shapes and arguments. |
+
+The commands read the active document. Use the simulation tools for checks
+that require resolving references or loading simulation data. GROMACS
+`grompp` reads included topologies and applies macros. LEaP `check unit`
+tests the loaded unit with the available parameters. Packmol `check` tests its
+loaded structures and packing input. The AMBER commands check each text file
+individually.
+
+Syntax highlighting is selected from the extension or a format-specific name
+such as `leap.in` or `packmol.inp`. For other `.in` or `.inp` filenames, choose
+**AMBER LEaP** or **Packmol** under **Set Syntax…**.
+
+The PDB report locates residues by chain, residue number, insertion code, and
+model. The parent shown in a note, such as `MSE` with parent `MET`, comes
+from `MODRES` or a short list of known residue names. When retaining a
+modification, verify its atom names, bonds, and parameters against the selected
+force field. If intentionally restoring a parent residue, build and verify
+the parent atoms and connectivity. For a confirmed naming typo, correct
+columns 18–20 on every atom in that residue and check the template's atom names.
+An unrecognized name is reported as peptide-like when its `ATOM` records
+contain `N`, `CA`, and `C` backbone atoms.
+
+The report locates peptide ends from chain IDs, `TER` and model boundaries.
+It flags internal `OXT`, `OXT` next to a candidate C-terminal cap, misplaced
+cap names, and populated `TER` records that disagree with the terminal residue.
+An uncapped end without `OXT` is shown as information. Verify the desired
+terminal chemistry against the chosen force field. Treat `ACE`, `NME`, and
+`NH2` as candidate caps until their connectivity and template are verified.
+
 ### Example plugins
 
 Open **Plugins → Open Plugins Folder**, copy the `.star` files you want from
 [examples/plugins](../examples/plugins), then choose **Plugins → Reload Plugins**.
+The examples include English and Simplified Chinese titles and descriptions.
 
 | Command | Result |
 | --- | --- |

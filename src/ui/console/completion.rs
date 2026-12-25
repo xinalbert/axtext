@@ -1,4 +1,4 @@
-use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, edit_command_name, edit_commands, ex};
+use super::{COMMANDS, Console, EX_COMMANDS, INPUT_LIMIT, OutputStyle, edit_command_name, edit_commands, ex};
 use crate::i18n::Locale;
 
 impl Console {
@@ -81,7 +81,7 @@ impl Console {
                 .collect::<Vec<_>>()
                 .join("  ");
             self.print(locale.text("console-completion-matches"));
-            self.print(names);
+            self.print_styled(names, OutputStyle::Completions);
         }
         false
     }

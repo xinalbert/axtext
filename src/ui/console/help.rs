@@ -1,4 +1,4 @@
-use super::{Console, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number};
+use super::{Console, OutputStyle, edit_command, edit_command_name, edit_commands, ex, is_ex_line_number};
 use ex::LineCommand;
 use crate::buffer::LineTool;
 use crate::cmd::Cmd;
@@ -11,6 +11,7 @@ impl Console {
             let commands: Vec<_> = [
                 "help",
                 "clear",
+                "clear-marks",
                 "stats",
                 "goto-line <line>",
                 ":<line>",
@@ -38,7 +39,7 @@ impl Console {
             }))
             .collect();
             for command in commands {
-                self.print(command);
+                self.print_styled(command, OutputStyle::Command { offset: 0 });
             }
             self.print(locale.text("console-help-hint"));
             return;
@@ -54,12 +55,12 @@ impl Console {
             .map(|(command, _, _)| line_help(command));
         if let Some((description, usage, examples)) = ranged.or_else(|| builtin_help(name)) {
             self.print(locale.text(description));
-            self.print(locale.with("console-help-usage", [("command", usage.into())]));
+            self.print_help_command(locale, "console-help-usage", usage);
             if ranged.is_some() {
                 self.print(locale.text("console-help-ex-range"));
             }
             for &example in examples {
-                self.print(locale.with("console-help-example", [("command", example.into())]));
+                self.print_help_command(locale, "console-help-example", example);
             }
         } else if let Some(id) = self.plugins.resolve(name) {
             let command = format!(":{}", self.plugins.command_name(id));
@@ -82,9 +83,9 @@ impl Console {
             if let Some(description) = description.filter(|text| !text.is_empty()) {
                 self.print(description);
             }
-            self.print(locale.with("console-help-usage", [("command", usage.into())]));
+            self.print_help_command(locale, "console-help-usage", &usage);
             for example in examples {
-                self.print(locale.with("console-help-example", [("command", example.into())]));
+                self.print_help_command(locale, "console-help-example", &example);
             }
             if let Some(steps) = steps {
                 self.print(locale.text("console-help-plugin"));
@@ -95,6 +96,20 @@ impl Console {
         } else {
             self.print(locale.with("console-help-unknown", [("name", name.into())]));
         }
+    }
+
+    pub(super) fn print_help_command(
+        &mut self,
+        locale: Locale,
+        message: &'static str,
+        command: &str,
+    ) {
+        let line = locale.with(message, [("command", command.into())]);
+        let style = match line.strip_suffix(command) {
+            Some(prefix) => OutputStyle::Command { offset: prefix.len() },
+            None => OutputStyle::Text,
+        };
+        self.print_styled(line, style);
     }
 }
 
@@ -108,6 +123,7 @@ fn builtin_help(name: &str) -> Option<HelpTopic> {
             &[":help", ":help sort"],
         ),
         "clear" => ("console-help-clear", ":clear", &[":clear"]),
+        "clear-marks" => ("console-help-clear-marks", "clear-marks", &["clear-marks"]),
         "stats" => ("console-help-stats", ":stats", &[":stats"]),
         _ if matches!(name, "goto-line" | "<line>") || is_ex_line_number(name) => (
             "console-help-goto",

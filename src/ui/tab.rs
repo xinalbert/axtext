@@ -1,10 +1,12 @@
 //! Tab identity, document caches, recovery, and tab order.
 
 use super::App;
+use super::console::DiagnosticMark;
 use crate::buffer::{Buffer, DocumentVersion, Pt, Region};
 use crate::prefs::Settings;
 use crate::session::{self, Draft, Recovery, SavedTab};
 use crate::paint;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,6 +50,8 @@ pub struct Tab {
     pub outline_query: String,
     pub(crate) table_preview: Option<super::table_preview::Preview>,
     document_generation: u64,
+    plugin_highlights: Option<(DocumentVersion, Vec<Range<Pt>>)>,
+    diagnostic_marks: Option<(DocumentVersion, Vec<DiagnosticMark>)>,
     fold_version: Option<(u64, crate::syntax::Lang, usize)>,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
     selection_count: Option<(u64, Vec<Region>, usize)>,
@@ -77,6 +81,8 @@ impl Tab {
             outline_query: String::new(),
             table_preview: None,
             document_generation: 0,
+            plugin_highlights: None,
+            diagnostic_marks: None,
             fold_version: None,
             bracket_cache: None,
             selection_count: None,
@@ -132,9 +138,49 @@ impl Tab {
         }
     }
 
+    pub(crate) fn set_plugin_highlights(&mut self, mut ranges: Vec<Range<Pt>>) {
+        ranges.sort_unstable_by_key(|range| range.start);
+        // Keep the ranges disjoint so the renderer can look up both ends by line.
+        ranges.dedup_by(|current, previous| {
+            if current.start <= previous.end {
+                previous.end = previous.end.max(current.end);
+                true
+            } else {
+                false
+            }
+        });
+        self.plugin_highlights = (!ranges.is_empty()).then(|| (self.document_version(), ranges));
+    }
+
+    pub(crate) fn plugin_highlights(&self) -> &[Range<Pt>] {
+        self.plugin_highlights
+            .as_ref()
+            .filter(|(version, _)| *version == self.document_version())
+            .map_or(&[], |(_, ranges)| ranges.as_slice())
+    }
+
+    pub(crate) fn set_diagnostic_marks(&mut self, mut marks: Vec<DiagnosticMark>) {
+        marks
+            .sort_unstable_by_key(|mark| (mark.range.start.line, mark.level, mark.range.start.col));
+        self.diagnostic_marks = (!marks.is_empty()).then(|| (self.document_version(), marks));
+    }
+
+    pub(crate) fn diagnostic_marks(&self) -> &[DiagnosticMark] {
+        self.diagnostic_marks
+            .as_ref()
+            .filter(|(version, _)| *version == self.document_version())
+            .map_or(&[], |(_, marks)| marks.as_slice())
+    }
+
+    pub(super) fn clear_plugin_marks(&mut self) {
+        self.plugin_highlights = None;
+        self.diagnostic_marks = None;
+    }
+
     pub(super) fn replace_buffer(&mut self, buffer: Buffer, page: Option<crate::loading::Page>) {
         self.clear_recovery();
         self.document_generation = self.document_generation.wrapping_add(1);
+        self.clear_plugin_marks();
         self.buf = buffer;
         self.page = page;
         self.doc = paint::new_doc();
