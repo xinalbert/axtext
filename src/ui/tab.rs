@@ -2,7 +2,7 @@
 
 use super::App;
 use super::console::DiagnosticMark;
-use crate::buffer::{Buffer, DocumentVersion, Pt, Region};
+use crate::buffer::{Buffer, DocumentVersion, Pt};
 use crate::prefs::Settings;
 use crate::session::{self, Draft, Recovery, SavedTab};
 use crate::paint;
@@ -54,7 +54,7 @@ pub struct Tab {
     diagnostic_marks: Option<(DocumentVersion, Vec<DiagnosticMark>)>,
     fold_version: Option<(u64, crate::syntax::Lang, usize)>,
     bracket_cache: Option<(u64, crate::syntax::Lang, Pt, Option<[Pt; 2]>)>,
-    selection_count: Option<(u64, Vec<Region>, usize)>,
+    selection_count: Option<((u64, u64), usize)>,
     recovery: Option<Arc<Mutex<Option<session::Recovery>>>>,
     draft_id: Option<String>,
     recovered_revision: Option<u64>,
@@ -254,15 +254,14 @@ impl Tab {
     }
 
     pub(crate) fn selected_char_count(&mut self) -> usize {
-        let revision = self.buf.revision();
-        let regions = self.buf.regions();
-        if let Some((cached_revision, cached_regions, count)) = &self.selection_count {
-            if *cached_revision == revision && cached_regions == regions {
-                return *count;
+        let key = (self.buf.revision(), self.buf.selection_revision());
+        if let Some((cached_key, count)) = self.selection_count {
+            if cached_key == key {
+                return count;
             }
         }
         let count = self.buf.selected_char_count();
-        self.selection_count = (count > 0).then(|| (revision, regions.to_vec(), count));
+        self.selection_count = Some((key, count));
         count
     }
 

@@ -387,10 +387,10 @@
   {
    "name": "code outline",
    "group": "layout",
-   "value": {"code_outline": true, "outline_follow_editor": true, "outline_show_brackets": false, "outline_width": 240.0},
+   "value": {"code_outline": true, "outline_follow_editor": true, "outline_show_brackets": false, "outline_width": 240.0, "edit_debounce_ms": 150},
    "unit": "egui points for outline_width",
    "source": "data/Preferences.default.jsonc, src/view/outline.rs and src/code/blocks.rs",
-   "notes": "Search names/signatures, click to reveal code, hover to preview up to 24 lines and 160 characters per line. Follow the editor's active or visible block. Width clamps to 160–480 and at most 45% of the pane. Lexical ranges cover Rust, Python, JavaScript/TypeScript, C/C++, R and Shell, without full semantic parsing. Bracket blocks are optional. hide_minimap controls both right-side modes. Right navigation hides at 360 points of pane width and appears at 384. Simplified layout hides it. Settings preview keeps the minimap."
+   "notes": "Search names/signatures, click to reveal code, hover to preview up to 24 lines and 160 characters per line. Follow the editor's active or visible block. Width clamps to 160–480 and at most 45% of the pane. Lexical ranges cover Rust, Python, JavaScript/TypeScript, C/C++, R and Shell, without full semantic parsing. Bracket blocks are optional. hide_minimap controls both right-side modes. Right navigation hides at 360 points of pane width and appears at 384. Simplified layout hides it. Settings preview keeps the minimap. The previous entries remain visible during the background refresh and navigation resumes on completion."
   },
   {
    "name": "minimap width",
@@ -417,9 +417,17 @@
   {
    "name": "command console history",
    "group": "behaviour",
-   "value": {"command_entries": 100, "output_entries": 400, "input_characters": 1024, "input_display_lines_max": 5, "plugin_file_bytes": 65536, "plugin_text_bytes": 8388608, "plugin_execution_ms": 1000, "plugin_execution_ticks": 200000, "plugin_heap_bytes": 67108864, "plugin_output_lines": 400, "plugin_output_bytes": 65536},
+   "value": {"command_entries": 100, "output_entries": 400, "input_characters": 1024, "input_display_lines_max": 5, "plugin_file_bytes": 65536, "plugin_text_bytes": 8388608, "plugin_execution_ms": 1000, "plugin_execution_ticks": 200000, "plugin_heap_bytes": 67108864, "plugin_output_lines": 400, "plugin_output_bytes": 65536, "plugin_jobs_per_window": 1},
    "source": "src/ui/console.rs and src/view/console.rs",
-   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Input soft-wraps, grows up to five display lines where space permits, and scrolls within the field for longer commands. Each window loads Starlark .star plugins under the user configuration directory. Opening the console or choosing Plugins > Reload Plugins refreshes that window's plugin list."
+   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Input soft-wraps, grows up to five display lines where space permits, and scrolls within the field for longer commands. Each window loads Starlark .star plugins under the user configuration directory. Opening the console or choosing Plugins > Reload Plugins refreshes that window's plugin list. Starlark runs on a text snapshot in the background and applies edits to the original tab in one undo step after checking the document and selection."
+  },
+  {
+   "name": "quick open results",
+   "group": "behaviour",
+   "value": 400,
+   "unit": "candidates shown",
+   "source": "src/ui/directories.rs, src/cmd.rs and src/view/palette.rs",
+   "notes": "The file palette prepares candidates in the background. A typed query searches every enumerated entry and shows the highest-ranked matches."
   },
   {
    "name": "window size",

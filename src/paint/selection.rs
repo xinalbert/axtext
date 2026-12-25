@@ -71,6 +71,8 @@ impl Doc {
                 let columns = super::invisibles::columns(display, buf.tab_size, &self.controls);
                 measured = Cell {
                     galley: ctx.fonts_mut(|fonts| fonts.layout_job(job)),
+                    text: None,
+                    width_columns: 0,
                     column,
                     columns,
                     len: display.chars().count(),

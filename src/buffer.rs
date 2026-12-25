@@ -11,6 +11,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod line_anchors;
+pub(crate) use line_anchors::Anchors;
 mod text_tools;
 pub(crate) use text_tools::{LineRangeEdit, LineTool};
 mod persistence;
@@ -95,6 +96,7 @@ pub struct Buffer {
     pub(crate) line_anchors: line_anchors::Anchors,
     /// At least one selection for each editable document.
     regions: Vec<Region>,
+    selection_revision: u64,
     snippet: Option<snippets::Session>,
     pub scroll_y: f32,
     pub scroll_x: f32,
@@ -134,6 +136,7 @@ impl Buffer {
             lines,
             line_anchors: Default::default(),
             regions: vec![Region::caret(Pt::default())],
+            selection_revision: 0,
             snippet: None,
             scroll_y: 0.0,
             scroll_x: 0.0,
@@ -261,6 +264,17 @@ impl Buffer {
 
     pub fn regions(&self) -> &[Region] {
         &self.regions
+    }
+
+    pub(crate) fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
+
+    pub(crate) fn regions_in_lines(&self, first: usize, last: usize) -> &[Region] {
+        let start = self.regions.partition_point(|region| region.range().end.line < first);
+        let tail = &self.regions[start..];
+        let end = tail.partition_point(|region| region.range().start.line <= last);
+        &tail[..end]
     }
 
     /// The moving end of the last selection.
@@ -801,6 +815,7 @@ impl Buffer {
         self.fast_layout = s.fast_layout;
         self.estimated_bytes = s.estimated_bytes;
         self.regions = s.regions;
+        self.selection_revision = self.selection_revision.wrapping_add(1);
         self.scroll_y = s.scroll;
         self.scroll_x = s.scroll_x;
         self.format = s.format;
@@ -850,6 +865,7 @@ impl Buffer {
             v.push(Region::caret(Pt::new(0, 0)));
         }
         self.regions = v;
+        self.selection_revision = self.selection_revision.wrapping_add(1);
         self.check_snippet_selection();
     }
 
@@ -857,6 +873,7 @@ impl Buffer {
         self.last_edit_ms = f64::NEG_INFINITY;
         let p = self.clamp(p);
         self.regions = vec![Region::caret(p)];
+        self.selection_revision = self.selection_revision.wrapping_add(1);
         self.check_snippet_selection();
     }
 
@@ -1339,6 +1356,7 @@ impl Buffer {
     pub fn select_all(&mut self) {
         let range = self.document_range();
         self.regions = vec![Region::sel(range.start, range.end)];
+        self.selection_revision = self.selection_revision.wrapping_add(1);
     }
 
     pub(crate) fn document_range(&self) -> Range<Pt> {
@@ -1347,8 +1365,20 @@ impl Buffer {
     }
 
     pub(crate) fn plugin_draft(&self) -> Self {
-        let mut draft = self.clone();
-        draft.clear_plugin_history();
+        let mut draft = Self::with_lines(self.lines.clone());
+        draft.path = self.path.clone();
+        draft.line_anchors = self.line_anchors.clone();
+        draft.regions.clone_from(&self.regions);
+        draft.snippet.clone_from(&self.snippet);
+        draft.lang = self.lang;
+        draft.tab_size = self.tab_size;
+        draft.indent_size = self.indent_size;
+        draft.translate_tabs_to_spaces = self.translate_tabs_to_spaces;
+        draft.typing.clone_from(&self.typing);
+        draft.format.clone_from(&self.format);
+        draft.fast_layout = self.fast_layout;
+        draft.revision = self.revision;
+        draft.estimated_bytes = self.estimated_bytes;
         draft
     }
 
@@ -1365,21 +1395,23 @@ impl Buffer {
         self.text_in(self.document_range())
     }
 
-    pub(crate) fn commit_plugin_draft(&mut self, mut draft: Self, now_ms: f64) -> bool {
-        if self.lines == draft.lines {
+    pub(crate) fn commit_plugin_draft(&mut self, draft: Self, changed: bool, now_ms: f64) {
+        if !changed {
             if self.regions != draft.regions {
                 self.set_regions(draft.regions);
             }
-            return false;
+            return;
         }
         self.begin_edit(now_ms, true);
-        draft.undo = std::mem::take(&mut self.undo);
-        draft.redo = std::mem::take(&mut self.redo);
-        draft.revision = self.revision;
-        draft.version = self.version;
-        draft.last_edit_ms = self.last_edit_ms;
-        *self = draft;
-        true
+        self.lines = draft.lines;
+        self.line_anchors = draft.line_anchors;
+        self.regions = draft.regions;
+        self.selection_revision = self.selection_revision.wrapping_add(1);
+        self.snippet = draft.snippet;
+        self.format = draft.format;
+        self.fast_layout = draft.fast_layout;
+        self.estimated_bytes = draft.estimated_bytes;
+        self.reveal = draft.reveal;
     }
 
     /// `super+l` select line, `primary+shift+up/down` extend by line.
@@ -1398,6 +1430,7 @@ impl Buffer {
         a.line = a.line.min(self.lines.len() - 1);
         a.col = a.col.min(self.line_len(a.line));
         self.regions = vec![Region::sel(a, b)];
+        self.selection_revision = self.selection_revision.wrapping_add(1);
     }
 
     /// `super+d` — add the next occurrence of the current word/selection.
@@ -1406,6 +1439,7 @@ impl Buffer {
         if first.is_empty() {
             let range = self.word_at(first.head)?;
             self.regions = vec![Region::sel(range.start, range.end)];
+            self.selection_revision = self.selection_revision.wrapping_add(1);
             return Some(range.start.line);
         }
         let needle = self.text_in(first.range());

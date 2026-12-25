@@ -167,7 +167,7 @@ impl App {
 
     pub fn open_overlay(&mut self, mode: OverlayMode, ctx: &egui::Context) {
         let all = match mode {
-            OverlayMode::Files => self.file_items(),
+            OverlayMode::Files => Vec::new(),
             OverlayMode::Commands => self.command_items(ctx.os()),
             OverlayMode::Plugins => self.plugin_items(),
             OverlayMode::ExternalCommands => {
@@ -225,6 +225,9 @@ impl App {
                 .collect(),
         };
         let mut overlay = Overlay::new(mode, all);
+        if mode == OverlayMode::Files {
+            overlay.file_scan = self.scan_quick_open(ctx);
+        }
         overlay.state.request_focus();
         self.overlay = Some(overlay);
         self.focus(ctx, crate::ui::overlay_id());
@@ -244,6 +247,14 @@ impl App {
     }
 
     pub fn overlay_activate(&mut self, selected: Option<usize>, ctx: &egui::Context) {
+        if let Some(overlay) = &self.overlay {
+            if overlay.file_scan.is_some() && selected.is_none() {
+                let query = overlay.state.query().trim();
+                if !query.starts_with(':') && !query.contains('/') {
+                    return;
+                }
+            }
+        }
         let Some(overlay) = self.overlay.take() else {
             return;
         };

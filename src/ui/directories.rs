@@ -1,11 +1,12 @@
 //! Project folder enumeration for quick open and the sidebar.
 
 use super::{file_name, App, SideRow};
-use crate::cmd::{Cmd, Item};
+use crate::cmd::{Cmd, Item, OverlayCandidates};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, FileType};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
 use std::time::SystemTime;
 
 struct Entry {
@@ -22,8 +23,9 @@ impl Entry {
     }
 }
 
-fn read_entries(path: &Path) -> std::io::Result<Vec<Entry>> {
+fn read_entries(path: &Path, cancelled: impl Fn() -> bool) -> std::io::Result<Vec<Entry>> {
     Ok(fs::read_dir(path)?
+        .take_while(|_| !cancelled())
         .flatten()
         .map(|entry| Entry {
             name: entry.file_name(),
@@ -39,7 +41,7 @@ fn directory_stamp(path: &Path) -> Option<SystemTime> {
 fn sidebar_entries(path: &Path) -> (Vec<(PathBuf, bool)>, Option<SystemTime>) {
     // Read the timestamp before enumeration so a concurrent change triggers another scan.
     let mut stamp = directory_stamp(path);
-    let Ok(entries) = read_entries(path) else {
+    let Ok(entries) = read_entries(path, || false) else {
         return (Vec::new(), None);
     };
     let mut children = Vec::new();
@@ -65,88 +67,149 @@ fn sidebar_entries(path: &Path) -> (Vec<(PathBuf, bool)>, Option<SystemTime>) {
     )
 }
 
-impl App {
-    pub fn file_items(&self) -> Vec<Item> {
-        let mut out: Vec<Item> = Vec::new();
-        let recent: HashSet<_> = self.recent.iter().collect();
-        for folder in &self.folders {
-            let mut stack: Vec<(PathBuf, usize)> = vec![(folder.clone(), 0)];
-            let mut seen = 0usize;
-            while let Some((dir, depth)) = stack.pop() {
-                if seen > 3000 {
-                    break;
+pub(crate) struct FileScan {
+    cancelled: Arc<AtomicBool>,
+    result: mpsc::Receiver<OverlayCandidates>,
+}
+
+impl Drop for FileScan {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+fn file_items(
+    folders: &[PathBuf],
+    recent: &[PathBuf],
+    locale: crate::i18n::Locale,
+    stopped: &AtomicBool,
+) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    let cancelled = || stopped.load(Ordering::Relaxed);
+    let recent_paths: HashSet<_> = recent.iter().collect();
+    for folder in folders {
+        let mut stack: Vec<(PathBuf, usize)> = vec![(folder.clone(), 0)];
+        let mut seen = 0usize;
+        while let Some((dir, depth)) = stack.pop() {
+            if cancelled() {
+                return Vec::new();
+            }
+            if seen > 3000 {
+                break;
+            }
+            let Ok(mut entries) = read_entries(&dir, cancelled) else {
+                continue;
+            };
+            seen += entries.len();
+            entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            for entry in entries {
+                if cancelled() {
+                    return Vec::new();
                 }
-                let Ok(mut entries) = read_entries(&dir) else {
+                let name = entry.name.to_string_lossy();
+                if name.starts_with('.') || name == "node_modules" || name == "target" {
                     continue;
+                }
+                let p = dir.join(&entry.name);
+                let is_dir = entry.is_dir(&p);
+                if !is_dir && recent_paths.contains(&p) {
+                    continue;
+                }
+                let rel = p
+                    .strip_prefix(folder)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                let detail = if folders.len() > 1 {
+                    format!("{}/{rel}", file_name(folder))
+                } else {
+                    rel
                 };
-                seen += entries.len();
-                entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-                for entry in entries {
-                    let name = entry.name.to_string_lossy();
-                    if name.starts_with('.') || name == "node_modules" || name == "target" {
-                        continue;
+                if is_dir {
+                    out.push(Item {
+                        label: format!("{name}/"),
+                        title: None,
+                        detail,
+                        cmd: Cmd::OpenFolder(Some(p.clone())),
+                    });
+                    if depth < 2 {
+                        stack.push((p, depth + 1));
                     }
-                    let p = dir.join(&entry.name);
-                    let is_dir = entry.is_dir(&p);
-                    if !is_dir && recent.contains(&p) {
-                        continue;
-                    }
-                    let rel = p
-                        .strip_prefix(folder)
-                        .unwrap_or(&p)
-                        .to_string_lossy()
-                        .replace(std::path::MAIN_SEPARATOR, "/");
-                    let detail = if self.folders.len() > 1 {
-                        format!("{}/{rel}", file_name(folder))
-                    } else {
-                        rel
-                    };
-                    if is_dir {
-                        out.push(Item {
-                            label: format!("{name}/"),
-                            title: None,
-                            detail,
-                            cmd: Cmd::OpenFolder(Some(p.clone())),
-                        });
-                        if depth < 2 {
-                            stack.push((p, depth + 1));
-                        }
-                    } else {
-                        out.push(Item {
-                            label: name.into_owned(),
-                            title: None,
-                            detail,
-                            cmd: Cmd::OpenPath(p.to_string_lossy().to_string()),
-                        });
-                    }
+                } else {
+                    out.push(Item {
+                        label: name.into_owned(),
+                        title: None,
+                        detail,
+                        cmd: Cmd::OpenPath(p.to_string_lossy().to_string()),
+                    });
                 }
             }
         }
-        let mut listed = HashSet::new();
-        for p in self
-            .recent
-            .iter()
-            .filter(|path| listed.insert(*path))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-        {
-            let name = p
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.display().to_string());
-            let abs = p.to_string_lossy().to_string();
-            out.push(Item {
-                label: name,
-                title: None,
-                detail: self
-                    .locale
-                    .with("item-recent", [("path", abs.as_str().into())])
-                    .into_owned(),
-                cmd: Cmd::OpenPath(abs),
-            });
+    }
+    let mut listed = HashSet::new();
+    for p in recent
+        .iter()
+        .filter(|path| listed.insert(*path))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let name = p
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| p.display().to_string());
+        let abs = p.to_string_lossy().to_string();
+        out.push(Item {
+            label: name,
+            title: None,
+            detail: locale
+                .with("item-recent", [("path", abs.as_str().into())])
+                .into_owned(),
+            cmd: Cmd::OpenPath(abs),
+        });
+    }
+    out
+}
+
+impl App {
+    #[cfg(test)]
+    pub fn file_items(&self) -> Vec<Item> {
+        file_items(&self.folders, &self.recent, self.locale, &AtomicBool::new(false))
+    }
+
+    pub(crate) fn scan_quick_open(&self, ctx: &egui::Context) -> Option<FileScan> {
+        let folders = self.folders.clone();
+        let recent = self.recent.clone();
+        let locale = self.locale;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let wake = ctx.clone();
+        let (send, result) = mpsc::sync_channel(1);
+        if let Err(error) = std::thread::Builder::new().name("axtext-quick-open".into()).spawn(move || {
+            let items = file_items(&folders, &recent, locale, &stop);
+            if !stop.load(Ordering::Relaxed) {
+                let candidates = OverlayCandidates::new(items, true);
+                let _ = send.send(candidates);
+                wake.request_repaint();
+            }
+        }) {
+            eprintln!("Could not start quick open scan: {error}");
+            return None;
         }
-        out
+        Some(FileScan { cancelled, result })
+    }
+
+    pub(super) fn poll_file_scan(&mut self) {
+        let Some(overlay) = &mut self.overlay else { return };
+        let Some(scan) = &overlay.file_scan else { return };
+        match scan.result.try_recv() {
+            Ok(candidates) => {
+                overlay.candidates = candidates;
+                overlay.file_scan = None;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => overlay.file_scan = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
     }
 
     // ------------------------------------------------------------- side bar

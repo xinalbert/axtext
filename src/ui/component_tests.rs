@@ -284,6 +284,7 @@ fn console_line_commands_share_ranges_help_and_completion() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     app.console.input = ":2,4jo".to_owned();
@@ -352,6 +353,7 @@ fn console_substitution_replaces_matches_inside_the_addressed_lines() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     submit(&mut app, ":2");
@@ -459,6 +461,7 @@ fn console_highlights_input_and_output_with_the_active_palette() {
             colors,
         );
     }
+    app.finish_test_plugin(&ctx);
     check(
         render_frame(&mut app, &ctx, vec![]),
         "Error: No ATOM or HETATM records found",
@@ -466,9 +469,10 @@ fn console_highlights_input_and_output_with_the_active_palette() {
     );
 
     let submit = |app: &mut App, command: &str| {
-        app.console.output.clear();
+        app.console.clear_output();
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     submit(&mut app, "help fasta_filter");
     check(
@@ -484,7 +488,7 @@ fn console_highlights_input_and_output_with_the_active_palette() {
         &[("用法：", pal.text_dim), ("pdb_check", pal.support)],
     );
 
-    app.console.output.clear();
+    app.console.clear_output();
     app.console.input = ":tsv-".to_owned();
     assert!(!app.console.complete(app.locale));
     check(
@@ -577,6 +581,7 @@ fn console_copies_selected_output_and_pastes_into_the_command_input() {
     app.run(Cmd::ToggleConsole, &ctx);
     app.console.input = ":p".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     frame(&mut app, &ctx, vec![]);
     let output = render_frame(&mut app, &ctx, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(app.editor_has_input(&ctx));
@@ -895,14 +900,14 @@ fn console_tab_suggests_and_completes_commands_without_running_them() {
             .starts_with("No matching")
     );
 
-    let len = app.console.output.len();
+    let len = app.console.output().len();
     let mut composing = vec![Event::Ime(egui::ImeEvent::Preedit {
         text: "s".into(),
         active_range_chars: None,
     })];
     composing.extend(tap_tab(Modifiers::NONE));
     frame(&mut app, &ctx, composing);
-    assert_eq!(app.console.output.len(), len);
+    assert_eq!(app.console.output().len(), len);
     assert_eq!(app.focused_field(&ctx), Some(console_id()));
 }
 
@@ -964,9 +969,10 @@ fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
         let regions = app.buf().unwrap().regions().to_vec();
         let revision = app.buf().unwrap().revision();
         for (topic, command) in topics {
-            let start = app.console.output.len();
+            let start = app.console.output().len();
             app.console.input = format!(":help {topic}");
             app.submit_console(&ctx);
+            app.finish_test_plugin(&ctx);
             let mut output = app.console.output_text().skip(start + 1);
             let description = output.next().expect("command description");
             assert!(!description.starts_with("console-help-"), "{topic}");
@@ -982,6 +988,7 @@ fn console_help_shows_localized_usage_and_examples_for_commands_and_aliases() {
         }
         app.console.input = ":help unknown".to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
         assert!(app.console.output_text().next_back().unwrap().starts_with(unknown));
         assert_eq!(app.buf().unwrap().as_text(&app.settings), original);
         assert_eq!(app.buf().unwrap().revision(), revision);
@@ -1038,6 +1045,7 @@ def upper_all():
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     assert!(
         app.console
@@ -1049,7 +1057,7 @@ def upper_all():
             .output_text()
             .any(|line| line.contains("invalid-import.star"))
     );
-    let start = app.console.output.len();
+    let start = app.console.output().len();
     submit(&mut app, ":help");
     assert!(app.console.output_text().any(|line| line == "sort-lines"));
     assert!(
@@ -1093,7 +1101,7 @@ def upper_all():
         ],
     );
     assert_eq!(app.console.input, ":help tidy");
-    let start = app.console.output.len();
+    let start = app.console.output().len();
     submit(&mut app, ":help :plugin.text-tools.tidy");
     let lines: Vec<_> = app.console.output_text().skip(start).collect();
     assert_eq!(lines[1], "Tidy the #inventory list.");
@@ -1199,6 +1207,7 @@ fn plugins_menu_lists_management_actions_and_opens_search() {
             key(Key::Enter, Modifiers::NONE),
         ],
     );
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().as_text(&app.settings), "a\nz");
     assert!(!app.console.open);
     assert_eq!(app.console.input, ":help ");
@@ -1253,6 +1262,7 @@ def too_long():
         let revision = app.buf().unwrap().revision();
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
         assert_eq!(app.buf().unwrap().revision(), revision);
         assert_eq!(app.buf().unwrap().plugin_text(), original);
         assert!(app.console.output_text().next_back().unwrap().contains(&command[1..]));
@@ -1261,32 +1271,39 @@ def too_long():
     app.tabs[0].locked = true;
     app.console.input = ":organize".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), original);
     app.tabs[0].locked = false;
     let revision = app.buf().unwrap().revision();
     app.console.input = ":organize".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "RUST\nCAFÉ\n待检查\n");
     assert_eq!(app.buf().unwrap().revision(), revision + 1);
 
     app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(1, 0), Pt::new(1, 4))]);
     app.console.input = ":replace_selected".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "RUST\ncafé\n待检查\n");
     app.console.input = ":u".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "RUST\nCAFÉ\n待检查\n");
     app.console.input = ":u".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), original);
     assert!(!app.buf().unwrap().dirty);
 
     app.tabs[0].buf = Buffer::from_text("first\nlast\n", &app.settings);
     app.console.input = ":join_next".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "first last\n");
     app.console.input = ":u".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "first\nlast\n");
 }
 
@@ -1359,6 +1376,7 @@ def clear_marks():
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     let revision = app.buf().unwrap().revision();
     for (command, error) in [
@@ -1398,7 +1416,7 @@ def clear_marks():
     assert_eq!(app.console.output_text().next_back().unwrap(), "zh-CN");
 
     submit(&mut app, "report_edit");
-    let mut output = app.console.output.iter().rev();
+    let mut output = app.console.output().iter().rev();
     assert_eq!(
         output.next().unwrap().text,
         "要清除当前标签页的编辑器标记，请运行 clear-marks"
@@ -1456,6 +1474,7 @@ fn plugin_diagnostic_links_follow_the_original_tab_and_expire_after_edit() {
     app.tabs[0].buf = Buffer::from_text("dt = 0.002\nnsteps = bad", &app.settings);
     app.console.input = "mdp_check".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     let label = "错误: 第 2 行: nsteps 需要整数。";
     assert!(app.console.output_text().any(|line| line == label));
     assert!(app
@@ -1520,6 +1539,7 @@ fn bundled_cleanup_plugins_preserve_indentation_and_undo_individually() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     submit(&mut app, ":rtrim");
@@ -1554,9 +1574,11 @@ fn bundled_reports_work_in_read_only_documents() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     app.run(Cmd::RunPlugin("plugin.built_in.line_freq".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.open);
     assert_eq!(
         app.console.output_text().rev().nth(1).unwrap(),
@@ -1605,7 +1627,7 @@ fn bundled_reports_work_in_read_only_documents() {
     );
     assert_eq!(
         app.console
-            .output
+            .output()
             .iter()
             .filter(|entry| matches!(
                 entry.style,
@@ -1643,6 +1665,7 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     app.console.input = "tsv-".into();
@@ -1661,7 +1684,7 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
         assert!(app.console.complete(app.locale));
         assert_eq!(app.console.input.trim_end(), name);
         assert_eq!(app.console.input.ends_with(' '), name != "md-table");
-        app.console.output.clear();
+        app.console.clear_output();
         submit(&mut app, &format!("help {name}"));
         let displayed: Vec<_> = app.console.output_text()
             .filter_map(|line| line.strip_prefix("Example: :"))
@@ -1669,6 +1692,7 @@ fn bundled_tsv_commands_share_help_completion_and_undo() {
         assert_eq!(displayed, examples);
     }
     app.run(Cmd::RunPlugin("plugin.built_in.tsv_cut".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.open);
     assert_eq!(app.console.input, "tsv-cut ");
 
@@ -1732,12 +1756,14 @@ fn bundled_markdown_table_replaces_only_one_selection() {
     app.tabs[0].buf = Buffer::from_text(source, &app.settings);
     app.tabs[0].buf.set_regions(vec![Region::sel(Pt::new(2, 0), Pt::new(4, 0))]);
     app.run(Cmd::RunPlugin("plugin.built_in.md_table".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(
         app.buf().unwrap().plugin_text(),
         "Intro\n\n| Name | Notes |\n| --- | --- |\n| a\\|b | C:\\\\temp |\n\nOutro\n"
     );
     app.console.input = ":u".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), source);
 
     let regions = vec![
@@ -1747,6 +1773,7 @@ fn bundled_markdown_table_replaces_only_one_selection() {
     app.tabs[0].buf.set_regions(regions.clone());
     app.console.input = "md-table".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.output_text().next_back().unwrap().contains("Select one contiguous range"));
     assert_eq!(app.buf().unwrap().plugin_text(), source);
     assert_eq!(app.buf().unwrap().regions(), regions);
@@ -1754,6 +1781,7 @@ fn bundled_markdown_table_replaces_only_one_selection() {
     app.tabs[0].buf = Buffer::from_text("Name\tNotes\nA\t", &app.settings);
     app.console.input = "md-table".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().plugin_text(), "| Name | Notes |\n| --- | --- |\n| A |  |");
 }
 
@@ -1778,6 +1806,7 @@ fn example_plugins_report_without_editing() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     let original = "Rust rust\n\nCafé\nignored";
     app.tabs[0].buf = Buffer::from_text(original, &app.settings);
@@ -1786,6 +1815,7 @@ fn example_plugins_report_without_editing() {
     app.tabs[0].locked = true;
     let revision = app.buf().unwrap().revision();
     app.run(Cmd::RunPlugin("plugin.text-stats.word_count".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.open);
     assert_eq!(
         app.console.output_text().next_back().unwrap(),
@@ -1839,12 +1869,14 @@ fn example_plugins_load_text_tools_from_the_user_folder() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     let source = "// TODO: Café\r\n\r\n  # FIXME: 调整\r\n";
     app.tabs[0].buf = Buffer::from_text(source, &app.settings);
     app.tabs[0].locked = true;
     app.run(Cmd::RunPlugin("plugin.text-tools.todo_list".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "1\tTODO: Café");
     assert_eq!(app.console.output_text().next_back().unwrap(), "3\tFIXME: 调整");
     submit(&mut app, "todo_list 1");
@@ -1857,17 +1889,17 @@ fn example_plugins_load_text_tools_from_the_user_folder() {
     app.console.input = "number_li".into();
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, "number_lines ");
-    app.console.output.clear();
+    app.console.clear_output();
     assert!(!app.console.complete(app.locale));
-    let tab_help = app.console.output.clone();
+    let tab_help = app.console.output().clone();
     for (index, example) in [":number_lines 100", ":number_lines 0", ":number_lines"].into_iter().enumerate() {
         assert!(tab_help.iter().rev().nth(index).unwrap().text.ends_with(example));
     }
-    app.console.output.clear();
+    app.console.clear_output();
     submit(&mut app, "help number_lines");
-    assert_eq!(app.console.output.pop_front().unwrap().text, "> help number_lines");
+    assert_eq!(app.console.output().front().unwrap().text, "> help number_lines");
     assert!(tab_help.iter().any(|line| line.text.ends_with(":number_lines [start]")));
-    assert_eq!(app.console.output, tab_help);
+    assert!(app.console.output().iter().skip(1).eq(&tab_help));
     submit(&mut app, "number_lines");
     assert_eq!(
         app.buf().unwrap().as_text(&app.settings),
@@ -1908,6 +1940,7 @@ fn example_plugins_run_line_and_name_commands() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     let source = "图10\r\n图2\r\n图02\r\n图02\r\n图2\r\n\r\n";
@@ -1940,6 +1973,7 @@ fn example_plugins_run_line_and_name_commands() {
     ] {
         app.tabs[0].buf.set_regions(vec![region.clone()]);
         app.run(Cmd::RunPlugin(format!("plugin.name-tools.{command}")), &ctx);
+        app.finish_test_plugin(&ctx);
         assert_eq!(app.buf().unwrap().plugin_text(), format!("prefix {formatted} suffix\nother"));
         submit(&mut app, ":u");
         assert_eq!(app.buf().unwrap().plugin_text(), source);
@@ -1961,6 +1995,7 @@ fn example_plugins_run_line_and_name_commands() {
     app.console.input = "help kebab_ca".into();
     assert!(app.console.complete(app.locale));
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.output_text().next_back().unwrap().ends_with(":kebab_case"));
 }
 
@@ -1987,14 +2022,17 @@ fn example_plugins_required_arguments_use_the_same_command_in_help_prompt_and_co
     assert!(app.refresh_plugins());
 
     app.run(Cmd::RunPlugin("plugin.words.echo_words".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.open);
     assert_eq!(app.console.input, "echo_words ");
     assert!(app.console.output_text().rev().nth(1).unwrap().ends_with(":echo_words hello"));
     assert!(app.console.output_text().next_back().unwrap().ends_with(":echo_words hello 世界"));
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.output_text().next_back().unwrap().ends_with(":echo_words hello 世界"));
     app.console.input = "echo_words   hello  世界".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.console.output_text().next_back().unwrap(), "hello|世界");
 }
 
@@ -2015,6 +2053,7 @@ fn bundled_fasta_reports_have_help_and_preserve_the_document() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     for (command, output) in [
@@ -2062,6 +2101,7 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     let valid_pdb =
         "ATOM      1  CA  ALA A   1      -1.000   2.000   3.000  1.00 20.00           C  ";
@@ -2245,7 +2285,7 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
             ][..],
         ),
     ] {
-        app.console.output.clear();
+        app.console.clear_output();
         app.tabs[0].buf = Buffer::from_text(source, &app.settings);
         app.tabs[0]
             .buf
@@ -2261,7 +2301,7 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
                     .output_text()
                     .any(|line| line.contains(fragment)),
                 "{command}: missing {fragment:?} in {:?}",
-                app.console.output,
+                app.console.output(),
             );
         }
         let marks = app.tabs[0].diagnostic_marks();
@@ -2324,6 +2364,7 @@ fn pdb_check_underlines_invalid_fields_and_expires_after_an_edit() {
     let submit = |app: &mut App| {
         app.console.input = "pdb_check".into();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     let underlines = |app: &mut App| {
         let frame = render_frame(app, &ctx, vec![]);
@@ -2409,6 +2450,7 @@ fn bundled_pdb_check_reports_residue_templates_and_chain_termini() {
     app.tabs[0].locked = true;
     app.console.input = "pdb_check".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     let output = app.console.output_text().collect::<Vec<_>>().join("\n");
     for expected in [
         "Info: line 3: ACE 0 chain A model 9 is a candidate N-terminal cap.",
@@ -2436,9 +2478,11 @@ fn bundled_fasta_table_converts_all_records_in_one_edit() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
 
     app.run(Cmd::RunPlugin("plugin.built_in.fasta_table".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(
         app.buf().unwrap().as_text(&app.settings),
         "ID\tLength\tGC (%)\r\nsample-1\t4\t66.67\r\nsample-2\t3\t50.00\r\nsample-3\t2\tNA\r\n"
@@ -2468,6 +2512,7 @@ fn bundled_fasta_edits_keep_whole_records_and_undo_once() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     let source = ">dna description\r\nAa\r\nCRy\r\n>rna description\r\naUg\r\n";
     app.tabs[0].buf = Buffer::from_text(source, &app.settings);
@@ -2488,6 +2533,7 @@ fn bundled_fasta_edits_keep_whole_records_and_undo_once() {
         assert_eq!(app.buf().unwrap().revision(), revision, "{command}");
     }
     app.run(Cmd::RunPlugin("plugin.built_in.fasta_filter".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.open);
     assert_eq!(app.console.input, "fasta_filter ");
     assert_eq!(app.buf().unwrap().as_text(&app.settings), source);
@@ -2535,6 +2581,7 @@ fn bundled_fastq_stats_validate_wrapped_quality_and_leave_input_intact() {
         app.tabs[0].locked = true;
         app.console.input = "fastq_stats".into();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
         let output = app.console.output_text().next_back().unwrap();
         assert!(output.contains(expected), "{output}");
         assert_eq!(app.buf().unwrap().plugin_text(), content);
@@ -2544,6 +2591,7 @@ fn bundled_fastq_stats_validate_wrapped_quality_and_leave_input_intact() {
     app.tabs[0].buf = Buffer::from_text(&content, &app.settings);
     app.console.input = "fastq_stats".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(
         app.console.output_text().next_back().unwrap(),
         "Reads: 1000 | Total: 150000 | Shortest: 150 | Longest: 150 | Mean: 150.00"
@@ -2581,15 +2629,17 @@ def too_many_bytes():
         (":too_many_lines", "Plugin output exceeds"),
         (":too_many_bytes", "Plugin output exceeds"),
     ] {
-        app.console.output.clear();
+        app.console.clear_output();
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
-        assert_eq!(app.console.output.len(), 2);
+        app.finish_test_plugin(&ctx);
+        assert_eq!(app.console.output().len(), 2);
         assert!(app.console.output_text().next_back().unwrap().contains(error));
         assert_eq!(app.buf().unwrap().plugin_text(), "original");
     }
     app.console.input = ":report".to_owned();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.console.output_text().rev().nth(1).unwrap(), "first");
     assert_eq!(app.console.output_text().next_back().unwrap(), "second");
 }
@@ -2636,6 +2686,7 @@ def mark_then_edit():
     let run = |app: &mut App, command: &str| {
         app.console.input = command.into();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     let rendered = |app: &mut App| {
         let output = render_frame(app, &ctx, vec![]);
@@ -2681,6 +2732,7 @@ def mark_then_edit():
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, "help clear-marks");
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.console.output_text().next_back(), Some("Example: clear-marks"));
 
     run(&mut app, ":clear-marks");
@@ -2699,6 +2751,7 @@ def mark_then_edit():
     app.tabs[0].locked = false;
     app.run(Cmd::ToggleConsole, &ctx);
     app.run(Cmd::RunPlugin("plugin.marks.edit_and_mark".into()), &ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.open);
     assert_eq!(app.console.output_text().next_back(), Some(hint));
     assert_eq!(app.tabs[0].plugin_highlights(), [Pt::new(0, 2)..Pt::new(1, 3)]);
@@ -2744,6 +2797,48 @@ fn reloading_plugins_updates_commands_and_read_only_availability() {
 }
 
 #[test]
+fn background_plugin_keeps_its_target_and_discards_stale_edits() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0] = Tab::new(Buffer::from_text("  z  \n\n  a", &app.settings));
+    let original = app.tabs[0].id;
+    app.console.input = "sort-unique".into();
+    app.submit_console(&ctx);
+    assert_eq!(app.tabs[0].buf.plugin_text(), "  z  \n\n  a");
+    app.console.input = "clean".into();
+    app.submit_console(&ctx);
+    assert!(app.console.output_text().any(|line| line.contains("current plugin")));
+    app.run(Cmd::New, &ctx);
+    let active = app.cur;
+    assert_ne!(app.tabs[active].id, original);
+    app.finish_test_plugin(&ctx);
+    assert_eq!(app.cur, active);
+    assert!(app.tabs[active].buf.is_empty_file());
+    app.select_tab(original, &ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "a\nz");
+    app.run(Cmd::Undo, &ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "  z  \n\n  a");
+
+    app.console.input = "sort-unique".into();
+    app.submit_console(&ctx);
+    app.tabs[app.cur].buf.insert("typed", 1000.0);
+    app.finish_test_plugin(&ctx);
+    assert_eq!(app.buf().unwrap().plugin_text(), "typed  z  \n\n  a");
+    assert!(app.console.output_text().any(|line| line.contains("result discarded")));
+
+    app.console.input = "sort-unique".into();
+    app.submit_console(&ctx);
+    app.tabs[app.cur].buf.set_single_caret(Pt::new(2, 1));
+    app.finish_test_plugin(&ctx);
+    assert_eq!(app.buf().unwrap().head(), Pt::new(2, 1));
+    assert_eq!(app.buf().unwrap().plugin_text(), "typed  z  \n\n  a");
+}
+
+#[test]
 fn plugin_aliases_keep_reserved_commands_and_report_ambiguous_names() {
     let ctx = Context::default();
     let settings = Settings {
@@ -2765,6 +2860,7 @@ fn plugin_aliases_keep_reserved_commands_and_report_ambiguous_names() {
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
     };
     app.tabs[0].buf = Buffer::from_text(" z \n\na", &app.settings);
     for command in [":tidy", ":help tidy"] {
@@ -3787,6 +3883,32 @@ fn command_palette_executes_once_and_returns_editing_focus() {
 }
 
 #[test]
+fn quick_open_searches_past_the_unfiltered_display_limit() {
+    let ctx = Context::default();
+    let folder = tempfile::tempdir().unwrap();
+    for index in 0..420 {
+        std::fs::write(folder.path().join(format!("a{index:04}.txt")), "").unwrap();
+    }
+    std::fs::write(folder.path().join("最后一项.txt"), "opened").unwrap();
+    let mut app = App::new(Settings::default(), &[], Some(folder.path().into()), None);
+    app.open_overlay(crate::cmd::OverlayMode::Files, &ctx);
+    assert!(app.overlay.as_ref().unwrap().file_scan.is_some());
+    app.close_overlay(&ctx);
+    app.open_overlay(crate::cmd::OverlayMode::Files, &ctx);
+    let start = std::time::Instant::now();
+    while app.overlay.as_ref().unwrap().file_scan.is_some() {
+        app.poll_file_scan();
+        assert!(start.elapsed().as_secs() < 5, "quick open did not finish");
+        std::thread::yield_now();
+    }
+    let candidates = &mut app.overlay.as_mut().unwrap().candidates;
+    assert_eq!(candidates.results("").len(), 400);
+    let matches = candidates.results("最后一项");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].label, "最后一项.txt");
+}
+
+#[test]
 fn plugin_palette_searches_descriptions_and_runs_registered_commands() {
     let ctx = Context::default();
     ctx.set_os(egui::os::OperatingSystem::Mac);
@@ -3842,6 +3964,7 @@ fn plugin_palette_searches_descriptions_and_runs_registered_commands() {
     );
     assert!(app.overlay.is_none());
     assert!(!app.console.open);
+    app.finish_test_plugin(&ctx);
     assert_eq!(app.buf().unwrap().line_text(0), "Quartz");
     assert!(app.edit_focus);
 
@@ -3879,9 +4002,10 @@ fn plugin_palette_searches_descriptions_and_runs_registered_commands() {
         "Normalize the quartz inventory."
     );
     app.close_overlay(&ctx);
-    app.console.output.clear();
+    app.console.clear_output();
     app.console.input = "help sort_natural".into();
     app.submit_console(&ctx);
+    app.finish_test_plugin(&ctx);
     assert!(app.console.output_text().any(|line| line == description));
     assert!(
         app.console.output_text().any(|line| line.ends_with(":sort_natural [asc|desc]"))

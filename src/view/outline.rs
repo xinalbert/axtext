@@ -25,6 +25,7 @@ pub(super) fn show(
 ) -> Option<Action> {
     tab.outline
         .update(&tab.buf, tab.document_version(), ui.ctx());
+    let updating = tab.outline.running();
     ui.painter().rect_filled(rect, 0.0, pal.panel_bg);
     let mut action = None;
     let mut child = ui.new_child(
@@ -38,6 +39,9 @@ pub(super) fn show(
         ui.label(RichText::new(locale.text("outline-title")).strong());
         if ui.small_button(locale.text("outline-minimap")).clicked() {
             action = Some(Action::Minimap);
+        }
+        if updating && !tab.outline.items.is_empty() {
+            ui.spinner().on_hover_text(locale.text("outline-loading"));
         }
     });
     let search = child.add(
@@ -67,7 +71,7 @@ pub(super) fn show(
     child.separator();
     let query = tab.outline_query.trim().to_lowercase();
     let shown = tab.outline.matching(&query, brackets);
-    if tab.outline.running() {
+    if updating && tab.outline.items.is_empty() {
         child.label(locale.text("outline-loading"));
     } else if shown.is_empty() {
         child.label(RichText::new(locale.text("outline-empty")).color(pal.text_dim));
@@ -79,7 +83,7 @@ pub(super) fn show(
     } else {
         tab.doc.line_at_y(tab.buf.scroll_y + view_height * 0.25)
     };
-    let current = tab
+    let current = (!updating).then(|| tab
         .outline
         .items
         .iter()
@@ -107,14 +111,14 @@ pub(super) fn show(
                         && (brackets || block.kind.named()))
                     .then_some(index)
                 })
-        });
+        })).flatten();
     let row_height = child.spacing().interact_size.y;
     let mut list = egui::ScrollArea::vertical()
         .id_salt(("outline-list", tab.id))
         .auto_shrink([false, false]);
     // Move to the active entry only when its identity changes. Manual browsing
     // of the outline should remain possible while the editor stays on a block.
-    if follow && query.is_empty() && !tab.outline.running() {
+    if follow && query.is_empty() && !updating {
         let tracked = current.map(|index| tab.outline.items[index].start);
         let key = Id::unique("axtext.outline.follow").with(tab.id);
         let previous = child
@@ -150,17 +154,19 @@ pub(super) fn show(
                 ui.add_space((depth.min(8) * 12) as f32);
                 let label = format!("{}  {}", block.kind.icon(), block.label);
                 let id = entry_id(tab.id, block.start);
-                let row = entry(ui, id, &label, current == Some(index), pal, row_height);
+                let row = entry(ui, id, &label, current == Some(index), !updating, pal, row_height);
                 if row.clicked() {
                     action = Some(Action::Jump(block.start));
                 }
-                let mut tooltip = egui::Tooltip::for_enabled(&row).width(560.0);
-                tooltip.popup = tooltip
-                    .popup
-                    .frame(pal.popup_frame(ui.style(), Margin::same(8)));
-                tooltip.show(|ui| {
-                    preview(ui, tab, block, pal, locale);
-                });
+                if !updating {
+                    let mut tooltip = egui::Tooltip::for_enabled(&row).width(560.0);
+                    tooltip.popup = tooltip
+                        .popup
+                        .frame(pal.popup_frame(ui.style(), Margin::same(8)));
+                    tooltip.show(|ui| {
+                        preview(ui, tab, block, pal, locale);
+                    });
+                }
             });
         }
     });
@@ -176,13 +182,14 @@ fn entry(
     id: Id,
     text: &str,
     selected: bool,
+    enabled: bool,
     pal: Palette,
     height: f32,
 ) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
-    if selected || response.hovered() {
+    let response = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, text));
+    if enabled && (selected || response.hovered()) {
         ui.painter().rect_filled(
             rect,
             3.0,

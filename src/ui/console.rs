@@ -1,11 +1,12 @@
 //! Per-window command history, built-in dispatch, and plugin commands.
 
 use super::{App, console_id};
-use crate::buffer::{Buffer, LineTool, Pt};
+use crate::buffer::{Buffer, DocumentVersion, LineTool, Pt};
 use crate::cmd::{Cmd, Item};
 use crate::i18n::Locale;
 use std::{collections::VecDeque, ops::Range};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 mod completion;
 mod ex;
@@ -79,12 +80,29 @@ pub(crate) struct Console {
     pub open: bool,
     pub focus_on_show: bool,
     pub input: String,
-    pub output: VecDeque<OutputLine>,
+    output: VecDeque<OutputLine>,
+    pub(crate) output_revision: u64,
     pub composing: bool,
     history: VecDeque<String>,
     recalled: Option<usize>,
     draft: String,
     pub(crate) plugins: plugin::Plugins,
+    job: Option<PluginJob>,
+}
+
+struct PluginJob {
+    result: Receiver<anyhow::Result<plugin::RunResult>>,
+    version: DocumentVersion,
+    selection_revision: u64,
+    path: Option<PathBuf>,
+    format: crate::file_io::Format,
+    anchors: crate::buffer::Anchors,
+    syntax: Option<String>,
+    read_only: bool,
+    selection_only: bool,
+    name: String,
+    show_output: bool,
+    apply_marks: bool,
 }
 
 impl Console {
@@ -93,6 +111,7 @@ impl Console {
     }
 
     fn print_styled(&mut self, line: impl Into<String>, style: OutputStyle) {
+        self.output_revision = self.output_revision.wrapping_add(1);
         if self.output.len() == OUTPUT_LIMIT {
             self.output.pop_front();
         }
@@ -100,6 +119,15 @@ impl Console {
             text: line.into(),
             style,
         });
+    }
+
+    pub(crate) fn output(&self) -> &VecDeque<OutputLine> {
+        &self.output
+    }
+
+    pub(super) fn clear_output(&mut self) {
+        self.output_revision = self.output_revision.wrapping_add(1);
+        self.output.clear();
     }
 
     fn print_diagnostic(
@@ -192,6 +220,7 @@ impl Console {
     }
 
     fn load_plugins(&mut self, directory: &Path, locale: Locale) -> bool {
+        self.output_revision = self.output_revision.wrapping_add(1);
         self.plugins = plugin::Plugins::default();
         let entries = match std::fs::read_dir(directory) {
             Ok(entries) => entries,
@@ -407,6 +436,11 @@ impl App {
             self.set_message(blocker);
             return;
         }
+        if self.console.job.is_some() {
+            self.console.print(self.locale.text("console-plugin-busy"));
+            self.set_message("console-plugin-busy");
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(self.cur) else {
             return;
         };
@@ -416,58 +450,123 @@ impl App {
             .steps
             .as_ref()
             .is_some_and(|steps| steps.iter().all(|cmd| !cmd.edits_document()));
-        let syntax = tab.grammar_scope(&self.grammars);
-        let (result, output, draft_revision, version, has_new_marks) =
-            match command.run(&tab.buf, tab.is_read_only(), self.locale, syntax, now, args) {
-                Ok(draft) => {
-                    let draft_revision = draft.buffer.revision();
-                    let selection_changed = tab.buf.regions() != draft.buffer.regions();
-                    let changed = tab.buf.commit_plugin_draft(draft.buffer, now);
-                    let version = tab.document_version();
-                    let marks_updated =
-                        draft.highlights.is_some() || draft.diagnostic_marks.is_some();
-                    let has_new_marks = draft
-                        .highlights
-                        .as_ref()
-                        .is_some_and(|ranges| !ranges.is_empty())
-                        || draft
-                            .diagnostic_marks
-                            .as_ref()
-                            .is_some_and(|marks| !marks.is_empty());
-                    if let Some(ranges) = draft.highlights {
-                        tab.set_plugin_highlights(ranges);
-                    }
-                    if let Some(marks) = draft.diagnostic_marks {
-                        tab.set_diagnostic_marks(marks);
-                    }
-                    if marks_updated {
-                        ctx.request_repaint();
-                    }
-                    if changed || selection_changed || (draft.output.is_empty() && !marks_updated) {
-                        self.after_edit(ctx);
-                    }
-                    let status =
-                        if changed || selection_only || marks_updated || !draft.output.is_empty() {
-                            "console-done"
-                        } else {
-                            "console-no-change"
-                        };
-                    (status, draft.output, draft_revision, version, has_new_marks)
-                }
-                Err(error) => {
-                    self.console.print(self.locale.with(
-                        "console-plugin-run-error",
-                        [
-                            ("name", self.console.plugins.command_name(id).into()),
-                            ("error", error.to_string().into()),
-                        ],
-                    ));
-                    self.set_message("console-plugin-failed");
-                    return;
-                }
-            };
-        if (has_new_marks || !output.is_empty()) && !self.console.open {
-            self.toggle_console(ctx);
+        let (sender, result) = mpsc::sync_channel(1);
+        let job = PluginJob {
+            result,
+            version: tab.document_version(),
+            selection_revision: tab.buf.selection_revision(),
+            path: tab.buf.path.clone(),
+            format: tab.buf.format.clone(),
+            anchors: tab.buf.line_anchors.clone(),
+            syntax: tab.grammar_scope(&self.grammars).map(str::to_owned),
+            read_only: tab.is_read_only(),
+            selection_only,
+            name: self.console.plugins.command_name(id).to_owned(),
+            show_output: !self.console.open,
+            apply_marks: true,
+        };
+        let command = command.clone();
+        let snapshot = tab.buf.plugin_draft();
+        let locale = self.locale;
+        let syntax = job.syntax.clone();
+        let read_only = job.read_only;
+        let args = args.to_owned();
+        let wake = ctx.clone();
+        match std::thread::Builder::new().name("axtext-plugin".into()).spawn(move || {
+            let result = command.run(snapshot, read_only, locale, syntax.as_deref(), now, &args);
+            let _ = sender.send(result);
+            wake.request_repaint();
+        }) {
+            Ok(_) => {
+                self.console.job = Some(job);
+                self.set_message("console-plugin-running");
+            }
+            Err(error) => self.report_plugin_error(job.name, error.to_string()),
+        }
+    }
+
+    fn report_plugin_error(&mut self, name: String, error: String) {
+        self.console.print(self.locale.with(
+            "console-plugin-run-error",
+            [("name", name.into()), ("error", error.into())],
+        ));
+        self.set_message("console-plugin-failed");
+    }
+
+    #[cfg(test)]
+    pub(super) fn finish_test_plugin(&mut self, ctx: &egui::Context) {
+        let start = std::time::Instant::now();
+        while self.console.job.is_some() {
+            self.poll_plugin(ctx);
+            assert!(start.elapsed().as_secs() < 5, "plugin did not finish");
+            std::thread::yield_now();
+        }
+    }
+
+    pub(super) fn poll_plugin(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.console.job else { return };
+        let result = match job.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(error) => Err(error.into()),
+        };
+        let job = self.console.job.take().unwrap();
+        let edits = result.as_ref().is_ok_and(|draft| draft.changed);
+        let Some(index) = self.tabs.iter().position(|tab| {
+            tab.document_version() == job.version
+                && tab.buf.selection_revision() == job.selection_revision
+                && tab.buf.path == job.path
+                && tab.buf.format == job.format
+                && (!edits || tab.buf.line_anchors == job.anchors)
+                && tab.is_read_only() == job.read_only
+                && tab.grammar_scope(&self.grammars) == job.syntax.as_deref()
+        }) else {
+            self.console.print(self.locale.text("console-plugin-stale"));
+            self.set_message("console-plugin-stale");
+            return;
+        };
+        let mut draft = match result {
+            Ok(draft) => draft,
+            Err(error) => {
+                self.report_plugin_error(job.name, error.to_string());
+                return;
+            }
+        };
+        if !job.apply_marks {
+            draft.highlights = None;
+            draft.diagnostic_marks = None;
+        }
+        let tab = &mut self.tabs[index];
+        let draft_revision = draft.buffer.revision();
+        let selection_changed = tab.buf.regions() != draft.buffer.regions();
+        tab.buf.commit_plugin_draft(draft.buffer, draft.changed, self.time * 1000.0);
+        let version = tab.document_version();
+        let marks_updated = draft.highlights.is_some() || draft.diagnostic_marks.is_some();
+        let has_new_marks = draft.highlights.as_ref().is_some_and(|ranges| !ranges.is_empty())
+            || draft.diagnostic_marks.as_ref().is_some_and(|marks| !marks.is_empty());
+        if let Some(ranges) = draft.highlights {
+            tab.set_plugin_highlights(ranges);
+        }
+        if let Some(marks) = draft.diagnostic_marks {
+            tab.set_diagnostic_marks(marks);
+        }
+        if draft.changed || selection_changed {
+            self.layout_dirty = true;
+            if index == self.cur {
+                self.after_edit(ctx);
+            }
+        }
+        let output = draft.output;
+        let result = if draft.changed || job.selection_only || marks_updated || !output.is_empty() {
+            "console-done"
+        } else {
+            "console-no-change"
+        };
+        if job.show_output && (has_new_marks || !output.is_empty()) && !self.console.open
+            && index == self.cur && !self.settings_active()
+        {
+            self.console.open = true;
+            self.layout_dirty = true;
         }
         if output.is_empty() {
             self.console.print(self.locale.text(result));
@@ -521,6 +620,9 @@ impl App {
     }
 
     pub(crate) fn toggle_console(&mut self, ctx: &egui::Context) {
+        if let Some(job) = &mut self.console.job {
+            job.show_output = false;
+        }
         self.console.open = !self.console.open;
         self.console.focus_on_show = self.console.open;
         self.console.composing = false;
@@ -541,7 +643,7 @@ impl App {
         let ex = command.strip_prefix(':').map(str::trim_start);
         let input = ex.unwrap_or(&command);
         if input == "clear" {
-            self.console.output.clear();
+            self.console.clear_output();
             return;
         }
         self.console.echo(&command);
@@ -556,6 +658,11 @@ impl App {
             "help" => self.console.show_help(args, locale),
             "clear-marks" if args.is_empty() => {
                 if let Some(tab) = self.tabs.get_mut(self.cur) {
+                    if let Some(job) = &mut self.console.job {
+                        if job.version.tab == tab.id {
+                            job.apply_marks = false;
+                        }
+                    }
                     tab.clear_plugin_marks();
                     self.console.print(locale.text("console-marks-cleared"));
                 } else {

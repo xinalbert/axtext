@@ -9,6 +9,8 @@ use egui::{
     Align, Align2, Event, ImeEvent, Key, Margin, Modifiers, Rect, RichText, ScrollArea, TextEdit,
     TextFormat, Ui, UiBuilder, Vec2, scroll_area::ScrollBarVisibility, text::LayoutJob,
 };
+use std::ops::Range;
+use std::sync::Arc;
 
 pub(super) const MIN_HEIGHT: f32 = 72.0;
 const INPUT_MIN_HEIGHT: f32 = 23.0;
@@ -103,7 +105,7 @@ pub(super) fn show(
         .animated(false)
         .stick_to_bottom(true)
         .show(&mut log, |ui| {
-            let selected = if console.output.is_empty() {
+            let selected = if console.output().is_empty() {
                 ui.add(
                     egui::Label::new(
                         RichText::new(locale.text("console-hint")).color(pal.text_dim),
@@ -269,17 +271,22 @@ pub(super) fn show(
     None
 }
 
-fn show_output(
-    ui: &mut Ui,
+struct Transcript {
+    revision: u64,
+    palette: Palette,
+    job: LayoutJob,
+    links: Vec<(Range<usize>, console::DiagnosticTarget)>,
+}
+
+fn transcript(
     console: &console::Console,
     font: &egui::FontId,
     pal: Palette,
-    locale: Locale,
-) -> (bool, Option<console::DiagnosticTarget>) {
+) -> Transcript {
     let mut job = LayoutJob::default();
     let mut links = Vec::new();
     let format = TextFormat::simple(font.clone(), pal.panel_fg);
-    for (index, line) in console.output.iter().enumerate() {
+    for (index, line) in console.output().iter().enumerate() {
         if index > 0 {
             job.append("\n", 0.0, format.clone());
         }
@@ -297,9 +304,28 @@ fn show_output(
             console.plugins.resolve(name).is_some()
         });
     }
-    let mut text = job.text.as_str();
+    Transcript { revision: console.output_revision, palette: pal, job, links }
+}
+
+fn show_output(
+    ui: &mut Ui,
+    console: &console::Console,
+    font: &egui::FontId,
+    pal: Palette,
+    locale: Locale,
+) -> (bool, Option<console::DiagnosticTarget>) {
+    let id = console_output_id().with((ui.ctx().viewport_id(), "transcript"));
+    let cached = ui.data(|data| data.get_temp::<Arc<Transcript>>(id));
+    let transcript = cached
+        .filter(|cached| cached.revision == console.output_revision && cached.palette == pal)
+        .unwrap_or_else(|| {
+            let cached = Arc::new(transcript(console, font, pal));
+            ui.data_mut(|data| data.insert_temp(id, cached.clone()));
+            cached
+        });
+    let mut text = transcript.job.text.as_str();
     let mut layouter = |ui: &Ui, _: &dyn egui::TextBuffer, width: f32| {
-        let mut job = job.clone();
+        let mut job = transcript.job.clone();
         job.wrap.max_width = width;
         job.keep_trailing_whitespace = true;
         ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -321,14 +347,14 @@ fn show_output(
     let pointer = output
         .response
         .hover_pos()
-        .filter(|&point| !links.is_empty() && output.text_clip_rect.contains(point));
+        .filter(|&point| !transcript.links.is_empty() && output.text_clip_rect.contains(point));
     let hovered = pointer.and_then(|pointer| {
         let index = output
             .galley
             .cursor_from_pos(pointer - output.galley_pos)
             .index;
-        let (byte, _) = job.text.char_indices().nth(index.into())?;
-        links
+        let (byte, _) = transcript.job.text.char_indices().nth(index.into())?;
+        transcript.links
             .iter()
             .find(|(range, _)| range.contains(&byte))
             .map(|(_, location)| *location)

@@ -6,8 +6,8 @@
 //! number in the gutter.
 //!
 //! Laying out a whole large file every frame would be far too slow, so each
-//! line's galley is measured at most once per layout key (font size, wrap
-//! width, text revision) and cached, with a per-frame budget for first passes.
+//! line's galley is cached within the viewport. A text edit invalidates changed
+//! rows and any syntax highlighting that depends on them.
 
 use crate::buffer::{Buffer, Pt};
 use crate::grammars::highlight::{Highlight, Span};
@@ -30,18 +30,22 @@ const MAX_GLYPHS: usize = 4096;
 
 #[derive(Clone, PartialEq)]
 struct Key {
-    font_size: f32,
+    font: FontId,
+    glyph_width: f32,
+    pixels_per_point: f32,
     wrap: bool,
     width: f32,
     tab_size: usize,
     revision: u64,
-    theme_dark: bool,
+    palette: Palette,
     plain: bool,
     controls: Controls,
 }
 
 struct Cell {
     galley: Arc<Galley>,
+    text: Option<crate::buffer::WeakRow>,
+    width_columns: usize,
     column: usize,
     bytes: Range<usize>,
     columns: Option<Vec<usize>>,
@@ -256,18 +260,21 @@ impl Doc {
     ) {
         self.preedit = None;
         let key = Key {
-            font_size: font.size,
+            font: font.clone(),
+            glyph_width,
+            pixels_per_point: ctx.pixels_per_point(),
             wrap,
             width,
             tab_size: buf.tab_size,
             revision: buf.revision(),
-            theme_dark: palette.appearance == crate::theme::Scheme::Dark,
+            palette: *palette,
             plain,
             controls: self.controls.clone(),
         };
         let grammar = grammar.filter(|_| !plain);
         let scope = grammar.map(|(_, scope)| scope);
         let grammar_changed = self.grammar_scope.as_deref() != scope;
+        let mut unchanged_syntax = usize::MAX;
         if grammar_changed {
             self.grammar_scope = scope.map(str::to_owned);
             self.highlight = grammar
@@ -275,29 +282,33 @@ impl Doc {
                 .map(Highlight::new);
         } else if self.key.as_ref().is_some_and(|old| old.revision != key.revision) {
             if let Some(highlight) = &mut self.highlight {
-                highlight.retain_unchanged(buf);
+                unchanged_syntax = highlight.retain_unchanged(buf);
             }
         }
         if self.key.as_ref() != Some(&key) || grammar_changed {
             let revision = key.revision;
-            let previous = self.key.replace(key);
-            self.cells.clear();
-            if grammar_changed {
-                self.extra_rows.clear();
-            } else if let Some(mut old) = previous {
+            let same_layout = !grammar_changed && self.key.take().is_some_and(|mut old| {
                 old.revision = revision;
-                if self.key.as_ref() == Some(&old) {
-                    self.extra_rows.retain(|line, height| {
-                        buf.lines()
-                            .get(*line)
-                            .is_some_and(|text| height.text.matches(text))
-                    });
-                } else {
-                    self.extra_rows.clear();
-                }
+                old == key
+            });
+            self.key = Some(key);
+            if same_layout {
+                self.cells.retain(|&line, cell| {
+                    line < unchanged_syntax && buf.lines().get(line).is_some_and(|text| {
+                        cell.text.as_ref().is_some_and(|old| old.matches(text))
+                    })
+                });
+                self.extra_rows.retain(|line, height| {
+                    // Lexical highlighting affects color only, so wrap heights
+                    // can keep using their row identity below a syntax change.
+                    buf.lines().get(*line).is_some_and(|text| height.text.matches(text))
+                });
+            } else {
+                self.cells.clear();
+                self.extra_rows.clear();
             }
             self.rebuild_offsets();
-            self.widest_col = 0;
+            self.widest_col = self.cells.values().map(|cell| cell.width_columns).max().unwrap_or(0);
         }
         self.row_h = row_height;
         self.lines = buf.lines().len();
@@ -353,13 +364,14 @@ impl Doc {
             );
             job.wrap = wrap_setting(wrap && !long, width);
             let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
-            if !wrap || long {
-                self.widest_col = self.widest_col.max(if clip {
-                    buf.line_len(line)
-                } else {
-                    (galley.size().x / glyph_width.max(0.01)).ceil() as usize
-                });
-            }
+            let width_columns = if clip {
+                buf.line_len(line)
+            } else if !wrap || long {
+                (galley.size().x / glyph_width.max(0.01)).ceil() as usize
+            } else {
+                0
+            };
+            self.widest_col = self.widest_col.max(width_columns);
             let extra = galley.rows.len().saturating_sub(1);
             if extra > 0 {
                 let text = text.downgrade().expect("only short lines wrap");
@@ -375,6 +387,8 @@ impl Doc {
                 line,
                 Cell {
                     galley,
+                    text: text.downgrade(),
+                    width_columns,
                     column,
                     reaches_line_end: bytes.end == text.len(),
                     bytes,

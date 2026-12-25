@@ -49,6 +49,7 @@ pub(crate) mod table_preview;
 pub mod workspace;
 
 pub(crate) use files::{file_name, FileDialog};
+pub(crate) use directories::FileScan;
 pub(crate) use files::comparison::TAB_ID as FILE_COMPARISON_TAB;
 use fonts::install_fonts;
 pub(crate) use input::{console_id, console_output_id, outline_id};
@@ -497,6 +498,8 @@ impl App {
         self.poll_file_comparison();
         self.poll_table_previews(ctx);
         self.poll_external_command(ctx);
+        self.poll_plugin(ctx);
+        self.poll_file_scan();
         if self.shot.is_none() {
             if ctx.input(|i| i.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

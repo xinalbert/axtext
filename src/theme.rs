@@ -36,7 +36,7 @@ pub enum Scheme {
 }
 
 /// Everything the painter needs about colours for one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub appearance: Scheme,
     pub background: Color32,

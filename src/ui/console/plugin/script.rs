@@ -42,6 +42,7 @@ type ScriptPoint = (i32, i32);
 
 pub(in super::super) struct RunResult {
     pub buffer: Buffer,
+    pub changed: bool,
     pub output: Vec<PluginOutput>,
     pub highlights: Option<Vec<Range<Pt>>>,
     pub diagnostic_marks: Option<Vec<DiagnosticMark>>,
@@ -56,12 +57,14 @@ pub(in super::super) enum PluginOutput {
     },
 }
 
+#[derive(Clone)]
 pub(in super::super) struct Arguments {
     pub usage: String,
     pub examples: Vec<String>,
     pub required: bool,
 }
 
+#[derive(Clone)]
 pub(in super::super) struct Command {
     help: CommandHelp,
     pub arguments: Option<Arguments>,
@@ -70,7 +73,7 @@ pub(in super::super) struct Command {
     function: OwnedFrozenValue,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct HelpText {
     title: Option<String>,
     description: Option<String>,
@@ -94,7 +97,7 @@ impl HelpText {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct CommandHelp {
     default: HelpText,
     localized: BTreeMap<String, HelpText>,
@@ -119,7 +122,7 @@ impl Command {
 
     pub fn run(
         &self,
-        buf: &Buffer,
+        buf: Buffer,
         read_only: bool,
         locale: Locale,
         syntax: Option<&str>,
@@ -127,8 +130,10 @@ impl Command {
         args: &str,
     ) -> Result<RunResult> {
         check_size(buf.plugin_text_bytes())?;
+        let original_revision = buf.revision();
+        let original_lines = buf.lines().clone();
         let draft = Draft {
-            buffer: RefCell::new(buf.plugin_draft()),
+            buffer: RefCell::new(buf),
             output: RefCell::new(Output::default()),
             highlights: RefCell::new(None),
             diagnostic_marks: RefCell::new(None),
@@ -162,6 +167,7 @@ impl Command {
                 .collect()
         });
         Ok(RunResult {
+            changed: buffer.revision() != original_revision && buffer.lines() != &original_lines,
             buffer,
             output: draft.output.into_inner().lines,
             highlights,

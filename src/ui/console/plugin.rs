@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 mod script;
-pub(super) use script::PluginOutput;
+pub(super) use script::{PluginOutput, RunResult};
 pub(super) use script::Command;
 
 struct BundledCommand {

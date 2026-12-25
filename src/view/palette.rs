@@ -34,6 +34,7 @@ pub(super) fn overlay(app: &mut App, ctx: &egui::Context) {
     }
     let hint = app.locale.text("plugins-search-hint");
     let empty = app.locale.text("plugins-no-matches");
+    let scanning = overlay.file_scan.as_ref().map(|_| app.locale.text("quick-open-loading"));
     let mut palette = CommandPalette::new(id)
         .prompt(prompt_text(overlay.mode))
         .width(OVERLAY_W)
@@ -46,6 +47,8 @@ pub(super) fn overlay(app: &mut App, ctx: &egui::Context) {
             .empty_message(&empty)
             .stacked_detail(true)
             .visible_rows(8);
+    } else if let Some(scanning) = &scanning {
+        palette = palette.empty_message(scanning);
     }
     // Reserve the shared frame behind the palette widgets once the area is sized.
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id));

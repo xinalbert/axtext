@@ -3,13 +3,13 @@
 use super::{Lines, Pt};
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Anchor {
     id: u64,
     line: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Anchors {
     next_id: u64,
     anchors: Vec<Anchor>,

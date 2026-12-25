@@ -6,6 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
 };
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -46,6 +47,7 @@ impl Block {
 }
 
 type Key = (DocumentVersion, Lang, usize, bool);
+const EDIT_DELAY: Duration = Duration::from_millis(150);
 
 struct Job {
     cancelled: Arc<AtomicBool>,
@@ -61,6 +63,7 @@ impl Drop for Job {
 #[derive(Default)]
 pub struct Cache {
     key: Option<Key>,
+    ready_at: Option<Instant>,
     job: Option<Job>,
     pub items: Vec<Block>,
     filter: Option<(String, bool, Arc<[usize]>)>,
@@ -70,9 +73,16 @@ impl Cache {
     pub fn update(&mut self, buffer: &Buffer, version: DocumentVersion, ctx: &egui::Context) {
         let key = (version, buffer.lang, buffer.tab_size, buffer.fast_layout);
         if self.key != Some(key) {
+            let edit = self.key.is_some_and(|(old, lang, tab_size, fast_layout)| {
+                old.tab == version.tab && old.generation == version.generation
+                    && (lang, tab_size, fast_layout) == (buffer.lang, buffer.tab_size, buffer.fast_layout)
+            });
             self.job = None;
-            self.items.clear();
-            self.filter = None;
+            self.ready_at = None;
+            if !edit {
+                self.items.clear();
+                self.filter = None;
+            }
             self.key = Some(key);
             if buffer.fast_layout
                 || matches!(
@@ -82,6 +92,15 @@ impl Cache {
             {
                 return;
             }
+            self.ready_at = Some(Instant::now() + if edit { EDIT_DELAY } else { Duration::ZERO });
+        }
+        if let Some(ready_at) = self.ready_at {
+            let delay = ready_at.saturating_duration_since(Instant::now());
+            if !delay.is_zero() {
+                ctx.request_repaint_after(delay);
+                return;
+            }
+            self.ready_at = None;
             let lines = buffer.lines().clone();
             let lang = buffer.lang;
             let tab_size = buffer.tab_size;
@@ -105,14 +124,18 @@ impl Cache {
                     self.job = None;
                     self.filter = None;
                 }
-                Err(mpsc::TryRecvError::Disconnected) => self.job = None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.job = None;
+                    self.items.clear();
+                    self.filter = None;
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
     }
 
     pub fn running(&self) -> bool {
-        self.job.is_some()
+        self.ready_at.is_some() || self.job.is_some()
     }
 
     pub fn matching(&mut self, query: &str, brackets: bool) -> Arc<[usize]> {
@@ -462,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_revision_clears_old_results_before_accepting_background_work() {
+    fn edits_keep_previous_outline_until_the_latest_scan_finishes() {
         let ctx = egui::Context::default();
         let mut tab =
             crate::ui::Tab::new(Buffer::from_text("fn original() {}", &Settings::default()));
@@ -487,16 +510,21 @@ mod tests {
         tab.buf.select_all();
         tab.buf.insert("fn changed() {}", 0.0);
         cache.update(&tab.buf, tab.document_version(), &ctx);
+        assert!(cache.running());
+        assert!(cache.job.is_none(), "wait for typing to pause before scanning");
         assert!(cache
             .items
             .iter()
-            .all(|item| !item.label.contains("original")));
+            .any(|item| item.label.contains("original")));
+        tab.buf.select_all();
+        tab.buf.insert("fn latest_changed() {}", 1.0);
+        cache.update(&tab.buf, tab.document_version(), &ctx);
         wait(&mut cache, &tab);
         assert!(cache
             .items
             .iter()
-            .any(|item| item.label.contains("changed")));
-        tab.buf.undo(1.0);
+            .any(|item| item.label.contains("latest_changed")));
+        tab.buf.undo(2.0);
         wait(&mut cache, &tab);
         assert!(cache
             .items

@@ -15,9 +15,6 @@ use egui::{
     StrokeKind, TextFormat, Vec2,
 };
 
-/// A document range matched by Find and whether it is the current hit.
-type Hit = (std::ops::Range<Pt>, bool);
-
 const RIGHT_NAV_HIDE_WIDTH: f32 = 360.0;
 const RIGHT_NAV_SHOW_WIDTH: f32 = 384.0;
 
@@ -32,7 +29,6 @@ struct Geo {
     small: FontId,
     scroll: Vec2,
     head: Pt,
-    regions: Vec<Region>,
     brackets: Option<[Pt; 2]>,
     focused: bool,
     show_occurrences: bool,
@@ -358,26 +354,11 @@ fn editor_pane(
             glyph_w,
         );
     }
-    let hits: Vec<Hit> = if find_on && app.search.is_for_document(tab.document_version()) {
-        let current = app.search.current_index(tab.buf.regions());
-        app.search
-            .matches
-            .as_ref()
-            .map_or_else(Vec::new, |matches| {
-                let first = visible.first().copied().unwrap_or(0);
-                let last = visible.last().copied().unwrap_or(first);
-                let start = matches
-                    .items
-                    .partition_point(|hit| hit.region.range().end.line < first);
-                matches.items[start..]
-                    .iter()
-                    .take_while(|hit| hit.region.range().start.line <= last)
-                    .enumerate()
-                    .map(|(index, hit)| (hit.region.range(), current == Some(start + index)))
-                    .collect()
-            })
+    let (hits, current_hit) = if find_on && app.search.is_for_document(tab.document_version()) {
+        let hits = app.search.matches.as_ref().map_or(&[][..], |matches| matches.items.as_slice());
+        (hits, app.search.current_index(tab.buf.regions()))
     } else {
-        Vec::new()
+        (&[][..], None)
     };
     let geo = Geo {
         locale,
@@ -388,14 +369,13 @@ fn editor_pane(
         small: mono(theme::UI_FONT_SM),
         scroll,
         head: tab.buf.head(),
-        regions: tab.buf.regions().to_vec(),
         brackets: tab.brackets(),
         focused,
         show_occurrences: active && !find_on,
         caret,
     };
     let doc_height = tab.doc.total_height();
-    let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, &hits);
+    let fold = paint_text(ui, &pal, &settings, tab, &geo, &visible, hits, current_hit);
     let mut outline_action = if show_outline {
         outline::show(ui, tab, minimap, text.height(), &settings, pal, locale)
     } else { None };
@@ -552,7 +532,8 @@ fn paint_text(
     tab: &Tab,
     g: &Geo,
     lines: &[usize],
-    hits: &[Hit],
+    hits: &[crate::search::Match],
+    current_hit: Option<usize>,
 ) -> Option<usize> {
     let document = &tab.buf;
     let gutter = Rect::from_min_max(
@@ -623,7 +604,18 @@ fn paint_text(
             }
         }
     }
-    selection::show(&painter, tab, g, lines, left, top_for, pal);
+    let visible_regions = || {
+        let mut previous = None;
+        lines
+            .chunk_by(|left, right| left + 1 == *right)
+            .flat_map(|run| document.regions_in_lines(run[0], run[run.len() - 1]))
+            .filter(move |&region| {
+                // One selection can span more than one run of unfolded lines.
+                let address = std::ptr::from_ref(region);
+                previous.replace(address) != Some(address)
+            })
+    };
+    selection::show(&painter, tab, g, lines, visible_regions(), left, top_for, pal);
     let occurrences = if g.show_occurrences {
         selection::Occurrences::new(document)
     } else {
@@ -663,21 +655,30 @@ fn paint_text(
             }
         }
 
-        for (range, current) in hits {
-            if line < range.start.line || line > range.end.line {
-                continue;
-            }
-            let color = if *current { pal.find_staged } else { pal.find_match };
+        let first_hit = hits.partition_point(|hit| hit.region.range().end.line < line);
+        for (offset, hit) in hits[first_hit..]
+            .iter()
+            .take_while(|hit| hit.region.range().start.line <= line)
+            .enumerate()
+        {
+            let range = hit.region.range();
+            let color = if current_hit == Some(first_hit + offset) { pal.find_staged } else { pal.find_match };
+            let fill = |rect: Rect| {
+                let rect = rect.translate(coords);
+                if painter.clip_rect().intersects(rect) {
+                    painter.rect_filled(rect, 0.0, color);
+                }
+            };
             if range.is_empty() {
                 let column = range.start.col;
                 if (columns.start..=columns.end).contains(&column) {
                     let marker = paint::caret_rect(galley, bound(column), g.row_h)
                         .expand2(Vec2::new(1.0, 0.0));
-                    painter.rect_filled(marker.translate(coords), 0.0, color);
+                    fill(marker);
                 }
             } else {
-                for rect in tab.doc.range_rects_on_line(line, range, g.glyph_w) {
-                    painter.rect_filled(rect.translate(coords), 0.0, color);
+                for rect in tab.doc.range_rects_on_line(line, &range, g.glyph_w) {
+                    fill(rect);
                 }
             }
         }
@@ -791,10 +792,13 @@ fn paint_text(
     }
 
     if g.focused {
-        for region in &g.regions {
+        for region in visible_regions() {
             let point = region.head;
+            if lines.binary_search(&point.line).is_err() {
+                continue;
+            }
             let columns = tab.doc.visible_columns(point.line);
-            if !lines.contains(&point.line) || !(columns.start..=columns.end).contains(&point.col) {
+            if !(columns.start..=columns.end).contains(&point.col) {
                 continue;
             }
             let Some(galley) = tab.doc.galley(point.line) else {

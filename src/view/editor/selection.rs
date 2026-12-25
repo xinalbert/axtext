@@ -1,7 +1,7 @@
 //! Selection fill and occurrence outlines across the visible rows of a document.
 
 use super::Geo;
-use crate::buffer::{byte_at_col, Buffer};
+use crate::buffer::{byte_at_col, Buffer, Region};
 use crate::theme::{self, Palette};
 use crate::ui::Tab;
 use egui::epaint::Mesh;
@@ -74,11 +74,12 @@ impl<'a> Occurrences<'a> {
     }
 }
 
-pub(super) fn show(
+pub(super) fn show<'a>(
     painter: &Painter,
     tab: &Tab,
     geo: &Geo,
     lines: &[usize],
+    regions: impl Iterator<Item = &'a Region>,
     left: f32,
     top_for: impl Fn(usize) -> f32,
     palette: &Palette,
@@ -101,7 +102,7 @@ pub(super) fn show(
             rows.clear();
         }
     };
-    for region in geo.regions.iter().filter(|region| !region.is_empty()) {
+    for region in regions.filter(|region| !region.is_empty()) {
         let range = region.range();
         let start = lines.partition_point(|&line| line < range.start.line);
         let end = lines.partition_point(|&line| line <= range.end.line);

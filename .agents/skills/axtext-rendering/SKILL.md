@@ -15,6 +15,15 @@ description: Change or verify axtext visual behavior, including editor and panel
   buffer positions and visual rows. When a change affects geometry, verify
   cache invalidation, pointer hit testing, and caret and selection placement on
   wrapped lines. Measure fonts inside an active egui pass.
+- Reuse row layouts by row identity and layout settings. A change to a
+  multiline string or comment can change colors on later rows whose text
+  stayed the same. Invalidate their styled layouts while retaining unchanged
+  wrap heights. The `file_grammar_colors_the_editor_and_can_be_turned_off_per_tab`
+  test checks the color change on the following line.
+- Use the sorted selection and search ranges to locate only entries that
+  intersect visible lines. Include ranges that start above the viewport.
+  Run `interaction_performance_samples` in release mode to measure rendering
+  after Find All and to compare wrapped edits and long console output.
 - Lay out IME preedit with the styled line in `src/paint/preedit.rs` so it
   reserves space and participates in wrapping. An overlay at the caret covers
   adjacent glyphs. The `ime_preedit_reserves_visual_space_without_editing_the_document`
@@ -42,7 +51,9 @@ description: Change or verify axtext visual behavior, including editor and panel
 - Keep console output highlighting in the selectable transcript's LayoutJob.
   Mark commands, localized help spans, and completions when adding them to
   the transcript so rendering does not interpret document text as commands.
-  Verify the theme colors and copying with the console component tests.
+  Invalidate the cached highlighting when the transcript, plugin registry,
+  or palette changes. Verify theme colors and copying with the console
+  component tests.
 - Draw editor diagnostic underlines from `Doc::range_rects_on_line` so a
   range follows wrapping without changing glyph colors or caret geometry.
   For an empty range, draw a glyph-width marker at the mapped caret position.

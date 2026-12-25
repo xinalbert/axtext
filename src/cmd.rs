@@ -465,6 +465,7 @@ pub struct Overlay {
     pub mode: OverlayMode,
     pub state: CommandPaletteState,
     pub candidates: OverlayCandidates,
+    pub(crate) file_scan: Option<crate::ui::FileScan>,
 }
 
 pub struct Item {
@@ -479,22 +480,42 @@ impl Overlay {
         Self {
             mode,
             state: CommandPaletteState::default(),
-            candidates: OverlayCandidates {
-                order: (0..items.len()).collect(),
-                items,
-                query: String::new(),
-            },
+            candidates: OverlayCandidates::new(items, mode == OverlayMode::Files),
+            file_scan: None,
         }
     }
 }
 
 pub struct OverlayCandidates {
     items: Vec<Item>,
+    search_text: Vec<(String, String)>,
     query: String,
     order: Vec<usize>,
+    unfiltered_limit: usize,
 }
 
 impl OverlayCandidates {
+    const SEARCH_LIMIT: usize = 400;
+
+    pub(crate) fn new(items: Vec<Item>, files: bool) -> Self {
+        let folded = |text: &str| -> String { text.chars().flat_map(char::to_lowercase).collect() };
+        let search_text = items.iter().map(|item| {
+            let label = match &item.title {
+                Some(title) => folded(&format!("{}  ·  {title}", item.label)),
+                None => folded(&item.label),
+            };
+            (label, folded(&item.detail))
+        }).collect();
+        let unfiltered_limit = if files { Self::SEARCH_LIMIT } else { usize::MAX };
+        Self {
+            search_text,
+            order: (0..items.len().min(unfiltered_limit)).collect(),
+            items,
+            query: String::new(),
+            unfiltered_limit,
+        }
+    }
+
     pub fn get(&self, id: usize) -> Option<&Item> {
         self.items.get(id)
     }
@@ -506,28 +527,29 @@ impl OverlayCandidates {
             self.query.push_str(query);
             self.order.clear();
             if query.is_empty() {
-                self.order.extend(0..self.items.len());
+                self.order.extend(0..self.items.len().min(self.unfiltered_limit));
             } else {
+                let query: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
                 let mut scored = Vec::new();
-                for (id, item) in self.items.iter().enumerate() {
-                    let label = if let Some(title) = &item.title {
-                        fuzzy_score(query, &format!("{}  ·  {title}", item.label))
-                    } else {
-                        fuzzy_score(query, &item.label)
-                    }
-                    .map(|score| score + 40);
-                    let detail = fuzzy_score(query, &item.detail).map(|score| score / 2);
+                for (id, (label, detail)) in self.search_text.iter().enumerate() {
+                    let label = fuzzy_score(&query, label).map(|score| score + 40);
+                    let detail = fuzzy_score(&query, detail).map(|score| score / 2);
                     if let Some(score) = label.into_iter().chain(detail).max() {
                         scored.push((id, score));
                     }
                 }
-                scored.sort_by(|&(a_id, a_score), &(b_id, b_score)| {
+                let compare = |&(a_id, a_score): &(usize, i64), &(b_id, b_score): &(usize, i64)| {
                     b_score
                         .cmp(&a_score)
                         .then_with(|| self.items[a_id].label.cmp(&self.items[b_id].label))
-                });
-                self.order
-                    .extend(scored.into_iter().take(400).map(|(id, _)| id));
+                        .then_with(|| a_id.cmp(&b_id))
+                };
+                if scored.len() > Self::SEARCH_LIMIT {
+                    scored.select_nth_unstable_by(Self::SEARCH_LIMIT, compare);
+                    scored.truncate(Self::SEARCH_LIMIT);
+                }
+                scored.sort_unstable_by(compare);
+                self.order.extend(scored.into_iter().map(|(id, _)| id));
             }
         }
         self.order
@@ -548,18 +570,13 @@ impl OverlayCandidates {
 /// Scoring used by the goto overlay: a fuzzy subsequence match with bonuses
 /// for word boundaries and runs, penalties for gaps (the studied editor's
 /// `show_overlay` behaviour, reproduced, not copied).
-pub fn fuzzy_score(query: &str, text: &str) -> Option<i64> {
-    if query.is_empty() {
-        return Some(0);
-    }
-    let q: Vec<char> = query.chars().flat_map(|c| c.to_lowercase()).collect();
-    let t: Vec<char> = text.chars().flat_map(|c| c.to_lowercase()).collect();
+fn fuzzy_score(query: &[char], text: &str) -> Option<i64> {
     let mut qi = 0usize;
     let mut score: i64 = 0;
     let mut last: Option<usize> = None;
-    for (ti, &tc) in t.iter().enumerate() {
-        if qi < q.len() && tc == q[qi] {
-            let boundary = ti == 0 || matches!(t[ti - 1], '/' | '_' | '-' | ' ' | '.' | '\\');
+    let mut boundary = true;
+    for (ti, tc) in text.chars().enumerate() {
+        if tc == query[qi] {
             score += if boundary { 14 } else { 4 };
             if let Some(l) = last {
                 if ti == l + 1 {
@@ -573,11 +590,11 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<i64> {
             }
             last = Some(ti);
             qi += 1;
+            if qi == query.len() {
+                return Some(score);
+            }
         }
+        boundary = matches!(tc, '/' | '_' | '-' | ' ' | '.' | '\\');
     }
-    if qi == q.len() {
-        Some(score)
-    } else {
-        None
-    }
+    None
 }

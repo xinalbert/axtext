@@ -127,7 +127,7 @@ pub(super) fn show(
         },
         columns.clone(),
         line,
-        &geo.regions,
+        tab.buf.regions_in_lines(line, line),
         settings,
     ) {
         let Some(rect) =

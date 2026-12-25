@@ -33,7 +33,7 @@ impl Highlight {
     }
 
     // Persistent buffer lines keep their allocation across edits and undo.
-    pub fn retain_unchanged(&mut self, buffer: &Buffer) {
+    pub fn retain_unchanged(&mut self, buffer: &Buffer) -> usize {
         let unchanged = self
             .states
             .iter()
@@ -43,6 +43,7 @@ impl Highlight {
             })
             .count();
         self.states.truncate(unchanged);
+        unchanged
     }
 
     pub fn spans(
