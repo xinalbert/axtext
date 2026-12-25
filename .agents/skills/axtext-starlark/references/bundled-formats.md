@@ -26,9 +26,15 @@ Keep the read-only checks in [simulation.star](../../../../src/ui/console/simula
 marks and their removal for the eight format checks.
 
 - For GROMACS MDP, accept empty assignment values and embedded equals signs
-  in values such as preprocessor definitions. For topologies, accept
-  include-only ITPs and report missing local TOP system sections as advisory
-  when an include can supply them.
+  in values such as preprocessor definitions.
+- For GROMACS topologies, start atom numbering at 1 for each local
+  `[ moleculetype ]`. Compare local interaction indices against a known atom
+  count. The `[ intermolecular_interactions ]` section uses system-wide indices.
+  Accept include-only ITPs and ITP fragments supplied with context by a parent
+  topology. Join continued data lines and allow residue insertion codes such
+  as `42A`. Preserve diagnostics for literal fields before a macro token.
+  Use `grompp -pp` for verification that depends on preprocessing. The
+  bundled simulation test covers both local errors and these accepted forms.
 - For AMBER ASCII coordinates and velocities, split values into 12-character
   fields. Full-width negative fields can touch, and odd atom counts leave
   three values on the last row of each block. Preserve the blank title and

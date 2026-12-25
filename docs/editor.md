@@ -457,16 +457,20 @@ search. Use Tab for completion or run `help leap_check`, `help top_check`, or an
 | --- | --- |
 | `pdb_check` | Fixed-width fields, MODEL blocks, standard and nonstandard amino acids, peptide termini, and common terminal caps. Reports a missing END as a warning. |
 | `mdp_check` | Assignment syntax, duplicate keys and types for common numeric options. Accepts semicolon comments, empty defaults, and additional equals signs in free-form values such as `define`. |
-| `itp_check` | Section headers, common atom and interaction columns, `#include` syntax and conditional blocks in a GROMACS include file. |
-| `top_check` | The ITP checks plus the system sections in a standalone GROMACS topology. |
+| `itp_check` | Local section order, duplicate definitions, consecutive atom numbering per molecule, common interaction indices, and preprocessor syntax. |
+| `top_check` | The ITP checks plus required system sections and their order in a standalone GROMACS topology. |
 | `leap_check` | Quoted arguments, `{ }` lists, and argument counts for common LEaP commands such as `check unit [parmset]` and `saveamberparm`. |
 | `inpcrd_check` | AMBER ASCII coordinate or restart files. Checks atom count, fixed-width coordinates and any velocity and box records. |
 | `prmtop_check` | AMBER `%FLAG` and `%FORMAT` records, `POINTERS`, and field counts in common atom and residue arrays. |
 | `packmol_check` | Global directives, `structure` and `atoms` blocks, molecule counts, `pbc` bounds, and common restraint shapes and arguments. |
 
-The commands read the active document. Use the simulation tools for checks
-that require resolving references or loading simulation data. GROMACS
-`grompp` reads included topologies and applies macros. LEaP `check unit`
+The commands read the active document. For GROMACS, axtext checks literal
+rows outside conditional blocks and accepts ITP fragments that rely on their
+parent topology. It checks atom bounds when the local molecule's atom count
+is known. Run `grompp` to resolve includes, evaluate conditions
+and macros, and validate force-field parameters and system-wide indices.
+Use the preprocessor's `-pp` option to write the expanded topology.
+LEaP `check unit`
 tests the loaded unit with the available parameters. Packmol `check` tests its
 loaded structures and packing input. The AMBER commands check each text file
 individually.

@@ -374,113 +374,285 @@ def packmol_check():
             _diagnostic(report, "Error", 0, _tr("Missing {} directive", "缺少 {} 指令。").format(key))
     _finish(report, _tr("Packmol | Structure blocks: {}", "Packmol | 结构块：{}").format(structures))
 
+_GMX_PARAMETER_SECTIONS = ("defaults", "atomtypes", "bondtypes", "constrainttypes", "pairtypes",
+                           "angletypes", "dihedraltypes", "nonbond_params", "cmaptypes",
+                           "implicit_genborn_params", "implicit_surface_params")
 _GMX_LINK_COLUMNS = {"bonds": 2, "pairs": 2, "pairs_nb": 2, "angles": 3, "dihedrals": 4,
-                     "constraints": 2, "settles": 1, "position_restraints": 1}
+                     "constraints": 2, "settles": 1, "position_restraints": 1, "cmap": 5,
+                     "virtual_sites1": 2, "virtual_sites2": 3, "virtual_sites3": 4, "virtual_sites4": 5,
+                     "distance_restraints": 2, "orientation_restraints": 2, "dihedral_restraints": 4,
+                     "angle_restraints": 4, "angle_restraints_z": 2}
+_GMX_IDENTIFIER_CHARS = _DIGITS + "abcdefghijklmnopqrstuvwxyz_"
 
 
-def _gmx_index(value):
-    index = _integer(value)
-    return index != None and index > 0
+def _gmx_identifier(value):
+    return bool(value) and value[0] not in _DIGITS and not value.lower().strip(_GMX_IDENTIFIER_CHARS)
 
 
-def _gmx_row_problem(section, words):
-    if section == "moleculetype" or section == "molecules":
-        count = _integer(words[1]) if len(words) == 2 else None
-        if count == None or count < 0:
-            return _tr("Expected a name and a non-negative integer in [ {} ]", "[ {} ] 中需要一个名称和一个非负整数。").format(section)
-    elif section == "atoms":
-        if len(words) < 6 or not _gmx_index(words[0]) or _integer(words[2]) == None or _integer(words[5]) == None:
-            return _tr("Expected atom number, type, residue number, residue name, atom name and charge group in [ atoms ]", "[ atoms ] 中需要原子序号、原子类型、残基序号、残基名、原子名和电荷组。")
-    elif section in _GMX_LINK_COLUMNS:
-        columns = _GMX_LINK_COLUMNS[section]
-        if len(words) <= columns or any([not _gmx_index(word) for word in words[:columns]]):
-            return _tr("Expected {} positive atom indices and a function in [ {} ]", "需要 {} 个正整数原子序号和 [ {} ] 的函数类型。").format(columns, section)
+def _gmx_include(value):
+    close = {"\"": "\"", "<": ">"}.get(value[:1])
+    return close != None and value.find(close, 1) > 1
+
+
+def _gmx_section_name(line):
+    end = line.find("]")
+    name = line[1:end].strip().lower().replace("-", "_") if end > 0 else ""
+    if name in ("dummies1", "dummies2", "dummies3", "dummies4", "dummiesn"):
+        return "virtual_sites" + name[-1]
+    return name if not name.strip(_GMX_IDENTIFIER_CHARS) else ""
+
+
+def _gmx_section_problem(section, sections, complete_topology):
+    if section in _GMX_PARAMETER_SECTIONS and "moleculetype" in sections:
+        return _tr("[ {} ] must precede [ moleculetype ]", "[ {} ] 必须在 [ moleculetype ] 之前。").format(section)
+    if section == "molecules" and complete_topology and "system" not in sections:
+        return _tr("[ molecules ] must follow [ system ]", "[ molecules ] 必须在 [ system ] 之后。")
     return None
+
+
+def _gmx_link_problem(section, words, complete, atom_count):
+    columns = _GMX_LINK_COLUMNS.get(section, len(words))
+    if complete and len(words) < columns:
+        return _tr("[ {} ] requires {} atom indices", "[ {} ] 需要 {} 个原子编号。").format(section, columns)
+    indices = [_integer(word) for word in words[:columns]]
+    if any([index == None or index < 1 for index in indices]):
+        return _tr("[ {} ] requires positive integer atom indices", "[ {} ] 需要正整数原子编号。").format(section)
+    if section == "settles" and indices:
+        indices.append(indices[0] + 2)
+    if atom_count != None:
+        for index in indices:
+            if index > atom_count:
+                return _tr("[ {} ] atom index {} exceeds the molecule's {} atoms",
+                           "[ {} ] 中的原子编号 {} 超过该分子的原子数 {}。").format(section, index, atom_count)
+    if len(words) > columns or (complete and section == "cmap"):
+        function = _integer(words[columns]) if len(words) > columns else None
+        if (function == None or function < 1) and not (section == "virtual_sites3" and function in (-3, -4)):
+            return _tr("Invalid function type in [ {} ]", "[ {} ] 的函数类型无效。").format(section)
+    return None
+
+
+_GMX_ATOM_NUMERIC_COLUMNS = (0, 2, 5, 6, 7, 9, 10)
+
+
+def _gmx_atom_problem(words, complete):
+    if complete and len(words) < 6:
+        return _tr("Expected at least six fields in [ atoms ]", "[ atoms ] 至少需要六个字段。")
+    if words:
+        index = _integer(words[0])
+        if index == None or index < 1:
+            return _tr("Expected a positive atom index in [ atoms ]", "[ atoms ] 中需要正整数原子编号。")
+    if len(words) > 2:
+        residue = words[2]
+        # GROMACS permits a single insertion code after the residue number.
+        if _integer(residue) == None and (residue[-1:] in _DIGITS or _integer(residue[:-1]) == None):
+            return _tr("Invalid residue number in [ atoms ]", "[ atoms ] 中的残基编号无效。")
+    if len(words) > 5 and _integer(words[5]) == None:
+        return _tr("Expected an integer charge group in [ atoms ]", "[ atoms ] 中需要整数电荷组。")
+    for column in (6, 7, 9, 10):
+        if column < len(words) and parse_number(words[column]) == None:
+            return _tr("Expected a finite charge or mass in [ atoms ] (field {})", "[ atoms ] 的电荷或质量应为有限数值（第 {} 个字段）。").format(column + 1)
+    if len(words) > 11:
+        return _tr("Too many fields in [ atoms ]", "[ atoms ] 的字段过多。")
+    return None
+
+
+def _gmx_literal_prefix(section, words, macros):
+    if section == "atoms":
+        numeric_columns = _GMX_ATOM_NUMERIC_COLUMNS
+    elif section in ("moleculetype", "molecules"):
+        numeric_columns = (1,)
+    else:
+        numeric_columns = range(min(len(words), _GMX_LINK_COLUMNS.get(section, len(words)) + 1))
+    for column, word in enumerate(words):
+        # Unknown uppercase symbols in numeric fields may come from the MDP or
+        # an include. Check the literal prefix even when the rest may expand.
+        if word in macros or (column in numeric_columns and word.upper() == word and _gmx_identifier(word)):
+            return words[:column], False
+    return words, True
 
 
 def _gmx_check(topology):
     report = _report()
     sections = {}
     branches = []
+    macros = {}
+    molecule_types = {}
     section = ""
     section_count = 0
     includes = 0
     has_conditions = False
-    conditional_system_sections = False
+    conditional_sections = {}
     populated = {}
-    for index, raw in enumerate(text().split("\n"), 1):
-        line = raw.split(";", 1)[0].strip()
-        if not line:
-            continue
+    atom_count = None
+    defaults_row = 0
+    has_data = False
+    deferred = False
+    continuation = []
+    first_line = 0
+    lines = text().split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    for index, raw in enumerate(lines, 1):
+        line = raw.strip()
         if line.startswith("#"):
             directive = line[1:].split(None, 1)
             key = directive[0] if directive else ""
-            value = directive[1].strip() if len(directive) > 1 else ""
-            if key == "include":
-                includes += 1
-                if len(value) < 3 or (value[:1], value[-1:]) not in (("\"", "\""), ("<", ">")):
-                    _diagnostic(report, "Error", index, _tr('Expected #include "file" or #include <file>', "应使用 #include \"file\" 或 #include <file>。"))
-            elif key in ("ifdef", "ifndef"):
+            argument = directive[1] if len(directive) > 1 else ""
+            value = argument.split(";", 1)[0].strip()
+            if key in ("ifdef", "ifndef"):
                 has_conditions = True
-                branches.append((index, section, None))
-                if len(value.split()) != 1:
+                if not branches and not _gmx_identifier(value):
                     _diagnostic(report, "Error", index, _tr("Expected one macro name after #{}", "#{} 后需要一个宏名。").format(key))
-            elif key == "else" or key == "endif":
+                branches.append((index, False))
+            elif key in ("else", "endif"):
                 if not branches:
                     _diagnostic(report, "Error", index, _tr("Unmatched #{}", "#{} 没有匹配的条件指令。").format(key))
                 else:
-                    opening, original_section, then_section = branches.pop()
+                    opening, seen_else = branches.pop()
                     if key == "else":
-                        if then_section != None:
+                        if seen_else:
                             _diagnostic(report, "Error", index, _tr("Duplicate #else for line {}", "第 {} 行开始的条件块含重复的 #else。").format(opening))
-                        branches.append((opening, original_section, section))
-                        section = original_section
-                    elif (original_section if then_section == None else then_section) != section:
-                        section = ""
+                        branches.append((opening, True))
+            elif key == "include":
+                includes += 1
+                section = ""
+                atom_count = None
+                continuation = []
+                if not _gmx_include(argument) and not branches:
+                    _diagnostic(report, "Error", index, _tr('Expected #include "file" or #include <file>', '应使用 #include "file" 或 #include <file>。'))
+            elif key == "define":
+                parts = value.split(None, 1)
+                if parts:
+                    macros[parts[0]] = True
+                elif not branches:
+                    _diagnostic(report, "Error", index, _tr("Expected a macro name after #define", "#define 后需要一个宏名。"))
+            elif key == "undef":
+                if not _gmx_identifier(value) and not branches:
+                    _diagnostic(report, "Error", index, _tr("Expected one macro name after #undef", "#undef 后需要一个宏名。"))
+                if not branches:
+                    macros.pop(value, None)
+            elif key and not branches:
+                _diagnostic(report, "Error", index, _tr("Unknown preprocessor directive #{}", "未知的预处理指令 #{}。").format(key))
+            continue
+        if branches:
+            if continuation and line:
+                continuation = []
+                section = ""
+                atom_count = None
+            # A branch can change the open section or insert atom rows.
+            branch_line = line.split(";", 1)[0].strip()
+            if branch_line.startswith("["):
+                header = _gmx_section_name(branch_line)
+                if header:
+                    section_count += 1
+                    conditional_sections[header] = True
+                section = ""
+                atom_count = None
+            elif branch_line and section == "atoms":
+                atom_count = None
+            continue
+        if line.endswith("\\") and ";" not in line:
+            if not continuation:
+                first_line = index
+            continuation.append(line[:-1])
+            continue
+        if continuation:
+            continuation.append(line)
+            line = " ".join(continuation)
+            continuation = []
+            index = first_line
+        line = line.split(";", 1)[0].strip()
+        if not line:
+            continue
+        has_data = True
+        if line in macros:
+            deferred = True
+            section = ""
+            atom_count = None
             continue
         if line.startswith("["):
-            section = line[1:-1].strip() if line.endswith("]") else ""
-            if not section or len(section.split()) != 1 or section.strip(_KEY_CHARS):
+            section = _gmx_section_name(line)
+            if not section:
                 _diagnostic(report, "Error", index, _tr("Expected a section header such as [ atoms ]", "需要类似 [ atoms ] 的段标题。"))
                 section = ""
-            else:
-                section_count += 1
-                sections.setdefault(section, index)
-                if branches and section in ("system", "molecules"):
-                    conditional_system_sections = True
-            continue
-        if section in ("system", "molecules"):
-            populated[section] = True
-        if not section and not includes and not has_conditions and not sections:
-            _diagnostic(report, "Error", index, _tr("Data appears before any section header", "数据行出现在第一个段标题之前。"))
-        elif section in _GMX_LINK_COLUMNS or section in ("moleculetype", "molecules", "atoms"):
-            problem = _gmx_row_problem(section, line.split())
+                atom_count = None
+                continue
+            section_count += 1
+            problem = _gmx_section_problem(section, sections, topology and not (includes or has_conditions or deferred))
             if problem:
                 _diagnostic(report, "Error", index, problem)
-    for opening, _, _ in branches:
+            sections.setdefault(section, index)
+            if section == "moleculetype":
+                atom_count = 0
+            elif section in ("system", "molecules", "intermolecular_interactions"):
+                atom_count = None
+            continue
+        if not section and not includes and not has_conditions and not sections and topology:
+            _diagnostic(report, "Error", index, _tr("Data appears before any section header", "数据行出现在第一个段标题之前。"))
+        if section in ("system", "molecules"):
+            populated[section] = True
+        if section == "defaults":
+            if defaults_row:
+                _diagnostic(report, "Error", index, _tr("Second [ defaults ] record (first at line {})", "[ defaults ] 记录重复，首次出现在第 {} 行。").format(defaults_row))
+            else:
+                defaults_row = index
+            continue
+        if section not in _GMX_LINK_COLUMNS and section not in ("moleculetype", "molecules", "atoms", "exclusions"):
+            continue
+        words, complete = _gmx_literal_prefix(section, line.split(), macros)
+        deferred = deferred or not complete
+        if section == "atoms":
+            problem = _gmx_atom_problem(words, complete)
+            if problem == None and atom_count != None and words:
+                atom_count += 1
+                if _integer(words[0]) != atom_count:
+                    problem = _tr("Expected atom index {}, found {}. Number atoms consecutively from 1.",
+                                  "原子编号应为 {}，实际为 {}。每个分子的原子编号应从 1 连续递增。").format(atom_count, words[0])
+            if problem or not words:
+                atom_count = None
+        elif section in ("moleculetype", "molecules"):
+            count = _integer(words[1]) if len(words) >= 2 else None
+            problem = None
+            if (complete and len(words) != 2) or (len(words) >= 2 and (count == None or count < 0)):
+                problem = _tr("Expected a name and a non-negative integer in [ {} ]", "[ {} ] 中需要一个名称和一个非负整数。").format(section)
+            elif section == "moleculetype" and words:
+                name = words[0]
+                if name in molecule_types:
+                    problem = _tr("Duplicate molecule type {} (first at line {})", "分子类型 {} 重复，首次出现在第 {} 行。").format(name, molecule_types[name])
+                else:
+                    molecule_types[name] = index
+        else:
+            problem = _gmx_link_problem(section, words, complete, atom_count)
+        if problem:
+            _diagnostic(report, "Error", index, problem)
+    if continuation:
+        _diagnostic(report, "Error", first_line, _tr("Continued line reaches the end of the file", "续行在文件末尾中断。"))
+    for opening, _ in branches:
         _diagnostic(report, "Error", opening, _tr("Conditional block has no matching #endif", "条件块缺少对应的 #endif。"))
-    if not section_count and not includes:
+    if not section_count and not includes and not has_conditions and (topology or not (has_data or macros)):
         _diagnostic(report, "Error", 0, _tr("No topology sections or includes found", "未找到拓扑段或 #include 指令。"))
-    if topology and not conditional_system_sections:
+    if topology:
         for required in ("system", "molecules"):
-            if required not in sections and includes:
-                _diagnostic(report, "Warning", 0, _tr("No local [ {} ] section. Check included files with grompp", "当前文件没有 [ {} ] 段，请用 grompp 核对包含文件。").format(required))
-            elif required not in sections:
-                _diagnostic(report, "Error", 0, _tr("Missing [ {} ] section", "缺少 [ {} ] 段。").format(required))
-            elif required not in populated and not includes and not has_conditions:
+            if required not in sections:
+                if includes or deferred or required in conditional_sections:
+                    _diagnostic(report, "Warning", 0, _tr("No unconditional local [ {} ] section. Check the expanded topology with grompp -pp", "当前文件没有无条件生效的 [ {} ] 段，请用 grompp -pp 核对展开后的拓扑。").format(required))
+                else:
+                    _diagnostic(report, "Error", 0, _tr("Missing [ {} ] section", "缺少 [ {} ] 段。").format(required))
+            elif required not in populated and not (includes or has_conditions or deferred):
                 _diagnostic(report, "Error", sections[required], _tr("Empty [ {} ] section", "[ {} ] 段为空。").format(required))
-    if not has_conditions and "system" in sections and sections.get("molecules", sections["system"]) < sections["system"]:
-        _diagnostic(report, "Error", sections["molecules"], _tr("[ molecules ] must follow [ system ]", "[ molecules ] 必须在 [ system ] 之后。"))
+    if deferred or includes or has_conditions or "intermolecular_interactions" in sections:
+        print(_tr("Run grompp for full validation, with -pp to write the expanded topology.",
+                  "请用 grompp 做完整校验，并用 -pp 输出展开后的拓扑。"))
     _finish(report, _tr("GROMACS {} | Sections: {} | Includes: {}", "GROMACS {} | 段数：{} | 包含指令：{}").format("TOP" if topology else "ITP", section_count, includes))
 
 
 def itp_check():
-    """Check local GROMACS ITP sections, common column layouts and preprocessor blocks."""
+    """Check local ITP section order, atom numbering, interaction indices and preprocessor syntax."""
     _gmx_check(False)
 
 
 def top_check():
-    """Check GROMACS TOP sections, common column layouts and preprocessor blocks. Use grompp for include and force-field checks."""
+    """Check local TOP section order, atom numbering and interaction indices. Use grompp -pp to inspect the expanded topology."""
     _gmx_check(True)
 
 
