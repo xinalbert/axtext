@@ -129,6 +129,9 @@ pane, even when right navigation is hidden. You can also open it from
 **View → Panels → Command Console** or search for **Toggle Command Console**
 in the command palette.
 
+Drag the vertical divider between the editor and console to adjust their
+widths. The window remembers the width when you hide and reopen the console.
+
 Opening the console or clicking its panel focuses the command input. Use
 the usual copy, cut, and paste shortcuts in the input. Drag across the
 output and use the copy shortcut to copy the selected text. Pasting while

@@ -35,6 +35,11 @@ description: Change or verify axtext visual behavior, including editor and panel
   same pointer release as an outside click. The
   `console_button_runs_commands_in_the_active_pane` component test verifies
   focus on open, closing with the same button, and opening with the minimap hidden.
+- Keep the console divider in its own strip between the editor scrollbar
+  and the console. The pointer handlers route clicks using the editor and
+  console rectangles, so the divider must sit outside both. The
+  `console_divider_resizes_both_panes_without_selecting_text` test checks
+  that resizing preserves the selection and leaves the other split pane in place.
 - In `src/view/console.rs`, clip scrollback to the area between the header and
   input. Set the scroll area's minimum height to zero so small panes retain
   that bound. Keep bottom-following enabled and disable animation for explicit

@@ -13,6 +13,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 pub(super) const MIN_HEIGHT: f32 = 72.0;
+pub(super) const DIVIDER_WIDTH: f32 = 6.0;
 const INPUT_MIN_HEIGHT: f32 = 23.0;
 const INPUT_MAX_ROWS: f32 = 5.0;
 const INPUT_MARGIN: Margin = Margin::symmetric(5, 3);
@@ -23,6 +24,54 @@ pub(super) enum Action {
     Submit,
     FocusInput,
     Diagnostic(console::DiagnosticTarget),
+}
+
+pub(super) fn resize(
+    ui: &mut Ui,
+    pane: Rect,
+    scrollbar_width: f32,
+    preferred_width: &mut Option<f32>,
+    pal: Palette,
+) -> f32 {
+    let available = pane.width();
+    let min = 96.0_f32.min(available * 0.4);
+    let min_editor = 160.0_f32.min(available * 0.33);
+    let max = available - min_editor - DIVIDER_WIDTH - scrollbar_width;
+    let default_width = (available * 0.42).clamp(240.0, 420.0).min(available * 0.55);
+    let mut width = preferred_width.unwrap_or(default_width).clamp(min, max);
+    let divider = |width| {
+        let right = pane.right() - width;
+        pane.with_min_x(right - DIVIDER_WIDTH).with_max_x(right)
+    };
+    let id = ui.scope_id().with("console-divider");
+    let grip = ui
+        .interact(divider(width), id, egui::Sense::drag())
+        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    let offset_id = id.with("press-offset");
+    if grip.drag_started_by(egui::PointerButton::Primary) {
+        if let Some(origin) = ui.input(|input| input.pointer.press_origin()) {
+            let offset = divider(width).right() - origin.x;
+            ui.data_mut(|data| data.insert_temp(offset_id, offset));
+        }
+    }
+    let released = grip.drag_stopped_by(egui::PointerButton::Primary);
+    if grip.dragged_by(egui::PointerButton::Primary) || released {
+        let offset = ui.data(|data| data.get_temp::<f32>(offset_id));
+        if let (Some(offset), Some(pointer)) = (offset, grip.interact_pointer_pos()) {
+            let next = (pane.right() - (pointer.x + offset)).clamp(min, max);
+            if (next - width).abs() > f32::EPSILON {
+                *preferred_width = Some(next);
+                width = next;
+            }
+        }
+    }
+    if grip.drag_stopped() {
+        ui.data_mut(|data| data.remove::<f32>(offset_id));
+    }
+    let line = divider(width);
+    let color = if grip.hovered() || grip.dragged() { pal.caret } else { pal.border };
+    ui.painter().vline(line.center().x, line.y_range(), egui::Stroke::new(1.0, color));
+    width
 }
 
 pub(super) fn show(

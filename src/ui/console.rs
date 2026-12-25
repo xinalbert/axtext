@@ -78,6 +78,7 @@ pub(crate) struct OutputLine {
 #[derive(Default)]
 pub(crate) struct Console {
     pub open: bool,
+    pub width: Option<f32>,
     pub focus_on_show: bool,
     pub input: String,
     output: VecDeque<OutputLine>,

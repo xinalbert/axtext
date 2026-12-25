@@ -186,17 +186,24 @@ fn editor_pane(
         && rect.height() >= console::MIN_HEIGHT && rect.width() >= 160.0;
     let show_mini = navigation_visible && !show_console;
     let show_outline = show_mini && app.settings.code_outline && !app.settings_active();
-    let right_width = if show_console {
-        (rect.width() * 0.42).clamp(240.0, 420.0).min(rect.width() * 0.55)
-    } else if show_outline {
-        app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45)
-    } else if show_mini { MINIMAP_W } else { 0.0 };
     let scrollbar_width = 10.0;
+    let (right_width, divider_width) = if show_console {
+        (
+            console::resize(ui, rect, scrollbar_width, &mut app.console.width, pal),
+            console::DIVIDER_WIDTH,
+        )
+    } else if show_outline {
+        (app.settings.outline_width.clamp(160.0, 480.0).min(rect.width() * 0.45), 0.0)
+    } else if show_mini {
+        (MINIMAP_W, 0.0)
+    } else {
+        (0.0, 0.0)
+    };
     let horizontal_height = if wrap { 0.0 } else { scrollbar_width };
     let text = Rect::from_min_max(
         rect.min,
         Pos2::new(
-            (rect.right() - right_width - scrollbar_width).max(rect.left()),
+            (rect.right() - right_width - divider_width - scrollbar_width).max(rect.left()),
             (rect.bottom() - horizontal_height).max(rect.top()),
         ),
     );

@@ -410,9 +410,9 @@
   {
    "name": "command console",
    "group": "layout",
-   "value": {"open_by_default": false, "toggle_width_points": 24, "width_fraction": 0.42, "width_clamp_points": [240, 420], "width_max_fraction": 0.55, "min_pane_points": [160, 72]},
-   "source": "src/view/status.rs, src/view/widgets/status_bar.rs and src/view/editor.rs",
-   "notes": "Toggle at the far right of the bottom status bar is independent of right navigation visibility. The open console replaces the active editor pane's right navigation."
+   "value": {"open_by_default": false, "toggle_width_points": 24, "width_fraction": 0.42, "width_clamp_points": [240, 420], "width_max_fraction": 0.55, "min_pane_points": [160, 72], "divider_width_points": 6, "resize_min_console_points": 96, "resize_min_console_fraction": 0.4, "resize_min_editor_points": 160, "resize_min_editor_fraction": 0.33},
+   "source": "src/view/status.rs, src/view/widgets/status_bar.rs, src/view/editor.rs and src/view/console.rs",
+   "notes": "Toggle at the far right of the bottom status bar is independent of right navigation visibility. The open console replaces the active editor pane's right navigation. Dragging the divider changes both widths. Each minimum is the smaller of its point value and its fraction of the pane width. The chosen width is retained while the window is open."
   },
   {
    "name": "command console history",

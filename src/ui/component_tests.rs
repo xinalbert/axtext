@@ -139,6 +139,72 @@ fn pointer_style_follows_the_editor_region_and_clears_on_exit() {
 }
 
 #[test]
+fn console_divider_resizes_both_panes_without_selecting_text() {
+    let ctx = Context::default();
+    let settings = Settings {
+        git_enabled: false,
+        side_bar_visible: false,
+        panel_visible: false,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    app.tabs[0].buf = Buffer::from_text("Keep this selection", &app.settings);
+    app.tabs[0].buf.select_all();
+    let selection = app.tabs[0].buf.regions().to_vec();
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    let initial = app.reg.console.width();
+    let divider = app.reg.console.left_center() - egui::vec2(3.0, 0.0);
+    let output = render_frame(&mut app, &ctx, vec![Event::PointerMoved(divider)]);
+    assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
+    output.drop_without_applying_deltas();
+
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::NONE,
+    };
+    frame(&mut app, &ctx, vec![button(divider, true)]);
+    assert_eq!(app.reg.console.width(), initial);
+    let wider = divider - egui::vec2(130.0, 0.0);
+    let old_text_width = app.reg.text.width();
+    frame(&mut app, &ctx, vec![Event::PointerMoved(wider)]);
+    assert!((app.reg.console.width() - initial - 130.0).abs() <= 1.0);
+    assert!((old_text_width - app.reg.text.width() - 130.0).abs() <= 1.0);
+    let narrower = divider + egui::vec2(80.0, 0.0);
+    frame(&mut app, &ctx, vec![Event::PointerMoved(narrower)]);
+    frame(&mut app, &ctx, vec![button(narrower, false)]);
+    let resized = app.reg.console.width();
+    assert!((initial - resized - 80.0).abs() <= 1.0);
+    assert_eq!(app.tabs[0].buf.regions(), selection);
+
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.reg.console.is_positive());
+    app.run(Cmd::ToggleConsole, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.reg.console.width(), resized);
+    assert!(ctx.memory(|memory| memory.has_focus(console_id())));
+
+    app.run(Cmd::SplitRight, &ctx);
+    frame(&mut app, &ctx, vec![]);
+    let divider = app.reg.console.left_center() - egui::vec2(3.0, 0.0);
+    let inactive = app.split.as_ref().unwrap().panes[0].text;
+    frame(&mut app, &ctx, vec![Event::PointerMoved(divider)]);
+    frame(&mut app, &ctx, vec![button(divider, true)]);
+    let beyond_editor = inactive.center();
+    frame(&mut app, &ctx, vec![Event::PointerMoved(beyond_editor)]);
+    frame(&mut app, &ctx, vec![button(beyond_editor, false)]);
+    let split = app.split.as_ref().unwrap();
+    assert_eq!(split.active, 1);
+    assert_eq!(split.panes[0].text, inactive);
+    let minimum = 160.0_f32.min(split.panes[1].bounds.width() * 0.33);
+    assert!((app.reg.text.width() - minimum).abs() <= 1.0);
+    assert!(app.reg.console.left() > app.reg.text.right());
+}
+
+#[test]
 fn console_button_runs_commands_in_the_active_pane() {
     let ctx = Context::default();
     let settings = Settings {
