@@ -1,0 +1,45 @@
+# Bundled format plugins
+
+## Tables
+
+Keep TSV and Markdown table commands in [table.star](../../../../src/ui/console/table.star).
+The TSV column check uses located diagnostics so the console can link to the
+row and the editor can underline it. For a table transform that replaces a
+single selection, read that selection with `selection(single = True)`.
+`bundled_markdown_table_replaces_only_one_selection` checks multiple ranges,
+single-selection replacement, and undo.
+
+## FASTA and FASTQ
+
+Keep the bundled commands in [sequence.star](../../../../src/ui/console/sequence.star).
+Use `translate()` for per-character maps over long sequences. An interpreted
+loop reached the execution limit on a 300,000-character sequence.
+`bundled_fasta_edits_keep_whole_records_and_undo_once` covers that input as well
+as the argument prompt, line endings, and undo. In FASTQ, consume quality by
+sequence length so a quality line beginning with `@` or `+` stays in the
+current record.
+
+## Molecular simulation files
+
+Keep the read-only checks in [simulation.star](../../../../src/ui/console/simulation.star).
+`bundled_simulation_checks_report_line_numbers_and_preserve_documents` checks
+marks and their removal for the eight format checks.
+
+- For GROMACS MDP, accept empty assignment values and embedded equals signs
+  in values such as preprocessor definitions. For topologies, accept
+  include-only ITPs and report missing local TOP system sections as advisory
+  when an include can supply them.
+- For AMBER ASCII coordinates and velocities, split values into 12-character
+  fields. Full-width negative fields can touch, and odd atom counts leave
+  three values on the last row of each block. Preserve the blank title and
+  optional replica temperature when checking restart headers.
+- For Packmol, an omitted `number` can result in a warning underline on its
+  structure declaration even when the error count is zero.
+- For PDB residue checks, retain the insertion code in `MODRES` matching and
+  split peptide segments at `TER` even when the chain ID repeats. Keep
+  terminal template guidance informational when the coordinate file lacks
+  chemistry or force-field context. Packmol can write small molecules as
+  `ATOM` records. Require `N`, `CA`, and `C` before reporting an unrecognized
+  `ATOM` name as peptide-like.
+  `bundled_pdb_check_reports_residue_templates_and_chain_termini` also covers
+  water after the polymer.

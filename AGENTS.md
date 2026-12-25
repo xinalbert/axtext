@@ -46,6 +46,7 @@ creating temporary files, follow the [local build paths](.agents/references/loca
 | Task | Guide |
 | --- | --- |
 | Buffer edits, selections, shortcuts, search, focus and IME | [axtext-editing](.agents/skills/axtext-editing/SKILL.md) |
+| Starlark plugins, command help, localization and editor diagnostics | [axtext-starlark](.agents/skills/axtext-starlark/SKILL.md) |
 | Editor layout, theme, fonts, wrapping and screenshot checks | [axtext-rendering](.agents/skills/axtext-rendering/SKILL.md) |
 | Save, reload, document replacement and asynchronous file results | [File lifecycle](.agents/references/file-lifecycle.md) |
 | Module boundaries, state ownership and architecture reviews | [project-architecture-constraints](.agents/skills/project-architecture-constraints/SKILL.md) |

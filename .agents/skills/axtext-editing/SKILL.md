@@ -28,102 +28,16 @@ description: Implement or debug axtext editing behavior, including multi-caret e
   console help and completion. Add supported recipe steps to `PLUGIN_COMMANDS`
   so console input and recipes use the same names, including the old `cmd-`
   spelling. Keep undo and redo available from the console itself.
-  Shortcut settings still use the `Cmd::describe()` IDs. Starlark plugins
-  use `.star` and share the command registry between plugin search and the console.
-  Run editor operations on a buffer draft, reject writes for read-only tabs,
-  and commit through Buffer only after the entire script succeeds. Resolve
-  aliases through the same registry in execution, help, and completion.
-  Expose reports through `print(message)` and publish buffered output only
-  after a successful run. Bound report rows and preview lengths before
-  printing. Starlark `repr()` can escape non-ASCII characters such as `é`.
-  Keep report previews in the original Unicode for display, as checked by
-  `bundled_reports_work_in_read_only_documents`.
-  Commit plugin highlights only after a successful script. Validate their
-  positions against the draft revision and keep the committed ranges with the
-  tab's document version. Use `Doc::range_rects_on_line` for selection-independent
-  backgrounds. `plugin_highlights_follow_document_versions` checks the console
-  entry point, rendered ranges, and expiry after an edit or replacement.
-  The console adds one localized `clear-marks` hint after a successful plugin
-  run that adds editor marks. Keep the hint in the host so each plugin can use
-  the same command. The highlight test also verifies that clearing removes
-  both types of marks from the active tab while preserving the report.
-  Validate Starlark positions against the draft using 1-based Unicode code point
-  columns. Apply each batch through `Buffer::replace_ranges` in descending order.
-  Link diagnostics from the final draft revision to the committed tab's document
-  version. Check the version again before jumping. The
-  `plugin_diagnostic_links_follow_the_original_tab_and_expire_after_edit` test
-  exercises clicks from a different tab and stale locations.
-  Run `cargo test --locked example_plugins_` when changing the
-  [example plugins](../../../docs/editor.md#example-plugins). For a plugin that
-  must support versions with `selection()` but without the `single` argument,
-  require a nonempty selection without a newline before replacing a name on
-  one line. The default selection reader inserts a newline between ranges.
-  The naming plugin test checks that both multiple ranges and multiline text
-  leave the document intact.
-- Keep plain TSV and Markdown table plugins in `src/ui/console/table.star`.
-  Report mismatched TSV rows with a located `diagnostic` so the console
-  links, editor underlines, and `clear-marks` work together.
-  Before replacing a selection with the result of a table transform, read it
-  with `selection(single = True)`. The default reader joins separate ranges
-  and `replace_selection` sends the same replacement to each range. The
-  `bundled_markdown_table_replaces_only_one_selection` test checks the guard
-  and verifies single-selection replacement and undo.
-- Keep bundled FASTA and FASTQ logic in `src/ui/console/sequence.star`.
-  Use `translate` for per-character maps over long sequences. An interpreted
-  loop reached the execution limit on a 300,000-character sequence. The
-  `bundled_fasta_edits_keep_whole_records_and_undo_once` test covers that
-  input as well as the argument prompt, line endings, and undo. In FASTQ, consume
-  quality by sequence length so a quality line beginning with `@` or `+`
-  stays in the current record. Run `cargo test --locked bundled_` when
-  changing the bundled sequence commands.
-- Keep the read-only simulation checks in
-  [simulation.star](../../../src/ui/console/simulation.star). GROMACS can
-  emit MDP assignments with empty values and accept embedded equals signs in
-  values such as preprocessor definitions. Check both cases alongside
-  malformed input in `bundled_simulation_checks_report_line_numbers_and_preserve_documents`.
-  This test verifies marks and their removal for all eight check commands.
-  A Packmol structure with an omitted `number` can have zero errors and still
-  get a warning underline at the structure declaration.
-  Split AMBER ASCII coordinate and velocity records into 12-character
-  fields. Full-width negative fields can touch, and odd atom counts leave
-  three values on the last row of each block. Preserve the blank title and
-  optional replica temperature when checking restart headers. For GROMACS
-  topology input, accept include-only ITPs and keep missing local TOP system
-  sections advisory when an include can supply them. The same simulation test
-  checks contiguous negative fields and preprocessor blocks.
-  For PDB residue checks, retain the insertion code in `MODRES` matching and
-  split peptide segments at `TER` even when the chain ID repeats. Keep terminal
-  template guidance informational when the coordinate file lacks chemistry or
-  force-field context. The `bundled_pdb_check_reports_residue_templates_and_chain_termini`
-  test covers these boundaries and water after the polymer. Packmol can write
-  small molecules as `ATOM` records. Require `N`, `CA`, and `C` before
-  reporting an unrecognized `ATOM` name as peptide-like.
+  Shortcut settings still use the `Cmd::describe()` IDs.
+- For Starlark commands, plugin metadata, or the plugin host, see
+  [axtext-starlark](../axtext-starlark/SKILL.md).
 - Parse Vim-style line commands in `src/ui/console/ex.rs` and share the command
   names and range prefix with help and completion. Convert inclusive line
   addresses to buffer bounds once, excluding the empty row after a final
   separator. Route edits through `Cmd` and check undo and mixed line endings
   in `console_line_commands_share_ranges_help_and_completion`. Keep save and
-  close on the existing file paths. Give each console command a `:help` topic with
-  usage and a runnable example. Plugin help derives its command and ordered
-  steps from the compiled definition. Read the description from the AST's
-  first string statement so comment markers inside it stay in the help text.
-  End parameterized plugin docstrings with `Usage:` and one or more
-  `Example:` lines that omit the command name. Help displays examples in
-  source order and first shows the bare command when arguments are optional.
-  The compiled metadata drives help, Tab completion, plugin search and argument
-  prompts for bundled and user plugins. Resolve `@locale` titles and
-  descriptions against the current interface language, with the opening
-  docstring text as the fallback. Keep the usage and examples shared across
-  languages at the end of the docstring. Keep search results bound to the
-  qualified `Cmd::RunPlugin` ID and use short names for console input. The
-  shared menu in `src/menu.rs` exposes search, the plugin folder, and reload.
-  The `plugins_menu_lists_management_actions_and_opens_search` test checks
-  these entries and runs a result. The
-  `plugin_palette_searches_descriptions_and_runs_registered_commands` test
-  checks English and Chinese search, fallback, localized help, and the
-  argument prompt. Keep public functions
-  parameterless and validate the whitespace-separated values from `args()` in
-  the script.
+  close on the existing file paths. Give each console command a `:help` topic
+  with usage and a runnable example.
 - Route plain Tab in the console to completion and cancel egui focus
   traversal in the key handler, including before the field's focus filter
   takes effect. In component tests, send both press and release with
