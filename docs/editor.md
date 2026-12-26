@@ -469,6 +469,8 @@ search. Use Tab for completion or run `help leap_check`, `help top_check`, or an
 | `cp2k_check` | CP2K section nesting, named endings, and local `@IF`, `@ENDIF`, `@INCLUDE`, and `@SET` syntax. |
 | `namd_check` | Common literal NAMD timestep, temperature, run, and minimization values. Accepts Tcl expressions and commands for evaluation by NAMD. |
 | `qe_check` | Quantum ESPRESSO `pw.x` namelists, literal atom and species counts, cell vectors, k-point grids, and k-point list lengths. |
+| `pml_check` | PyMOL `.pml` command quoting, selection delimiters, backslash continuation, embedded blocks, and missing arguments in common file commands. |
+| `cxc_check` | ChimeraX `.cxc` command quoting and missing file arguments. Recognizes model selectors and semicolon-separated commands. |
 
 The commands read the active document. For GROMACS, axtext checks literal
 rows outside conditional blocks and accepts ITP fragments that rely on their
@@ -485,6 +487,12 @@ Syntax highlighting follows the extension or a format-specific name. Examples
 include `leap.in`, `packmol.inp`, `in.lammps`, `in.lj`, `input.cp2k.inp`,
 `namd.conf`, `silicon.pw.in`, `system.gro`, and `mdin`. Use **Set Syntax…**
 for shared extensions such as `.in`, `.inp`, and `.conf`.
+
+Open `render.pml` or `scene.cxc` to use the visualization script syntax.
+PyMOL highlights embedded Python. ChimeraX highlights model and atom
+specifications such as `#1/A:10-25@CA`. Run `pml_check` or `cxc_check` in
+the console to locate script issues. The checks read the document as text.
+PyMOL and ChimeraX resolve loaded models, script arguments, and custom commands.
 
 Diagnostics suggest local edits and leave the document intact. Run the
 simulation tool to evaluate variables and Tcl expressions, expand external

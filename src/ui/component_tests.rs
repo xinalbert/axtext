@@ -2246,6 +2246,39 @@ fn bundled_simulation_input_checks_accept_native_syntax_and_locate_errors() {
         ("gro_check", gro, "Frames: 2 | Errors: 0 | Warnings: 0", None),
         ("gro_check", &malformed_gro, "Error: line 3: Put the residue number", Some((3, 1))),
         ("gro_check", "Title\n2\n    1SOL     OW    1   0.100   0.200   0.300\n", "Error: line 2: Fewer atom rows", Some((2, 1))),
+        (
+            "pml_check",
+            concat!(
+                "# note \"\n@settings.pml\nload \"a;β.pdb\", sample\n",
+                "select site, (c;A and n;CA) \\\n  and resi 1-10; save out.pse\n",
+                "python\ncmd.color('red', 'sample')\npython end\n",
+                "python sentinel=DONE\nprint(\"value; sample\")\nDONE\n",
+                "skip\n arbitrary text [\nskip end\n",
+                "/cmd.show('cartoon', 'sample')\n",
+            ),
+            "Errors: 0 | Warnings: 0",
+            None,
+        ),
+        (
+            "pml_check",
+            "show cartoon; save\n select pocket, (chain A\npython\nprint('sample')\n",
+            "Error: line 3: End this block with python end",
+            Some((2, 17)),
+        ),
+        ("pml_check", "load model.pdb, \\\n", "Error: line 1: Finish", Some((1, 1))),
+        ("pml_check", "load , model\n", "Use load filename", Some((1, 1))),
+        (
+            "cxc_check",
+            "# scene \"\nopen $1; color #1/A:1-10@CA red\nshow @C4'\n2dlabels text \"l'été; #1\"\nsave \"figure #1.png\"\n",
+            "Errors: 0 | Warnings: 0",
+            None,
+        ),
+        (
+            "cxc_check",
+            "color #1 red; save\nopen \"figure.cif\n",
+            "Error: line 1, column 15: Use save filename",
+            Some((2, 6)),
+        ),
     ] {
         app.console.clear_output();
         app.tabs[0].buf = Buffer::from_text(source, &app.settings);
@@ -2277,6 +2310,8 @@ fn bundled_simulation_input_checks_accept_native_syntax_and_locate_errors() {
         "qe_check",
         "gro_check",
         "mdin_check",
+        "pml_check",
+        "cxc_check",
     ] {
         submit(&mut app, &format!("help {command}"));
         let example = app.console.output_text().next_back().unwrap();

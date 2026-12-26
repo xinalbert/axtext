@@ -219,6 +219,18 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         label: "plugins-mdin-check",
         help: "plugins-help-mdin-check",
     },
+    BundledCommand {
+        id: "plugin.built_in.pml_check",
+        name: "pml_check",
+        label: "plugins-pml-check",
+        help: "plugins-help-pml-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.cxc_check",
+        name: "cxc_check",
+        label: "plugins-cxc-check",
+        help: "plugins-help-cxc-check",
+    },
 ];
 
 pub(crate) struct Plugins {

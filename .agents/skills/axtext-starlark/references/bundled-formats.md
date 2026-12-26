@@ -25,7 +25,8 @@ Keep the read-only checks in [simulation.star](../../../../src/ui/console/simula
 `bundled_simulation_checks_report_line_numbers_and_preserve_documents` checks
 marks and their removal. The
 `bundled_simulation_input_checks_accept_native_syntax_and_locate_errors` test
-covers the engine inputs, GRO, and MDIN, including help and completion.
+covers the engine inputs, GRO, MDIN, and visualization scripts, including help
+and completion.
 
 - Use a specific suffix or filename for syntax associations that share
   `.in`, `.inp`, or `.conf`. The grammar test checks that generic inputs
@@ -45,6 +46,13 @@ covers the engine inputs, GRO, and MDIN, including help and completion.
   `ATOMIC_POSITIONS crystal_sg` can describe symmetry-reduced positions.
   Use a name-to-position map for namelist ordering. The bundled Starlark
   runtime has no tuple `index()` method.
+- PyMOL PML permits semicolons inside parenthesized selections such as
+  `(c;A and n;CA)`. Join backslash-continued rows and keep embedded Python,
+  data, and skip blocks opaque to the PML checker until their terminator.
+  ChimeraX CXC can separate commands with semicolons, and `#1/A:10@CA`
+  after a command is a model and atom selector. Keep quoted separators and
+  selector apostrophes inside their arguments. Verify changes on the `.pml`
+  and `.cxc` examples shipped with the applications when available.
 
 - For GROMACS MDP, accept empty assignment values and embedded equals signs
   in values such as preprocessor definitions. For explicit `tc-grps`,
