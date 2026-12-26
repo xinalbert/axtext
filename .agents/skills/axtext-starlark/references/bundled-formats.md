@@ -51,8 +51,13 @@ and completion.
   data, and skip blocks opaque to the PML checker until their terminator.
   ChimeraX CXC can separate commands with semicolons, and `#1/A:10@CA`
   after a command is a model and atom selector. Keep quoted separators and
-  selector apostrophes inside their arguments. Verify changes on the `.pml`
-  and `.cxc` examples shipped with the applications when available.
+  selector apostrophes inside their arguments. The interpreted character loop
+  exhausted 200,000 ticks on long scripts. Keep the scan in
+  [viewer.rs](../../../../src/ui/console/plugin/script/viewer.rs) and localize
+  its bounded issues in Starlark. The test
+  `bundled_viewer_checks_report_late_errors_in_long_scripts` checks Unicode
+  diagnostic columns after 4,000 PML or 10,000 CXC rows. Verify changes on
+  the `.pml` and `.cxc` examples shipped with the applications when available.
 
 - For GROMACS MDP, accept empty assignment values and embedded equals signs
   in values such as preprocessor definitions. For explicit `tc-grps`,

@@ -46,9 +46,6 @@ maxmove add_amber_ter amber_ter_preserve sidemax randominitialpoint restart_from
 nloop0 writeout hexadecimal_indices writebad iprint1 iprint2 writecrd segid non_standard_conect
 ignore_conect chkgrad""".split()
 _PACKMOL_TYPO_DIRECTIVES = {"insdie": "inside", "ouside": "outside", "strucutre": "structure", "filetpye": "filetype"}
-_PML_FILE_COMMANDS = {"load": "load filename", "run": "run filename", "save": "save filename", "@": "@filename"}
-_CXC_FILE_COMMANDS = {"open": "open filename", "save": "save filename", "runscript": "runscript filename"}
-_PML_OPEN_DELIMITER = {")": "(", "]": "[", "}": "{"}
 
 def _tr(english, chinese):
     return chinese if locale() == "zh-CN" else english
@@ -152,132 +149,37 @@ def _literal_rule(value, rule, number_parser):
 def _input_usage(report, line, usage):
     _diagnostic(report, "Error", line, _tr("Use {}", "请使用 {}。").format(usage))
 
-def _viewer_error(report, position, english, chinese, width = 1):
-    line, column = position
-    _diagnostic(report, "Error", line, _tr(english, chinese), (column, column + width))
+_VIEWER_ISSUES = {
+    "missing_filename": ("Use {}.", "请使用 {}。"),
+    "closing_delimiter": ("Check this closing delimiter.", "请核对这个闭合括号。"),
+    "open_quote": ("Close the quoted argument.", "请闭合这个参数的引号。"),
+    "opening_delimiter": ("Close this opening delimiter.", "请闭合这个括号。"),
+    "unterminated_block": ("End this block with {}.", "请用 {} 结束这个块。"),
+    "unfinished_continuation": ("Finish the continued PyMOL command.", "请补齐 PyMOL 的续行命令。"),
+}
 
-def _viewer_statement(report, source, position, pml):
-    words = source.split(None, 1)
-    if not words:
-        return None
-    name = words[0]
-    arguments = words[1].strip() if len(words) == 2 else ""
-    if pml and name in ("python", "skip", "embed"):
-        sentinel = name + " end"
-        # embed accepts key and format before its optional sentinel.
-        for index, argument in enumerate(arguments.split(",")):
-            key, equals, value = argument.partition("=")
-            if key.strip() == "sentinel" and equals:
-                sentinel = value.strip() or sentinel
-                break
-            if index == (2 if name == "embed" else 0) and not equals and argument.strip():
-                sentinel = argument.strip()
-        return (sentinel, position)
-    usage = _PML_FILE_COMMANDS if pml else _CXC_FILE_COMMANDS
-    if name in usage and (not arguments or (pml and arguments.startswith(","))):
-        _viewer_error(report, position, "Use " + usage[name] + ".", "请使用 " + usage[name] + "。", len(name))
-    return None
-
-def _viewer_commands(report, rows, pml):
-    parts = []
-    start = None
-    quote = None
-    groups = []
-    for number, row in rows:
-        if not start and not any([char in row for char in (";", '"', "'", "(", ")", "[", "]", "{", "}", "#")]):
-            code = row.lstrip()
-            if code and not (pml and code.startswith("/")):
-                column = 1
-                for char in row.elems():
-                    if char.strip():
-                        break
-                    column += 1
-                start = (number, column)
-                parts.append(code)
-            continue
-        chars = list(row.elems())
-        segment = 0
-        escaped = False
-        for index, char in enumerate(chars):
-            position = (number, index + 1)
-            if not start:
-                if not char.strip():
-                    segment = index + 1
-                    continue
-                if char == "#" or (pml and char == "/"):
-                    segment = len(chars)
-                    break
-                start = position
-            if escaped:
-                escaped = False
-            elif quote:
-                if char == "\\":
-                    escaped = True
-                elif char == quote[0]:
-                    quote = None
-            elif char in ('"', "'") and (index == segment or chars[index - 1] in " \t,=([{"):
-                quote = (char, position)
-            elif pml and char in "([{":
-                groups.append((char, position))
-            elif pml and char in _PML_OPEN_DELIMITER:
-                if not groups or groups[-1][0] != _PML_OPEN_DELIMITER[char]:
-                    _viewer_error(report, position, "Check this closing delimiter.", "请核对这个闭合括号。")
-                else:
-                    groups.pop()
-            elif char == ";" and not groups:
-                parts.append("".join(chars[segment:index]))
-                block = _viewer_statement(report, " ".join(parts), start, pml)
-                if block:
-                    return block
-                parts = []
-                start = None
-                segment = index + 1
-        if segment < len(chars):
-            parts.append("".join(chars[segment:]))
-    if quote:
-        _viewer_error(report, quote[1], "Close the quoted argument.", "请闭合这个参数的引号。")
-    elif groups:
-        _viewer_error(report, groups[-1][1], "Close this opening delimiter.", "请闭合这个括号。")
-    elif start:
-        return _viewer_statement(report, " ".join(parts), start, pml)
-    return None
-
-def _check_viewer(pml):
+def _check_viewer_script(pml):
     report = _report()
-    block = None
-    rows = []
-    lines = text().split("\n")
-    if not lines[-1]:
-        lines.pop()
-    for number, line in enumerate(lines, 1):
-        if block:
-            if line.strip() == block[0]:
-                block = None
-            continue
-        row = line.rstrip()
-        if not rows and (not row or row.lstrip().startswith("#")):
-            continue
-        if pml and row.endswith("\\"):
-            rows.append((number, row[:-1]))
-            continue
-        rows.append((number, row))
-        block = _viewer_commands(report, rows, pml)
-        rows = []
-    if block:
-        sentinel, position = block
-        message = _tr("End this block with {}.", "请用 {} 结束这个块。").format(sentinel)
-        _diagnostic(report, "Error", position[0], message)
-    if rows:
-        _diagnostic(report, "Error", rows[-1][0], _tr("Finish the continued PyMOL command.", "请补齐 PyMOL 的续行命令。"))
+    errors, issues = _check_viewer(text(), pml, _REPORT_LIMIT)
+    for line, code, payload in issues:
+        span, detail = payload
+        english, chinese = _VIEWER_ISSUES[code]
+        message = _tr(english, chinese)
+        if detail:
+            message = message.format(detail)
+        start, end = span
+        columns = (start, end) if start else (None, None)
+        _diagnostic(report, "Error", line, message, columns)
+    report["Error"] = errors
     _finish(report, "PyMOL PML" if pml else "ChimeraX CXC")
 
 def pml_check():
     """Check PyMOL commands, quoted arguments, continuations and embedded block boundaries."""
-    _check_viewer(True)
+    _check_viewer_script(True)
 
 def cxc_check():
     """Check ChimeraX commands and quoted arguments while preserving model selectors."""
-    _check_viewer(False)
+    _check_viewer_script(False)
 
 def lammps_check():
     """Check LAMMPS inputs for command continuations, quotes, and common literal arguments."""

@@ -33,6 +33,7 @@ use std::{
 };
 
 mod gro;
+mod viewer;
 
 pub(in super::super) const TEXT_LIMIT: usize = 8 * 1024 * 1024;
 const HEAP_LIMIT: usize = 64 * 1024 * 1024;
@@ -652,6 +653,11 @@ fn editor_api(builder: &mut GlobalsBuilder) {
     fn _check_gro(source: &str, limit: usize) -> anyhow::Result<gro::Scan> {
         check_size(source.len())?;
         Ok(gro::check(source, limit.min(OUTPUT_LIMIT)))
+    }
+
+    fn _check_viewer(source: &str, pml: bool, limit: usize) -> anyhow::Result<viewer::Scan> {
+        check_size(source.len())?;
+        Ok(viewer::check(source, pml, limit.min(OUTPUT_LIMIT)))
     }
 
     // Keep fixed-width scans in native code while the script supplies the

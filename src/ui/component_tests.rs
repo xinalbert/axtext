@@ -2253,6 +2253,7 @@ fn bundled_simulation_input_checks_accept_native_syntax_and_locate_errors() {
                 "select site, (c;A and n;CA) \\\n  and resi 1-10; save out.pse\n",
                 "python\ncmd.color('red', 'sample')\npython end\n",
                 "python sentinel=DONE\nprint(\"value; sample\")\nDONE\n",
+                "embed key, pdb, DONE, sentinel=\n arbitrary text [\nDONE\n",
                 "skip\n arbitrary text [\nskip end\n",
                 "/cmd.show('cartoon', 'sample')\n",
             ),
@@ -3177,6 +3178,51 @@ def mark_then_edit():
     run(&mut app, ":edit_and_mark");
     app.tabs[0].replace_buffer(Buffer::from_text(original, &app.settings), None);
     assert_eq!(rendered(&mut app), 0);
+}
+
+#[test]
+fn bundled_viewer_checks_report_late_errors_in_long_scripts() {
+    let ctx = Context::default();
+    let settings = Settings {
+        interface_language: crate::i18n::Language::English,
+        ..Settings::default()
+    };
+    let mut app = App::new(settings, &[], None, None);
+    for (command, row, rows, last, column, summary) in [
+        (
+            "pml_check",
+            "select site, (c;A and n;CA); show sticks, site\n",
+            4_000,
+            "select 位点, (chain A\n",
+            12,
+            "PyMOL PML",
+        ),
+        (
+            "cxc_check",
+            "2dlabels text \"l'été; \\\"#1\\\"\"; show @C4'\n",
+            10_000,
+            "2dlabels text 位点; open \"figure.cif\n",
+            24,
+            "ChimeraX CXC",
+        ),
+    ] {
+        let source = row.repeat(rows) + last;
+        app.console.clear_output();
+        app.tabs[0].buf = Buffer::from_text(&source, &app.settings);
+        app.console.input = command.to_owned();
+        app.submit_console(&ctx);
+        app.finish_test_plugin(&ctx);
+        let expected = format!("{summary} | Errors: 1 | Warnings: 0");
+        assert!(
+            app.console.output_text().any(|line| line == expected),
+            "{command}: {:?}",
+            app.console.output(),
+        );
+        let marks = app.tabs[0].diagnostic_marks();
+        assert_eq!(marks.len(), 1, "{command}: {marks:?}");
+        assert_eq!(marks[0].range, Pt::new(rows, column - 1)..Pt::new(rows, column));
+        assert_eq!(app.buf().unwrap().plugin_text(), source);
+    }
 }
 
 #[test]

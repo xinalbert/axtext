@@ -89,6 +89,9 @@ or creating scratch files.
   `plugins_menu_lists_management_actions_and_opens_search`, and
   `plugin_palette_searches_descriptions_and_runs_registered_commands` cover
   those entry points and localization.
+- For native scanners returning diagnostic fields, use nested tuples when
+  needed. Starlark 0.14.3 implements `AllocValue` for Rust tuples of up to
+  three elements. `viewer.rs` pairs a span with its message argument.
 - Apply changes to a buffer draft, reject edits for read-only tabs, and
   publish buffer changes, reports, and marks after a successful run. Apply
   each batch via `Buffer::replace_ranges` in descending order. Keep the
