@@ -138,6 +138,18 @@
         "extensions": [
           ".gro"
         ]
+      },
+      {
+        "id": "pymol-pml",
+        "extensions": [
+          ".pml"
+        ]
+      },
+      {
+        "id": "chimerax-cxc",
+        "extensions": [
+          ".cxc"
+        ]
       }
     ],
     "grammars": [
@@ -205,6 +217,16 @@
         "language": "gromacs-gro",
         "scopeName": "text.gromacs-gro",
         "path": "./syntaxes/gromacs-gro.tmLanguage.json"
+      },
+      {
+        "language": "pymol-pml",
+        "scopeName": "source.pymol-pml",
+        "path": "./syntaxes/pymol-pml.tmLanguage.json"
+      },
+      {
+        "language": "chimerax-cxc",
+        "scopeName": "source.chimerax-cxc",
+        "path": "./syntaxes/chimerax-cxc.tmLanguage.json"
       }
     ]
   }

@@ -1,0 +1,83 @@
+{
+  "name": "PyMOL PML",
+  "scopeName": "source.pymol-pml",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.pml",
+      "match": "(?:^|(?<=;))\\s*#.*$"
+    },
+    {
+      "begin": "^\\s*(python)(?:\\s+skip\\s*=\\s*\\d+)?\\s*$",
+      "end": "^\\s*(python\\s+end)\\s*$",
+      "beginCaptures": { "1": { "name": "keyword.control.pml" } },
+      "endCaptures": { "1": { "name": "keyword.control.pml" } },
+      "patterns": [{ "include": "source.python" }]
+    },
+    {
+      "begin": "^\\s*(python)\\s+(?:sentinel\\s*=\\s*)?([^,=\\s]+)(?:\\s*,.*)?\\s*$",
+      "end": "^\\s*(\\2)\\s*$",
+      "beginCaptures": { "1": { "name": "keyword.control.pml" } },
+      "endCaptures": { "1": { "name": "keyword.control.pml" } },
+      "patterns": [{ "include": "source.python" }]
+    },
+    {
+      "name": "comment.block.skip.pml",
+      "begin": "^\\s*skip\\s*$",
+      "end": "^\\s*skip\\s+end\\s*$"
+    },
+    {
+      "begin": "^\\s*(/)",
+      "end": "$",
+      "beginCaptures": { "1": { "name": "keyword.control.pml" } },
+      "patterns": [{ "include": "source.python" }]
+    },
+    { "include": "#arguments" },
+    {
+      "name": "keyword.control.pml",
+      "match": "(?:^|(?<=;))\\s*(?:_\\s+)?(?:align|alter|as|bg_color|bond|cartoon|center|clip|color|count_atoms|create|delete|disable|distance|dss|edit|embed|enable|fetch|fit|frame|get|group|hide|isosurface|isomesh|label|load|load_traj|map_new|mdo|mplay|mset|orient|pair_fit|png|pseudoatom|quit|ramp_new|ray|rebuild|reinitialize|remove|reset|rotate|run|save|select|set|set_color|set_view|show|skip|sort|spectrum|super|symexp|translate|turn|ungroup|unset|util\\.[a-z_][a-z_0-9]*|zoom)\\b"
+    },
+    {
+      "name": "keyword.control.include.pml",
+      "match": "(?:^|(?<=;))\\s*@"
+    }
+  ],
+  "repository": {
+    "arguments": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)|(?<!\\\\)$",
+          "patterns": [{ "include": "#arguments" }]
+        },
+        {
+          "name": "string.quoted.double.pml",
+          "begin": "(?<![\\w])\"",
+          "end": "\"|(?<!\\\\)$",
+          "patterns": [{ "name": "constant.character.escape.pml", "match": "\\\\." }]
+        },
+        {
+          "name": "string.quoted.single.pml",
+          "begin": "(?<![\\w])'",
+          "end": "'|(?<!\\\\)$",
+          "patterns": [{ "name": "constant.character.escape.pml", "match": "\\\\." }]
+        },
+        {
+          "name": "keyword.operator.selection.pml",
+          "match": "\\b(?:and|or|not|in|like|within|around|expand|neighbor|byres|bychain|byobject|bound_to)\\b"
+        },
+        {
+          "name": "support.type.selection.pml",
+          "match": "\\b(?:polymer(?:\\.protein|\\.nucleic)?|solvent|organic|inorganic|hydro|hetatm|all|none|name|resn|resi|chain|segi|elem)\\b|\\b[a-z];(?=\\s*[\\w+*-])"
+        },
+        {
+          "name": "constant.numeric.pml",
+          "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?(?![\\w.])"
+        },
+        {
+          "name": "keyword.operator.continuation.pml",
+          "match": "\\\\\\s*$"
+        }
+      ]
+    }
+  }
+}

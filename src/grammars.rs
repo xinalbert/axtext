@@ -616,6 +616,30 @@ mod tests {
                     ("-123.891", "constant.numeric."),
                 ][..],
             ),
+            (
+                "render.PML",
+                "source.pymol-pml",
+                "select pocket, (polymer.protein and chain A within 4.5 of ligand); save \"a;b.pse\"",
+                &[
+                    ("select", "keyword."),
+                    ("polymer.protein", "support."),
+                    ("within", "keyword."),
+                    ("4.5", "constant.numeric."),
+                    ("save", "keyword."),
+                    ("a;b.pse", "string."),
+                ][..],
+            ),
+            (
+                "scene.CXC",
+                "source.chimerax-cxc",
+                "color #1.2/A:10-25@CA red; save \"scene #1.png\"",
+                &[
+                    ("color", "keyword."),
+                    ("#1.2/A:10-25@CA", "variable."),
+                    ("save", "keyword."),
+                    ("scene #1.png", "string."),
+                ][..],
+            ),
         ] {
             assert_eq!(
                 catalog.scope(&Selection::Auto, Some(Path::new(file)), line),
@@ -668,6 +692,35 @@ mod tests {
             catalog.scope(&Selection::Auto, Some(Path::new("in.py")), ""),
             Some("source.python"),
         );
+    }
+
+    #[test]
+    fn pymol_highlights_embedded_python_and_returns_to_pml() {
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        let mut session = catalog.session("source.pymol-pml").unwrap();
+        let mut state = session.initial_state();
+        for (index, (line, value, scope)) in [
+            ("python", "python", "keyword.control.pml"),
+            ("print('first')", "first", "string.quoted.single.python"),
+            ("python end", "python end", "keyword.control.pml"),
+            ("python DONE", "python", "keyword.control.pml"),
+            ("print('second')", "second", "string.quoted.single.python"),
+            ("DONE", "DONE", "keyword.control.pml"),
+            ("show cartoon", "show", "keyword.control.pml"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = session.tokenize_line(line, &state, index == 0, TokenizeOptions::default());
+            assert!(
+                result.tokens.iter().any(|token| {
+                    token.text(line).contains(value)
+                        && session.scope_names(token.scopes).contains(&scope)
+                }),
+                "{line}: {scope} for {value:?}"
+            );
+            state = result.state;
+        }
     }
 
     #[test]

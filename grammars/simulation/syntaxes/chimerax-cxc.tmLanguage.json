@@ -1,0 +1,46 @@
+{
+  "name": "ChimeraX CXC",
+  "scopeName": "source.chimerax-cxc",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.cxc",
+      "match": "(?:^|(?<=;))\\s*#.*$"
+    },
+    {
+      "name": "keyword.control.cxc",
+      "match": "(?i)(?:^|(?<=;))\\s*(?:2dlabels|alias|align|angle|camera|cartoon|cd|center|clip|close|cofr|color|combine|coordset|delete|distance|exit|fitmap|graphics|hide|interfaces|label|lighting|log|matchmaker|measure|molmap|move|movie|open|orig|rainbow|rename|rock|roll|runscript|save|select|set|show|size|split|style|surface|sym|tile|toolshed|turn|ui|undo|unselect|version|view|vol(?:ume)?|wait|windowsize|zoom)\\b"
+    },
+    {
+      "name": "string.quoted.double.cxc",
+      "begin": "(?<!\\S)\"|(?<=[,;=])\"",
+      "end": "\"(?=\\s|;|,|$)|$",
+      "patterns": [{ "name": "constant.character.escape.cxc", "match": "\\\\." }]
+    },
+    {
+      "name": "string.quoted.single.cxc",
+      "begin": "(?<!\\S)'|(?<=[,;=])'",
+      "end": "'(?=\\s|;|,|$)|$",
+      "patterns": [{ "name": "constant.character.escape.cxc", "match": "\\\\." }]
+    },
+    {
+      "name": "variable.parameter.cxc",
+      "match": "\\$(?:\\{\\d+\\}|\\d+)"
+    },
+    {
+      "name": "variable.other.atom-spec.cxc",
+      "match": "(?<![\\w./])(?:#(?:#|!)?\\d+(?:[.,-]\\d+)*(?:!?/[\\w.*?,+-]+)?(?:!?[:@][\\w.*?',+-]+)*|/[\\w,?*+-]+(?=\\s|[:@&|)]|$)|:[\\w,?*+-]+(?=\\s|[@&|)]|$)|@[\\w',?*+-]+)(?![\\w./])"
+    },
+    {
+      "name": "constant.language.cxc",
+      "match": "(?i)\\b(?:true|false|on|off|all|selected|sel|protein|nucleic|solvent|ligand)\\b"
+    },
+    {
+      "name": "constant.numeric.cxc",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?%?(?![\\w.])"
+    },
+    {
+      "name": "punctuation.separator.command.cxc",
+      "match": ";"
+    }
+  ]
+}
