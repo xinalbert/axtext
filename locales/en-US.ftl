@@ -239,6 +239,7 @@ plugins-no-matches = No matching plugins
 plugins-no-description = No description provided
 plugins-open-folder = Open Plugins Folder
 plugins-reload = Reload Plugins
+plugins-reloading = Reloading plugins…
 plugins-reloaded = Plugins reloaded.
 plugins-reload-errors = Some plugins could not be loaded. See the command console for details.
 plugins-open-error = Could not open the plugins folder · { $error }

@@ -16,7 +16,6 @@ mod plugin;
 const HISTORY_LIMIT: usize = 100;
 const OUTPUT_LIMIT: usize = 400;
 pub(crate) const INPUT_LIMIT: usize = 1024;
-const PLUGIN_LIMIT: u64 = 64 * 1024;
 
 const COMMANDS: &[&str] = &["help", "clear", "clear-marks", "stats", "goto-line"];
 const EX_COMMANDS: &[&str] = &["$", ".", "%sort", "u", "w", "write", "q", "quit"];
@@ -89,6 +88,15 @@ pub(crate) struct Console {
     draft: String,
     pub(crate) plugins: plugin::Plugins,
     job: Option<PluginJob>,
+    plugins_started: bool,
+    plugin_reload: Option<PluginReload>,
+}
+
+struct PluginReload {
+    directory: PathBuf,
+    result: Receiver<plugin::LoadResult>,
+    pending: bool,
+    notify: bool,
 }
 
 struct PluginJob {
@@ -220,40 +228,6 @@ impl Console {
         }
     }
 
-    fn load_plugins(&mut self, directory: &Path, locale: Locale) -> bool {
-        self.output_revision = self.output_revision.wrapping_add(1);
-        self.plugins = plugin::Plugins::default();
-        let entries = match std::fs::read_dir(directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
-            Err(error) => {
-                self.print_plugin_error(directory, locale, error.to_string());
-                return false;
-            }
-        };
-        let mut success = true;
-        let mut paths = Vec::new();
-        for entry in entries {
-            match entry {
-                Ok(entry) => paths.push(entry.path()),
-                Err(error) => {
-                    success = false;
-                    self.print_plugin_error(directory, locale, error.to_string());
-                }
-            }
-        }
-        paths.retain(|path| path.extension().is_some_and(|ext| ext == "star"));
-        paths.sort();
-        for path in paths {
-            if let Err(error) = self.load_plugin(&path, locale) {
-                success = false;
-                self.print_plugin_error(&path, locale, error);
-            }
-        }
-        self.plugins.refresh_aliases();
-        success
-    }
-
     fn print_plugin_error(&mut self, path: &Path, locale: Locale, error: String) {
         self.print(locale.with(
             "console-plugin-error",
@@ -263,45 +237,6 @@ impl Console {
             ],
         ));
     }
-
-    fn load_plugin(&mut self, path: &Path, locale: Locale) -> Result<(), String> {
-        use std::io::Read;
-
-        let id = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|id| valid_plugin_id(id))
-            .ok_or_else(|| locale.text("console-plugin-name").into_owned())?;
-        if !path
-            .metadata()
-            .map_err(|error| error.to_string())?
-            .is_file()
-        {
-            return Err(locale.text("console-plugin-file").into_owned());
-        }
-        let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(PLUGIN_LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > PLUGIN_LIMIT {
-            return Err(locale.text("console-plugin-size").into_owned());
-        }
-        let source = std::str::from_utf8(&bytes)
-            .map_err(|_| locale.text("console-plugin-encoding").into_owned())?;
-        self.plugins
-            .load(id, &path.display().to_string(), source)
-            .map_err(|error| error.to_string())
-    }
-}
-
-fn valid_plugin_id(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 48
-        && name.as_bytes()[0].is_ascii_lowercase()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn edit_command_name(cmd: &Cmd) -> &str {
@@ -345,18 +280,100 @@ impl App {
             .map(|parent| parent.join("plugins"))
     }
 
-    pub(super) fn refresh_plugins(&mut self) -> bool {
-        self.plugins_directory()
-            .is_none_or(|directory| self.console.load_plugins(&directory, self.locale))
+    pub(crate) fn refresh_plugins(&mut self, ctx: &egui::Context, notify: bool) {
+        self.console.plugins_started = true;
+        if notify {
+            self.set_message("plugins-reloading");
+        }
+        if let Some(reload) = &mut self.console.plugin_reload {
+            reload.pending = true;
+            reload.notify |= notify;
+            return;
+        }
+        self.start_plugin_reload(ctx, self.console.plugins.clone(), notify);
     }
 
-    pub(crate) fn reload_plugins(&mut self) {
-        let status = if self.refresh_plugins() {
-            "plugins-reloaded"
-        } else {
-            "plugins-reload-errors"
+    fn start_plugin_reload(&mut self, ctx: &egui::Context, previous: plugin::Plugins, notify: bool) {
+        let Some(directory) = self.plugins_directory() else {
+            self.console.plugins = plugin::Plugins::default();
+            if notify {
+                self.set_message("plugins-reloaded");
+            }
+            return;
         };
-        self.set_message(status);
+        let (sender, result) = mpsc::sync_channel(1);
+        let path = directory.clone();
+        let wake = ctx.clone();
+        let viewport = ctx.viewport_id();
+        match std::thread::Builder::new()
+            .name("axtext-plugin-reload".into())
+            .spawn(move || {
+                let _ = sender.send(previous.load_directory(&path));
+                wake.request_repaint_of(viewport);
+            })
+        {
+            Ok(_) => self.console.plugin_reload = Some(PluginReload {
+                directory,
+                result,
+                pending: false,
+                notify,
+            }),
+            Err(error) => {
+                self.console.print_plugin_error(&directory, self.locale, error.to_string());
+                if notify {
+                    self.set_message("plugins-reload-errors");
+                }
+            }
+        }
+    }
+
+    pub(super) fn poll_plugin_reload(&mut self, ctx: &egui::Context) -> Option<bool> {
+        if !self.console.plugins_started {
+            self.refresh_plugins(ctx, false);
+        }
+        let result = match self.console.plugin_reload.as_ref()?.result.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            result => result,
+        };
+        let reload = self.console.plugin_reload.take().unwrap();
+        let same_directory = self.plugins_directory().as_ref() == Some(&reload.directory);
+        if reload.pending || !same_directory {
+            let previous = result.ok().filter(|_| same_directory)
+                .map_or_else(|| self.console.plugins.clone(), |result| result.plugins);
+            self.start_plugin_reload(ctx, previous, reload.notify);
+            return None;
+        }
+        let success = match result {
+            Ok(result) => {
+                self.console.plugins = result.plugins;
+                let success = result.errors.is_empty();
+                for (path, error) in result.errors {
+                    self.console.print_plugin_error(&path, self.locale, error.message(self.locale));
+                }
+                success
+            }
+            Err(error) => {
+                self.console.print_plugin_error(&reload.directory, self.locale, error.to_string());
+                false
+            }
+        };
+        if reload.notify {
+            self.set_message(if success { "plugins-reloaded" } else { "plugins-reload-errors" });
+        }
+        Some(success)
+    }
+
+    #[cfg(test)]
+    pub(super) fn finish_test_plugin_reload(&mut self, ctx: &egui::Context) -> bool {
+        let start = std::time::Instant::now();
+        while self.console.plugin_reload.is_some() {
+            if let Some(success) = self.poll_plugin_reload(ctx) {
+                return success;
+            }
+            assert!(start.elapsed().as_secs() < 5, "plugin reload did not finish");
+            std::thread::yield_now();
+        }
+        true
     }
 
     pub(crate) fn open_plugins_folder(&mut self) {
@@ -629,7 +646,7 @@ impl App {
         self.console.composing = false;
         self.layout_dirty = true;
         if self.console.open {
-            self.refresh_plugins();
+            self.refresh_plugins(ctx, false);
             self.focus(ctx, console_id());
         } else {
             self.focus_editor(ctx);

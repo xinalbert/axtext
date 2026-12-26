@@ -338,7 +338,6 @@ impl App {
     /// Runs once the graphics context exists. Font measuring has to wait for
     /// the first frame: egui cannot lay text out before a pass has run.
     pub fn start(mut self, cc: &eframe::CreationContext<'_>) -> Self {
-        self.refresh_plugins();
         // The editor owns the font shortcuts, including Command/Ctrl + 0.
         cc.egui_ctx.options_mut(|options| options.zoom_with_keyboard = false);
         install_fonts(&cc.egui_ctx, &self.settings.font_face);
@@ -462,6 +461,7 @@ impl App {
 
 impl App {
     fn tick(&mut self, ctx: &egui::Context) {
+        self.poll_plugin_reload(ctx);
         self.source_control.poll();
         if self.settings.git_enabled {
             self.observe_source_control(ctx);

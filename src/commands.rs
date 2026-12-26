@@ -567,7 +567,7 @@ impl App {
             ShowOutput => self.show_output(),
             ToggleConsole => self.toggle_console(ctx),
             RunPlugin(name) => self.run_plugin(&name, ctx),
-            ReloadPlugins => self.reload_plugins(),
+            ReloadPlugins => self.refresh_plugins(ctx, true),
             OpenPluginsFolder => self.open_plugins_folder(),
             NextFile | PrevFile | SelectTab(_) => {
                 let tabs: Vec<_> = self.visible_tabs().map(|(_, tab)| tab.id).collect();

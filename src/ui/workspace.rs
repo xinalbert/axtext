@@ -749,7 +749,7 @@ impl App {
     fn fork(&self) -> Self {
         let mut target = Self::new(self.settings.clone(), &[], None, None);
         target.preferences_path = self.preferences_path.clone();
-        target.refresh_plugins();
+        target.console.plugins = self.console.plugins.clone();
         target.grammars = Arc::clone(&self.grammars);
         target.workspace_managed = self.workspace_managed;
         target.side_open = self.side_open;

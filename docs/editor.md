@@ -257,9 +257,11 @@ def tidy():
     run("sort-lines")
 ```
 
-Axtext reads the folder when a window opens. After editing a plugin file, use
-**Plugins → Reload Plugins** or reopen the console in that window. Run
-**tidy** from plugin search or enter `:tidy` in the console. The function name works
+Axtext scans the folder in the background when a window opens. After editing
+a plugin file, use **Plugins → Reload Plugins** or reopen the console in that
+window to refresh the commands in the background. The current commands stay
+available until the refresh finishes. Run **tidy** from plugin search or
+enter `:tidy` in the console. The function name works
 on its own when it is unique and does not match an editor, Vim-style, or
 built-in plugin command. Use `:text-tools.tidy` to specify the file when names
 overlap. Existing names such as `:plugin.text-tools.tidy` still work.

@@ -89,6 +89,11 @@ or creating scratch files.
   `plugins_menu_lists_management_actions_and_opens_search`, and
   `plugin_palette_searches_descriptions_and_runs_registered_commands` cover
   those entry points and localization.
+- Share frozen bundled commands across windows. Read user plugins on the
+  worker and reuse compile results only for the same path and contents. File
+  size and modification time can match after an edit. Publish one registry
+  after the most recent refresh. The test
+  `reopening_console_publishes_the_latest_plugin_registry` covers those cases.
 - For native scanners returning diagnostic fields, use nested tuples when
   needed. Starlark 0.14.3 implements `AllocValue` for Rust tuples of up to
   three elements. `viewer.rs` pairs a span with its message argument.

@@ -1108,6 +1108,7 @@ def upper_all():
     .unwrap();
     app.tabs[0].buf = Buffer::from_text(" z \n\na\n z ", &app.settings);
     app.run(Cmd::ToggleConsole, &ctx);
+    assert!(!app.finish_test_plugin_reload(&ctx));
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
@@ -1324,6 +1325,7 @@ def too_long():
     let original = "  Rust\n过期\nRust\nCafé\n";
     app.tabs[0].buf = Buffer::from_text(original, &app.settings);
     app.run(Cmd::ToggleConsole, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     for command in [":broken", ":too_long"] {
         let revision = app.buf().unwrap().revision();
         app.console.input = command.to_owned();
@@ -1439,6 +1441,7 @@ def clear_marks():
     app.tabs[0].syntax = crate::grammars::Selection::Grammar("source.starlark".into());
     app.tabs[0].buf.set_regions(regions.clone());
     app.run(Cmd::ToggleConsole, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
@@ -1868,7 +1871,8 @@ fn example_plugins_report_without_editing() {
     ] {
         std::fs::write(plugins.join(name), source).unwrap();
     }
-    assert!(app.refresh_plugins());
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
@@ -1931,7 +1935,8 @@ fn example_plugins_load_text_tools_from_the_user_folder() {
         include_str!("../../examples/plugins/text-tools.star"),
     )
     .unwrap();
-    assert!(app.refresh_plugins());
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
@@ -2002,7 +2007,8 @@ fn example_plugins_run_line_and_name_commands() {
     ] {
         std::fs::write(plugins.join(name), source).unwrap();
     }
-    assert!(app.refresh_plugins());
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
         app.submit_console(&ctx);
@@ -2085,7 +2091,8 @@ fn example_plugins_required_arguments_use_the_same_command_in_help_prompt_and_co
 "#,
     )
     .unwrap();
-    assert!(app.refresh_plugins());
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
 
     app.run(Cmd::RunPlugin("plugin.words.echo_words".into()), &ctx);
     app.finish_test_plugin(&ctx);
@@ -3032,6 +3039,7 @@ def too_many_bytes():
     print("é" * 32768)
 "#).unwrap();
     app.run(Cmd::ToggleConsole, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     app.tabs[0].buf = Buffer::from_text("original", &app.settings);
     for (command, error) in [
         (":failed_report", "report failed"),
@@ -3092,6 +3100,7 @@ def mark_then_edit():
     app.tabs[0].buf = Buffer::from_text(original, &app.settings);
     app.tabs[0].locked = true;
     app.run(Cmd::ToggleConsole, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     let run = |app: &mut App, command: &str| {
         app.console.input = command.into();
         app.submit_console(&ctx);
@@ -3238,16 +3247,66 @@ fn reloading_plugins_updates_commands_and_read_only_availability() {
     let select = Cmd::RunPlugin("plugin.tools.select".to_owned());
     let clean = Cmd::RunPlugin("plugin.built_in.clean".to_owned());
     app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     assert!(app.available_command(&select) && app.available_command(&clean));
 
     app.tabs[0].locked = true;
     assert!(app.available_command(&select) && !app.available_command(&clean));
     std::fs::remove_file(file).unwrap();
     app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.available_command(&select));
+    assert!(app.finish_test_plugin_reload(&ctx));
     assert!(!app.available_command(&select));
     app.tabs[0].locked = false;
     assert!(app.available_command(&clean));
     assert!(!app.console.open);
+}
+
+#[test]
+fn reopening_console_publishes_the_latest_plugin_registry() {
+    let ctx = Context::default();
+    let mut app = App::new(Settings::default(), &[], None, None);
+    let directory = tempfile::tempdir().unwrap();
+    app.preferences_path = Some(directory.path().join("Preferences.json"));
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir(&plugins).unwrap();
+    let changed = plugins.join("changed.star");
+    std::fs::write(&changed, "def first(): pass\n").unwrap();
+    std::fs::write(plugins.join("fixed.star"), "def fixed(): pass\n").unwrap();
+    app.run(Cmd::ToggleConsole, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
+    let original = app.console.plugins.clone();
+    let fixed = "plugin.fixed.fixed";
+    let bundled = "plugin.built_in.pml_check";
+
+    std::fs::write(&changed, "def other(): pass\n").unwrap();
+    app.run(Cmd::ToggleConsole, &ctx);
+    app.run(Cmd::ToggleConsole, &ctx);
+    assert!(app.console.plugins.resolve("first").is_some());
+    app.run(Cmd::ReloadPlugins, &ctx);
+    std::fs::write(&changed, "def final_command(): pass\n").unwrap();
+    // A request made during a reload requires a new scan, even if the first
+    // worker has finished and its result is still queued.
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
+    assert!(app.console.plugins.resolve("first").is_none());
+    assert!(app.console.plugins.resolve("other").is_none());
+    assert!(app.console.plugins.resolve("final_command").is_some());
+    for id in [fixed, bundled] {
+        assert!(original.shares_command_with(&app.console.plugins, id));
+    }
+
+    let file = std::fs::OpenOptions::new().write(true).open(&changed).unwrap();
+    let mtime = file.metadata().unwrap().modified().unwrap();
+    let same_size = "def final_another(): pass\n";
+    assert_eq!(same_size.len() as u64, file.metadata().unwrap().len());
+    std::fs::write(&changed, same_size).unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(mtime)).unwrap();
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), mtime);
+    app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
+    assert!(app.console.plugins.resolve("final_another").is_some());
+    assert!(app.console.plugins.resolve("final_command").is_none());
 }
 
 #[test]
@@ -3310,6 +3369,7 @@ fn plugin_aliases_keep_reserved_commands_and_report_ambiguous_names() {
     ).unwrap();
     std::fs::write(plugins.join("two.star"), "def tidy():\n    run('remove-blank-lines')\n").unwrap();
     app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
 
     let submit = |app: &mut App, command: &str| {
         app.console.input = command.to_owned();
@@ -3336,6 +3396,7 @@ fn plugin_aliases_keep_reserved_commands_and_report_ambiguous_names() {
 
     std::fs::remove_file(plugins.join("two.star")).unwrap();
     app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     app.console.input = ":ti".to_owned();
     assert!(app.console.complete(app.locale));
     assert_eq!(app.console.input, ":tidy");
@@ -4386,6 +4447,7 @@ fn plugin_palette_searches_descriptions_and_runs_registered_commands() {
     )
     .unwrap();
     app.run(Cmd::ReloadPlugins, &ctx);
+    assert!(app.finish_test_plugin_reload(&ctx));
     app.tabs[0].buf = Buffer::from_text("  Quartz  ", &app.settings);
     frame(&mut app, &ctx, vec![]);
     app.run(Cmd::Find, &ctx);

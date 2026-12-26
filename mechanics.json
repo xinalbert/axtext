@@ -419,7 +419,7 @@
    "group": "behaviour",
    "value": {"command_entries": 100, "output_entries": 400, "input_characters": 1024, "input_display_lines_max": 5, "plugin_file_bytes": 65536, "plugin_text_bytes": 8388608, "plugin_execution_ms": 1000, "plugin_execution_ticks": 200000, "plugin_heap_bytes": 67108864, "plugin_output_lines": 400, "plugin_output_bytes": 65536, "plugin_jobs_per_window": 1},
    "source": "src/ui/console.rs and src/view/console.rs",
-   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Input soft-wraps, grows up to five display lines where space permits, and scrolls within the field for longer commands. Each window loads Starlark .star plugins under the user configuration directory. Opening the console or choosing Plugins > Reload Plugins refreshes that window's plugin list. Starlark runs on a text snapshot in the background and applies edits to the original tab in one undo step after checking the document and selection."
+   "notes": "History is per window. Output scrolls independently of the editor and follows new entries at the bottom. Input soft-wraps, grows up to five display lines where space permits, and scrolls within the field for longer commands. Each window loads Starlark .star plugins under the user configuration directory. Window startup, opening the console, and choosing Plugins > Reload Plugins refresh the list in the background. The process shares compiled built-in modules and refreshes reuse compiled code for files with identical contents. Starlark runs on a text snapshot in the background and applies edits to the original tab in one undo step after checking the document and selection."
   },
   {
    "name": "quick open results",

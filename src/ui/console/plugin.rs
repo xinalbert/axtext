@@ -2,8 +2,11 @@ use super::{edit_command, ex, COMMANDS, EX_COMMANDS};
 use crate::i18n::Locale;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
+mod load;
 mod script;
+pub(super) use load::LoadResult;
 pub(super) use script::{PluginOutput, RunResult};
 pub(super) use script::Command;
 
@@ -233,45 +236,48 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
     },
 ];
 
-pub(crate) struct Plugins {
-    commands: BTreeMap<String, Command>,
+type Commands = BTreeMap<String, Arc<Command>>;
+
+#[derive(Clone)]
+pub(crate) struct Plugins(Arc<Registry>);
+
+#[derive(Default)]
+struct Registry {
+    commands: Commands,
     aliases: BTreeMap<String, Vec<String>>,
+    files: BTreeMap<std::path::PathBuf, Arc<load::CachedPlugin>>,
 }
 
 impl Default for Plugins {
     fn default() -> Self {
-        let mut plugins = Self {
-            commands: BTreeMap::new(),
-            aliases: BTreeMap::new(),
-        };
-        plugins
-            .load("built_in", "basic.star", include_str!("basic.star"))
-            .expect("bundled plugins compile");
-        plugins
-            .load("built_in", "table.star", include_str!("table.star"))
-            .expect("bundled table plugins compile");
-        plugins
-            .load("built_in", "sequence.star", include_str!("sequence.star"))
-            .expect("bundled sequence plugins compile");
-        plugins
-            .load("built_in", "simulation.star", include_str!("simulation.star"))
-            .expect("bundled simulation plugins compile");
-        plugins.refresh_aliases();
-        plugins
+        static BUNDLED: LazyLock<Plugins> = LazyLock::new(|| {
+            let mut registry = Registry::default();
+            for (filename, source) in [
+                ("basic.star", include_str!("basic.star")),
+                ("table.star", include_str!("table.star")),
+                ("sequence.star", include_str!("sequence.star")),
+                ("simulation.star", include_str!("simulation.star")),
+            ] {
+                registry.commands.extend(
+                    compile("built_in", filename, source).expect("bundled plugins compile"),
+                );
+            }
+            registry.refresh_aliases();
+            Plugins(Arc::new(registry))
+        });
+        BUNDLED.clone()
     }
 }
 
-impl Plugins {
-    pub(super) fn load(&mut self, file: &str, filename: &str, source: &str) -> anyhow::Result<()> {
-        let commands = script::compile(filename, source)?;
-        self.commands.extend(commands.into_iter().map(|(name, command)| {
-            (format!("plugin.{file}.{name}"), command)
-        }));
-        Ok(())
-    }
+fn compile(file: &str, filename: &str, source: &str) -> anyhow::Result<Commands> {
+    Ok(script::compile(filename, source)?
+        .into_iter()
+        .map(|(name, command)| (format!("plugin.{file}.{name}"), Arc::new(command)))
+        .collect())
+}
 
-    pub(super) fn refresh_aliases(&mut self) {
-        self.aliases.clear();
+impl Registry {
+    fn refresh_aliases(&mut self) {
         for id in self.commands.keys() {
             let name = short_name(id);
             let reserved = COMMANDS.contains(&name)
@@ -287,14 +293,16 @@ impl Plugins {
             }
         }
     }
+}
 
+impl Plugins {
     pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
-        self.commands.keys().map(String::as_str)
+        self.0.commands.keys().map(String::as_str)
     }
 
     pub(crate) fn command_name<'a>(&self, id: &'a str) -> &'a str {
         let short = short_name(id);
-        if matches!(self.aliases.get(short).map(Vec::as_slice), Some([owner]) if owner == id) {
+        if matches!(self.0.aliases.get(short).map(Vec::as_slice), Some([owner]) if owner == id) {
             short
         } else {
             qualified_name(id)
@@ -302,22 +310,27 @@ impl Plugins {
     }
 
     pub(crate) fn resolve(&self, name: &str) -> Option<&str> {
-        if let Some([id]) = self.aliases.get(name).map(Vec::as_slice) {
+        if let Some([id]) = self.0.aliases.get(name).map(Vec::as_slice) {
             return Some(id);
         }
-        if let Some((id, _)) = self.commands.get_key_value(name) {
+        if let Some((id, _)) = self.0.commands.get_key_value(name) {
             return Some(id);
         }
         if !name.contains('.') {
             return None;
         }
-        self.commands
+        self.0.commands
             .get_key_value(&format!("plugin.{name}"))
             .map(|(id, _)| id.as_str())
     }
 
-    pub(super) fn command(&self, id: &str) -> Option<&Command> {
-        self.commands.get(id)
+    pub(super) fn command(&self, id: &str) -> Option<&Arc<Command>> {
+        self.0.commands.get(id)
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn shares_command_with(&self, other: &Self, id: &str) -> bool {
+        self.command(id).zip(other.command(id)).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     }
 
     pub(super) fn arguments(&self, id: &str) -> Option<&script::Arguments> {
@@ -328,14 +341,14 @@ impl Plugins {
         if let Some(command) = bundled_command(id) {
             return Some(locale.text(command.help));
         }
-        self.commands.get(id)?.description(locale).map(Cow::Borrowed)
+        self.0.commands.get(id)?.description(locale).map(Cow::Borrowed)
     }
 
     pub(super) fn title<'a>(&'a self, id: &'a str, locale: Locale) -> Cow<'a, str> {
         match bundled_command(id) {
             Some(command) => locale.text(command.label),
             None => Cow::Borrowed(
-                self.commands
+                self.0.commands
                     .get(id)
                     .and_then(|command| command.title(locale))
                     .unwrap_or_else(|| self.command_name(id)),
@@ -344,7 +357,7 @@ impl Plugins {
     }
 
     pub(super) fn ambiguity(&self, name: &str, locale: Locale) -> Option<String> {
-        let ids = self.aliases.get(name)?;
+        let ids = self.0.aliases.get(name)?;
         if ids.len() < 2 {
             return None;
         }
@@ -369,7 +382,7 @@ impl Plugins {
             }
             let name = self.command_name(id);
             let short = short_name(id);
-            let ambiguous = self.aliases.get(short).is_some_and(|ids| ids.len() > 1);
+            let ambiguous = self.0.aliases.get(short).is_some_and(|ids| ids.len() > 1);
             (name.starts_with(prefix) || (ambiguous && short.starts_with(prefix))).then_some(name)
         })
     }

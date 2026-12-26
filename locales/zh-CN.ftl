@@ -237,6 +237,7 @@ plugins-no-matches = 没有匹配的插件
 plugins-no-description = 未填写描述
 plugins-open-folder = 打开插件目录
 plugins-reload = 重新加载插件
+plugins-reloading = 正在重新加载插件…
 plugins-reloaded = 插件已重新加载。
 plugins-reload-errors = 部分插件加载失败，详情见命令控制台。
 plugins-open-error = 无法打开插件目录 · { $error }
