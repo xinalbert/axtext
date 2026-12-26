@@ -2179,11 +2179,17 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
     let mdp = "; generated file\nintegrator = md\ndefine = -DOPTION=1 ; keep embedded '='\n\
                comm-grps =\nref_t = 300\nref-t = ; default\n";
     let broken_mdp = "dt = nan\nref_t = 300\nREF-T = 310\nnsteps 500\n";
+    let coupled_mdp =
+        "nsteps = -1\nintegrator = md-vv\nTC-GRPS = SOL Water\ntau_t = -1 1.0\nref-t = 300 310\n";
+    let broken_coupled_mdp = "integrator = md\ndt = -0.002\ntc-grps = SOL Water\ntau-t = 1\nref-t = 300 warm\nnstep = 100\nnsteps = -2\n";
     let packmol = "# input\ntolerance 2D0\noutput packed.pdb\nfiletype pdb\n\
                    structure model.pdb\nnumber 1\natoms 1 2\ninside box 0 0 0 10 10 10\n\
                    end\nend structure\nstructure fixed.pdb\nfixed 0 0 0 0 0 0\nend structure\n";
     let broken_packmol = "tolerance 0\nstructure model.pdb\nnumber 3.2\natoms 1\n\
                           inside box 0 0 0 10\nend structure\n";
+    let packmol_directives = "tolerance 2\noutput packed.xyz\nfiletype pdba\nmaxit 20\n\
+                              structure model.xyz\nnumber 1\ninsdie box 0 0 0 10 10 10\n\
+                              end structure\nfuture_keyword 1\n";
     let itp = "#ifdef ENABLE\n[ moleculetype ]\nM 3\n[ atoms ]\n1 C 1 MOL C1 1\n#else\n#include \"alternate.itp\"\n#endif\n";
     let top = "#include \"forcefield.itp\"\n[ system ]\nExample system\n[ molecules ]\nM 0\n";
     let broken_top = "[ molecules ]\nM -1\n[ system ]\nExample\n#else\n[ atoms\n";
@@ -2196,18 +2202,22 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
         "{coordinates}{:>12.7}{:>12.7}{:>12.7}{:>12.7}{:>12.7}{:>12.7}\n{:>12.7}{:>12.7}{:>12.7}\n",
         -100.0, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     );
-    let pointers = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
-        .into_iter()
-        .chain([0; 18])
-        .collect::<Vec<_>>()
-        .chunks(10)
-        .map(|row| {
-            row.iter()
-                .map(|value| format!("{value:>8}"))
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let format_amber_ints = |values: &[i32]| {
+        values
+            .chunks(10)
+            .map(|row| {
+                row.iter()
+                    .map(|value| format!("{value:>8}"))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut pointer_values = [0; 30];
+    pointer_values[0] = 1;
+    pointer_values[1] = 1;
+    pointer_values[11] = 1;
+    let pointers = format_amber_ints(&pointer_values);
     let prmtop = format!(
         "%VERSION VERSION_STAMP = V0001.000\n%FLAG POINTERS\n%FORMAT(10I8)\n{pointers}\n\
         %FLAG ATOM_NAME\n%FORMAT(20a4)\nC1  \n%FLAG CHARGE\n%FORMAT(5E16.8)\n  0.00000000E+00\n\
@@ -2216,6 +2226,35 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
         %FLAG RESIDUE_LABEL\n%FORMAT(20a4)\nMOL \n%FLAG RESIDUE_POINTER\n%FORMAT(10I8)\n       1\n"
     );
     let broken_prmtop = prmtop.replace("C1  ", "C1  C2  ");
+    pointer_values[2] = 1;
+    pointer_values[15] = 1;
+    let bonded_prmtop = prmtop.replace(&pointers, &format_amber_ints(&pointer_values));
+    let broken_prmtop_indices = format!(
+        "{}%FLAG BONDS_INC_HYDROGEN\n%FORMAT(10I8)\n{offset:>8}{second:>8}\n",
+        bonded_prmtop
+            .replace(
+                "%FLAG ATOM_TYPE_INDEX\n%FORMAT(10I8)\n       1",
+                "%FLAG ATOM_TYPE_INDEX\n%FORMAT(10I8)\n0",
+            )
+            .replace(
+                "%FLAG RESIDUE_POINTER\n%FORMAT(10I8)\n       1",
+                "%FLAG RESIDUE_POINTER\n%FORMAT(10I8)\n       2",
+            ),
+        offset = 3,
+        second = 0,
+    );
+    let broken_bond_reference = format!(
+        "{bonded_prmtop}%FLAG BONDS_INC_HYDROGEN\n%FORMAT(10I8)\n{first:>8}{second:>8}{parameter:>8}\n",
+        first = 0,
+        second = 0,
+        parameter = 2,
+    );
+    pointer_values[2] = 20_000;
+    let large_bonded_prmtop = format!(
+        "{}%FLAG BONDS_INC_HYDROGEN\n%FORMAT(10I8)\n{}\n",
+        prmtop.replace(&pointers, &format_amber_ints(&pointer_values)),
+        format_amber_ints(&[0, 0, 1].repeat(20_000)),
+    );
     for (command, source, marked_line, expected) in [
         (
             "pdb_check",
@@ -2235,6 +2274,31 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
             ][..],
         ),
         ("mdp_check", mdp, None, &["Assignments: 5 | Errors: 0"][..]),
+        (
+            "mdp_check",
+            coupled_mdp,
+            None,
+            &["Assignments: 5 | Errors: 0 | Warnings: 0"][..],
+        ),
+        (
+            "mdp_check",
+            "integrator = steep\ndt = 0\n",
+            None,
+            &["Errors: 0 | Warnings: 0"][..],
+        ),
+        (
+            "mdp_check",
+            broken_coupled_mdp,
+            Some(4),
+            &[
+                "Error: line 2: dt must be positive",
+                "Error: line 4: tau-t needs 2 values",
+                "Error: line 5: ref-t requires a list",
+                "Warning: line 6: Possible misspelling nstep; use nsteps",
+                "Error: line 7: nsteps must be at least -1",
+                "Errors: 4 | Warnings: 1",
+            ][..],
+        ),
         (
             "mdp_check",
             broken_mdp,
@@ -2394,6 +2458,33 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
             &["ATOM_NAME contains 2 fields", "Errors: 1"][..],
         ),
         (
+            "prmtop_check",
+            &broken_prmtop_indices,
+            Some(19),
+            &[
+                "Error: line 19: ATOM_TYPE_INDEX 0 is outside",
+                "Error: line 25: The first RESIDUE_POINTER must be 1",
+                "Error: line 28: BONDS_INC_HYDROGEN has invalid atom offset 3",
+                "BONDS_INC_HYDROGEN contains 2 fields, expected 3",
+                "Errors: 4 | Warnings: 0",
+            ][..],
+        ),
+        (
+            "prmtop_check",
+            &broken_bond_reference,
+            Some(28),
+            &[
+                "Error: line 28, column 17: BONDS_INC_HYDROGEN parameter index 2 is outside",
+                "Errors: 1 | Warnings: 0",
+            ][..],
+        ),
+        (
+            "prmtop_check",
+            &large_bonded_prmtop,
+            None,
+            &["Atoms: 1 | Residues: 1 | Errors: 0 | Warnings: 0"][..],
+        ),
+        (
             "packmol_check",
             "tolerance 2\noutput x.pdb\npbc 0 0 0 0 10 10\nstructure x.pdb\nnumber 1\ninside plane 0 0 1 2\nend structure\n",
             Some(3),
@@ -2409,6 +2500,17 @@ fn bundled_simulation_checks_report_line_numbers_and_preserve_documents() {
             &[
                 "Warning: line 11: Missing number directive",
                 "Structure blocks: 2 | Errors: 0 | Warnings: 1",
+            ][..],
+        ),
+        (
+            "packmol_check",
+            packmol_directives,
+            Some(7),
+            &[
+                "Error: line 3: filetype must be one of:",
+                "Error: line 7: Unrecognized Packmol directive insdie; use inside",
+                "Warning: line 9: Unrecognized Packmol directive future_keyword",
+                "Errors: 2 | Warnings: 1",
             ][..],
         ),
         (

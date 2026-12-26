@@ -456,13 +456,13 @@ search. Use Tab for completion or run `help leap_check`, `help top_check`, or an
 | Command | Checks |
 | --- | --- |
 | `pdb_check` | Fixed-width fields, MODEL blocks, standard and nonstandard amino acids, peptide termini, and common terminal caps. Reports a missing END as a warning. |
-| `mdp_check` | Assignment syntax, duplicate keys and types for common numeric options. Accepts semicolon comments, empty defaults, and additional equals signs in free-form values such as `define`. |
+| `mdp_check` | Assignment syntax, duplicate keys, common numeric options, and the number of `tau-t` and `ref-t` values for explicit `tc-grps`. Warns about common misspellings. Accepts semicolon comments, empty defaults, and additional equals signs in free-form values such as `define`. |
 | `itp_check` | Local section order, duplicate definitions, consecutive atom numbering per molecule, common interaction indices, and preprocessor syntax. |
 | `top_check` | The ITP checks plus required system sections and their order in a standalone GROMACS topology. |
 | `leap_check` | Quoted arguments, `{ }` lists, and argument counts for common LEaP commands such as `check unit [parmset]` and `saveamberparm`. |
 | `inpcrd_check` | AMBER ASCII coordinate or restart files. Checks atom count, fixed-width coordinates and any velocity and box records. |
-| `prmtop_check` | AMBER `%FLAG` and `%FORMAT` records, `POINTERS`, and field counts in common atom and residue arrays. |
-| `packmol_check` | Global directives, `structure` and `atoms` blocks, molecule counts, `pbc` bounds, and common restraint shapes and arguments. |
+| `prmtop_check` | AMBER `%FLAG` and `%FORMAT` records, array counts from `POINTERS`, atom types, residue boundaries, and bond, angle, and dihedral references. |
+| `packmol_check` | File types, global directives, `structure` and `atoms` blocks, molecule counts, `pbc` bounds, and common restraints. Warns when an unrecognized directive may depend on the Packmol version. |
 
 The commands read the active document. For GROMACS, axtext checks literal
 rows outside conditional blocks and accepts ITP fragments that rely on their

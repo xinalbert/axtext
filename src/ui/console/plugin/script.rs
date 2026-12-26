@@ -39,6 +39,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(1);
 const PRINT_LIMIT: usize = 64 * 1024;
 
 type ScriptPoint = (i32, i32);
+type FixedIntegerIssue = ((usize, usize, usize), usize, NoneOr<i64>);
 
 pub(in super::super) struct RunResult {
     pub buffer: Buffer,
@@ -644,6 +645,62 @@ fn editor_api(builder: &mut GlobalsBuilder) {
             .ok()
             .filter(|number| number.is_finite())
             .map_or(Value::new_none(), |number| heap.alloc(number)))
+    }
+
+    // Keep fixed-width scans in native code while the script supplies the
+    // repeating field constraints and turns failures into format diagnostics.
+    fn _check_fixed_width_integers(
+        rows: UnpackList<&str>,
+        width: usize,
+        rules: UnpackList<(i64, i64, i64)>,
+        comment_prefix: &str,
+        limit: usize,
+    ) -> anyhow::Result<(usize, usize, Vec<FixedIntegerIssue>)> {
+        ensure!(width > 0, "Field width must be positive");
+        ensure!(
+            !rules.items.is_empty() && rules.items.iter().all(|&(_, _, step)| step > 0),
+            "Fixed-width fields require at least one rule with a positive divisor"
+        );
+        check_size(rows.items.iter().map(|row| row.len() + 1).sum())?;
+        let mut issues = Vec::new();
+        let mut invalid = 0;
+        let mut count = 0;
+        for (row_index, row) in rows.items.into_iter().enumerate() {
+            let row = row.trim_end();
+            if row.is_empty() || (!comment_prefix.is_empty() && row.starts_with(comment_prefix)) {
+                continue;
+            }
+            let ends = row
+                .char_indices()
+                .step_by(width)
+                .skip(1)
+                .map(|(end, _)| end)
+                .chain(std::iter::once(row.len()));
+            let mut start = 0;
+            for (column, end) in ends.enumerate() {
+                let field = &row[start..end];
+                let index = count % rules.items.len();
+                let (min, max, divisor) = rules.items[index];
+                let value = field.trim().parse::<i64>().ok();
+                if !value.is_some_and(|value| {
+                    value % divisor == 0 && (min..=max).contains(&(value / divisor))
+                }) {
+                    invalid += 1;
+                    if issues.len() < limit.min(OUTPUT_LIMIT) {
+                        let first = column * width + 1;
+                        let value = value.map_or(NoneOr::None, NoneOr::Other);
+                        issues.push((
+                            (row_index, first, first + field.chars().count()),
+                            index,
+                            value,
+                        ));
+                    }
+                }
+                count += 1;
+                start = end;
+            }
+        }
+        Ok((count, invalid, issues))
     }
 
     fn print(message: &str, eval: &mut Evaluator) -> anyhow::Result<NoneType> {

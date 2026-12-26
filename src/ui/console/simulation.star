@@ -10,8 +10,18 @@ _PDB_BACKBONE = ("N", "CA", "C")
 _REPORT_LIMIT = 20
 _MDP_INTEGER_KEYS = ("nsteps", "nstlist", "nstlog", "nstenergy", "nstxout", "nstvout", "nstxout-compressed", "gen-seed")
 _MDP_REAL_KEYS = ("dt", "emtol", "emstep", "rlist", "rcoulomb", "rvdw", "gen-temp")
+_MDP_DYNAMICS = ("md", "md-vv", "md-vv-avek", "sd", "bd")
+_MDP_TYPO_KEYS = {"nstep": "nsteps", "tc-grp": "tc-grps", "tc-grups": "tc-grps", "reft": "ref-t", "taut": "tau-t"}
 _PACKMOL_VOLUMES = {"box": 6, "cube": 4, "sphere": 4, "ellipsoid": 7, "cylinder": 8}
 _PACKMOL_SURFACES = {"plane": 4, "xygauss": 6}
+_PACKMOL_FILETYPES = ("pdb", "xyz", "tinker")
+# Recognized directives whose arguments are outside the local check.
+_PACKMOL_OTHER_DIRECTIVES = """short_tol_dist short_tol_scale center centerofmass constrain_rotation
+radius fscale short_radius short_radius_scale resnumbers connect changechains chain discale maxit fbins
+maxmove add_amber_ter amber_ter_preserve sidemax randominitialpoint restart_from restart_to nloop
+nloop0 writeout hexadecimal_indices writebad iprint1 iprint2 writecrd segid non_standard_conect
+ignore_conect chkgrad""".split()
+_PACKMOL_TYPO_DIRECTIVES = {"insdie": "inside", "ouside": "outside", "strucutre": "structure", "filetpye": "filetype"}
 
 def _tr(english, chinese):
     return chinese if locale() == "zh-CN" else english
@@ -225,8 +235,19 @@ def pdb_check():
         _pdb_check_segment(report, residues, modified, model, ter, counts)
     _finish(report, _tr("PDB | Atom records: {} | MODEL records: {} | Standard amino acids: {} | Nonstandard amino acids: {} | Named variants: {} | Unrecognized peptide residues: {}", "PDB | 原子记录：{} | MODEL 记录：{} | 标准氨基酸：{} | 非标准氨基酸：{} | 已知变体：{} | 未识别的肽残基：{}").format(atoms, models, counts["standard"], counts["nonstandard"], counts["variants"], counts["unrecognized"]))
 
+def _mdp_check_groups(report, seen):
+    if "tc-grps" not in seen:
+        return
+    group_line, groups = seen["tc-grps"]
+    expected = len(groups.split())
+    for key in ("tau-t", "ref-t"):
+        number, value = seen.get(key, (group_line, ""))
+        count = len(value.split())
+        if count != expected:
+            _diagnostic(report, "Error", number, _tr("{} needs {} values for tc-grps, found {}", "{} 需要与 tc-grps 对应的 {} 个数值，实际有 {} 个。").format(key, expected, count))
+
 def mdp_check():
-    """Check GROMACS MDP assignments and duplicate keys. Empty values use defaults."""
+    """Check GROMACS MDP assignments, common parameter values and temperature coupling groups. Empty values use defaults where available."""
     report = _report()
     seen = {}
     assignments = 0
@@ -247,13 +268,28 @@ def mdp_check():
             value = pair[1].strip()
             if value:
                 if key in seen:
-                    _diagnostic(report, "Error", number, _tr("Duplicate parameter {} (first set on line {})", "参数 {} 重复，首次出现在第 {} 行。").format(key[:80], seen[key]))
+                    _diagnostic(report, "Error", number, _tr("Duplicate parameter {} (first set on line {})", "参数 {} 重复，首次出现在第 {} 行。").format(key[:80], seen[key][0]))
                 else:
-                    seen[key] = number
-                if key in _MDP_INTEGER_KEYS and _integer(value) == None:
-                    _diagnostic(report, "Error", number, _tr("{} requires an integer", "{} 需要整数。").format(key))
+                    seen[key] = (number, value)
+                if key in _MDP_INTEGER_KEYS:
+                    integer = _integer(value)
+                    if integer == None:
+                        _diagnostic(report, "Error", number, _tr("{} requires an integer", "{} 需要整数。").format(key))
+                    elif key == "nsteps" and integer < -1:
+                        _diagnostic(report, "Error", number, _tr("nsteps must be at least -1", "nsteps 必须大于或等于 -1。"))
                 elif key in _MDP_REAL_KEYS and parse_number(value) == None:
                     _diagnostic(report, "Error", number, _tr("{} requires a finite number", "{} 需要有限数值。").format(key))
+                elif key in ("tau-t", "ref-t") and None in [parse_number(item) for item in value.split()]:
+                    _diagnostic(report, "Error", number, _tr("{} requires a list of finite numbers", "{} 需要一组有限数值。").format(key))
+            if key in _MDP_TYPO_KEYS:
+                _diagnostic(report, "Warning", number, _tr("Possible misspelling {}; use {}", "参数 {} 可能拼错，应为 {}。").format(key, _MDP_TYPO_KEYS[key]))
+    integrator = seen.get("integrator", (0, "md"))[1].lower().replace("_", "-")
+    if "dt" in seen and integrator in _MDP_DYNAMICS:
+        number, value = seen["dt"]
+        timestep = parse_number(value)
+        if timestep != None and timestep <= 0:
+            _diagnostic(report, "Error", number, _tr("dt must be positive for {}", "使用 {} 积分器时，dt 必须为正数。").format(integrator))
+    _mdp_check_groups(report, seen)
     if not assignments:
         _diagnostic(report, "Error", 0, _tr("No MDP assignments found", "未找到 MDP 参数赋值。"))
     _finish(report, _tr("MDP | Assignments: {}", "MDP | 赋值项：{}").format(assignments))
@@ -280,7 +316,7 @@ def _packmol_restraint(report, line, key, values):
         _diagnostic(report, "Error", line, _tr("{} requires a positive size", "{} 的尺寸必须为正数。").format(shape))
 
 def packmol_check():
-    """Check Packmol structure and atoms blocks, required directives and common restraints."""
+    """Check Packmol file types, directives, structure and atoms blocks, and common restraints."""
     report = _report()
     structure = 0
     atoms = 0
@@ -337,8 +373,8 @@ def packmol_check():
                     _diagnostic(report, "Error", number, _tr("Expected a positive tolerance", "tolerance 必须为正数。"))
             elif key == "output" and not values:
                 _diagnostic(report, "Error", number, _tr("Expected an output file", "需要指定输出文件。"))
-            elif key == "filetype" and len(values) != 1:
-                _diagnostic(report, "Error", number, _tr("Expected one format after filetype", "filetype 后需要一个格式名称。"))
+            elif key == "filetype" and (len(values) != 1 or values[0].lower() not in _PACKMOL_FILETYPES):
+                _diagnostic(report, "Error", number, _tr("filetype must be one of: {}", "filetype 必须是以下格式之一：{}。").format(", ".join(_PACKMOL_FILETYPES)))
             elif key == "seed" and (len(values) != 1 or _integer(values[0]) == None):
                 _diagnostic(report, "Error", number, _tr("seed requires an integer", "seed 需要整数。"))
             elif key == "check" and values:
@@ -363,6 +399,12 @@ def packmol_check():
             if not structure:
                 _diagnostic(report, "Error", number, _tr("Restraint belongs inside a structure block", "约束应写在 structure 块内。"))
             _packmol_restraint(report, number, key, values)
+        elif key not in _PACKMOL_OTHER_DIRECTIVES:
+            suggestion = _PACKMOL_TYPO_DIRECTIVES.get(key)
+            if suggestion:
+                _diagnostic(report, "Error", number, _tr("Unrecognized Packmol directive {}; use {}", "无法识别 Packmol 指令 {}，应为 {}。").format(key, suggestion))
+            else:
+                _diagnostic(report, "Warning", number, _tr("Unrecognized Packmol directive {}; check spelling and version", "无法识别 Packmol 指令 {}，请核对拼写和 Packmol 版本。").format(key[:80]))
     if atoms:
         _diagnostic(report, "Error", atoms, _tr("atoms block has no matching end atoms", "atoms 块缺少对应的 end atoms。"))
     if structure:
@@ -805,6 +847,12 @@ _AMBER_RESIDUE_ARRAYS = ("RESIDUE_LABEL", "RESIDUE_POINTER")
 _AMBER_OPTIONAL_ARRAYS = ("ATOMIC_NUMBER", "AMBER_ATOM_TYPE", "RADII", "SCREEN")
 _AMBER_TEXT_ARRAYS = ("ATOM_NAME", "RESIDUE_LABEL", "AMBER_ATOM_TYPE")
 _AMBER_INT_ARRAYS = ("POINTERS", "ATOM_TYPE_INDEX", "RESIDUE_POINTER", "ATOMIC_NUMBER")
+# POINTERS offsets for the record count and parameter count, then the record width.
+_AMBER_INTERACTION_ARRAYS = {
+    "BONDS_INC_HYDROGEN": (2, 15, 3), "BONDS_WITHOUT_HYDROGEN": (12, 15, 3),
+    "ANGLES_INC_HYDROGEN": (4, 16, 4), "ANGLES_WITHOUT_HYDROGEN": (13, 16, 4),
+    "DIHEDRALS_INC_HYDROGEN": (6, 17, 5), "DIHEDRALS_WITHOUT_HYDROGEN": (14, 17, 5),
+}
 
 
 def _amber_format(line):
@@ -831,36 +879,88 @@ def _amber_format_line(rows):
     return 0
 
 
-def _amber_array(report, name, block, pointers = False):
+def _amber_integer_row(report, name, number, values, fields, offset, topology, previous):
+    if not topology or not fields:
+        return previous
+    width = len(fields[0])
+    atoms, types = topology[:2]
+    if name == "ATOM_TYPE_INDEX":
+        for column, value in enumerate(values):
+            if value != None and (value < 1 or value > types):
+                first = column * width + 1
+                _diagnostic(report, "Error", number, _tr("ATOM_TYPE_INDEX {} is outside 1–{} (NTYPES)", "ATOM_TYPE_INDEX 的值 {} 超出 1–{}（NTYPES）的范围。").format(value, types), (first, first + len(fields[column])))
+    elif name == "RESIDUE_POINTER":
+        for column, value in enumerate(values):
+            if value == None:
+                continue
+            first = column * width + 1
+            if offset + column == 0 and value != 1:
+                _diagnostic(report, "Error", number, _tr("The first RESIDUE_POINTER must be 1", "第一个 RESIDUE_POINTER 必须为 1。"), (first, first + len(fields[column])))
+            elif value < 1 or value > atoms or value <= previous:
+                _diagnostic(report, "Error", number, _tr("RESIDUE_POINTER {} must increase within 1–{} (NATOM)", "RESIDUE_POINTER 的值 {} 必须在 1–{}（NATOM）范围内递增。").format(value, atoms), (first, first + len(fields[column])))
+            if 1 <= value and value <= atoms:
+                previous = max(previous, value)
+    return previous
+
+def _amber_bonded_fields(report, name, rows, first_line, width, topology):
+    _, parameter_index, size = _AMBER_INTERACTION_ARRAYS[name]
+    atom_max = topology[0] - 1
+    parameters = topology[parameter_index]
+    # Atom indices are zero-based coordinate offsets. A negative third or
+    # fourth dihedral offset carries AMBER flags.
+    rules = [(0, atom_max, 3)] * (size - 1)
+    if size == 5:
+        rules[2] = (-atom_max, atom_max, 3)
+        rules[3] = rules[2]
+    rules.append((1, parameters, 1))
+    count, invalid, issues = _check_fixed_width_integers(rows, width, rules, "%COMMENT", _REPORT_LIMIT)
+    for location, field, value in issues:
+        row, first, end = location
+        if value == None:
+            message = _tr("Invalid integer field in {}", "{} 中的整数字段无效。").format(name)
+        elif field == size - 1:
+            message = _tr("{} parameter index {} is outside 1–{}", "{} 的参数索引 {} 超出 1–{} 的范围。").format(name, value, parameters)
+        else:
+            message = _tr("{} has invalid atom offset {} for {} atoms", "{} 中的原子偏移 {} 对于 {} 个原子无效。").format(name, value, topology[0])
+        _diagnostic(report, "Error", first_line + row, message, (first, end))
+    report["Error"] += invalid - len(issues)
+    return count
+
+def _amber_array(report, name, block, topology = ()):
     number, rows, format_line = block
     layout = _amber_format(rows[format_line - 1]) if format_line else None
     if not layout:
         _diagnostic(report, "Error", number + format_line, _tr("Expected a supported %FORMAT for {}", "{} 需要受支持的 %FORMAT。").format(name))
         return None
     kind, width = layout
-    expected = "a" if name in _AMBER_TEXT_ARRAYS else "i" if name in _AMBER_INT_ARRAYS else "edfg"
+    expected = "a" if name in _AMBER_TEXT_ARRAYS else "i" if name in _AMBER_INT_ARRAYS or name in _AMBER_INTERACTION_ARRAYS else "edfg"
     if kind not in expected:
         _diagnostic(report, "Error", number + format_line, _tr("Unexpected field type for {} in %FORMAT", "{} 的 %FORMAT 字段类型错误。").format(name))
         return None
+    if name in _AMBER_INTERACTION_ARRAYS:
+        return _amber_bonded_fields(report, name, rows[format_line:], number + format_line + 1, width, topology)
     count = 0
     pointer_values = []
+    previous = 0
     for offset, raw in enumerate(rows[format_line:], format_line + 1):
         if raw.startswith("%COMMENT") or not raw.strip():
             continue
         fields = _amber_fields(raw, width)
-        count += len(fields)
         if kind != "a":
             values = [_integer(field.strip()) for field in fields] if kind == "i" else [_fortran_number(field) for field in fields]
             if None in values:
                 label = _tr("integer", "整数") if kind == "i" else _tr("numeric", "数值")
                 _diagnostic(report, "Error", number + offset, _tr("Invalid {} field in {}", "{}字段无效，所在段：{}。").format(label, name))
-            if pointers:
+            if name == "POINTERS":
                 pointer_values.extend(values)
-    return pointer_values if pointers else count
+            elif name in ("ATOM_TYPE_INDEX", "RESIDUE_POINTER"):
+                previous = _amber_integer_row(report, name, number + offset, values, fields, count, topology, previous)
+        count += len(fields)
+    return pointer_values if name == "POINTERS" else count
 
 
 def prmtop_check():
-    """Check an AMBER percent-flag topology (.prmtop, .parm7). Checks POINTERS and common atom and residue arrays."""
+    """Check AMBER PRMTOP/Parm7 array counts, atom types, residue boundaries and bonded references."""
     report = _report()
     source = text()
     pieces = source.split("\n%FLAG")
@@ -885,21 +985,30 @@ def prmtop_check():
         _diagnostic(report, "Error", 0, _tr("Missing %FLAG POINTERS", "缺少 %FLAG POINTERS。"))
         _finish(report, _tr("AMBER topology | Sections: {}", "AMBER 拓扑 | 段数：{}").format(len(blocks)))
         return
-    pointers = _amber_array(report, "POINTERS", blocks["POINTERS"], pointers = True)
+    pointers = _amber_array(report, "POINTERS", blocks["POINTERS"])
     if pointers == None or len(pointers) < 30 or None in pointers or pointers[0] <= 0 or pointers[11] <= 0:
         _diagnostic(report, "Error", blocks["POINTERS"][0], _tr("Expected at least 30 POINTERS integers with positive NATOM and NRES", "POINTERS 至少需要 30 个整数，且 NATOM 和 NRES 必须为正数。"))
         _finish(report, _tr("AMBER topology | Sections: {}", "AMBER 拓扑 | 段数：{}").format(len(blocks)))
         return
     atoms = pointers[0]
     residues = pointers[11]
-    for name in _AMBER_ATOM_ARRAYS + _AMBER_RESIDUE_ARRAYS + _AMBER_OPTIONAL_ARRAYS:
+    if pointers[1] <= 0:
+        _diagnostic(report, "Error", blocks["POINTERS"][0], _tr("NTYPES in POINTERS must be positive", "POINTERS 中的 NTYPES 必须为正数。"))
+    for name in _AMBER_ATOM_ARRAYS + _AMBER_RESIDUE_ARRAYS + _AMBER_OPTIONAL_ARRAYS + tuple(_AMBER_INTERACTION_ARRAYS):
+        interaction = _AMBER_INTERACTION_ARRAYS.get(name)
+        expected = residues if name in _AMBER_RESIDUE_ARRAYS else atoms
+        if interaction:
+            count_index, parameter_index, size = interaction
+            if min(pointers[count_index], pointers[parameter_index]) < 0:
+                _diagnostic(report, "Error", blocks["POINTERS"][0], _tr("POINTERS counts for {} must be nonnegative", "POINTERS 中 {} 的计数不能为负数。").format(name))
+                continue
+            expected = pointers[count_index] * size
         block = blocks.get(name)
         if block == None:
-            if name not in _AMBER_OPTIONAL_ARRAYS:
+            if name not in _AMBER_OPTIONAL_ARRAYS and expected:
                 _diagnostic(report, "Error", 0, _tr("Missing %FLAG {}", "缺少 %FLAG {}。").format(name))
             continue
-        count = _amber_array(report, name, block)
-        expected = residues if name in _AMBER_RESIDUE_ARRAYS else atoms
+        count = _amber_array(report, name, block, topology = pointers)
         if count != None and count != expected:
             _diagnostic(report, "Error", block[0], _tr("{} contains {} fields, expected {} from POINTERS", "{} 中有 {} 个字段，POINTERS 指定的数量是 {}。").format(name, count, expected))
     _finish(report, _tr("AMBER topology | Sections: {} | Atoms: {} | Residues: {}", "AMBER 拓扑 | 段数：{} | 原子数：{} | 残基数：{}").format(len(blocks), atoms, residues))

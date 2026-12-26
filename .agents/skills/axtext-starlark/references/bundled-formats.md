@@ -26,7 +26,9 @@ Keep the read-only checks in [simulation.star](../../../../src/ui/console/simula
 marks and their removal for the eight format checks.
 
 - For GROMACS MDP, accept empty assignment values and embedded equals signs
-  in values such as preprocessor definitions.
+  in values such as preprocessor definitions. For explicit `tc-grps`,
+  compare both list lengths to the group count. Keep `nsteps = -1` valid
+  and apply the positive `dt` rule to dynamics integrators.
 - For GROMACS topologies, start atom numbering at 1 for each local
   `[ moleculetype ]`. Compare local interaction indices against a known atom
   count. The `[ intermolecular_interactions ]` section uses system-wide indices.
@@ -39,8 +41,17 @@ marks and their removal for the eight format checks.
   fields. Full-width negative fields can touch, and odd atom counts leave
   three values on the last row of each block. Preserve the blank title and
   optional replica temperature when checking restart headers.
+- For AMBER topologies, the without-hydrogen bonded array sizes use MBONA,
+  MTHETA, and MPHIA. Interpret the atom fields as zero-based coordinate
+  offsets in multiples of three. The third and fourth dihedral offsets
+  can carry a sign. Use the host's fixed-width scan for bonded arrays.
+  Iterating their fields in Starlark exhausted the execution budget on
+  existing sample topologies. Keep the AMBER rules and diagnostics in
+  `simulation.star`.
 - For Packmol, an omitted `number` can result in a warning underline on its
-  structure declaration even when the error count is zero.
+  structure declaration even when the error count is zero. The `filetype`
+  values are `pdb`, `xyz`, and `tinker`. Unknown directives can depend on
+  the Packmol version, so warn unless the checker has a concrete correction.
 - For PDB residue checks, retain the insertion code in `MODRES` matching and
   split peptide segments at `TER` even when the chain ID repeats. Keep
   terminal template guidance informational when the coordinate file lacks
