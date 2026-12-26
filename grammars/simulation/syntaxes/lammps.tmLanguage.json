@@ -1,0 +1,49 @@
+{
+  "name": "LAMMPS Input",
+  "scopeName": "source.lammps",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.lammps",
+      "match": "#.*$"
+    },
+    {
+      "name": "string.quoted.triple.lammps",
+      "begin": "\"\"\"",
+      "end": "\"\"\""
+    },
+    {
+      "name": "string.quoted.double.lammps",
+      "begin": "\"",
+      "end": "\"|$"
+    },
+    {
+      "name": "string.quoted.single.lammps",
+      "begin": "'",
+      "end": "'|$"
+    },
+    {
+      "match": "^\\s*([a-z_][a-z_0-9]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.lammps"
+        }
+      }
+    },
+    {
+      "name": "variable.other.lammps",
+      "match": "\\$(?:\\{[^}]+\\}|\\([^)]*\\)|[a-zA-Z0-9_])"
+    },
+    {
+      "name": "constant.language.lammps",
+      "match": "\\b(?:yes|no|none|NULL|INF|EDGE)\\b"
+    },
+    {
+      "name": "constant.numeric.lammps",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?(?![\\w.])"
+    },
+    {
+      "name": "keyword.operator.continuation.lammps",
+      "match": "&\\s*$"
+    }
+  ]
+}

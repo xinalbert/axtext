@@ -463,6 +463,12 @@ search. Use Tab for completion or run `help leap_check`, `help top_check`, or an
 | `inpcrd_check` | AMBER ASCII coordinate or restart files. Checks atom count, fixed-width coordinates and any velocity and box records. |
 | `prmtop_check` | AMBER `%FLAG` and `%FORMAT` records, array counts from `POINTERS`, atom types, residue boundaries, and bond, angle, and dihedral references. |
 | `packmol_check` | File types, global directives, `structure` and `atoms` blocks, molecule counts, `pbc` bounds, and common restraints. Warns when an unrecognized directive may depend on the Packmol version. |
+| `gro_check` | GROMACS GRO atom counts per frame, fixed-width coordinates and velocities, and 3- or 9-component box vectors. Supports variable precision and concatenated frames. |
+| `mdin_check` | AMBER MDIN namelist delimiters and common numerical values. Accepts group masks after the namelists. |
+| `lammps_check` | LAMMPS command continuation, quotes, and literal `units`, `dimension`, `timestep`, and `run` arguments. |
+| `cp2k_check` | CP2K section nesting, named endings, and local `@IF`, `@ENDIF`, `@INCLUDE`, and `@SET` syntax. |
+| `namd_check` | Common literal NAMD timestep, temperature, run, and minimization values. Accepts Tcl expressions and commands for evaluation by NAMD. |
+| `qe_check` | Quantum ESPRESSO `pw.x` namelists, literal atom and species counts, cell vectors, k-point grids, and k-point list lengths. |
 
 The commands read the active document. For GROMACS, axtext checks literal
 rows outside conditional blocks and accepts ITP fragments that rely on their
@@ -475,9 +481,14 @@ tests the loaded unit with the available parameters. Packmol `check` tests its
 loaded structures and packing input. The AMBER commands check each text file
 individually.
 
-Syntax highlighting is selected from the extension or a format-specific name
-such as `leap.in` or `packmol.inp`. For other `.in` or `.inp` filenames, choose
-**AMBER LEaP** or **Packmol** under **Set Syntax…**.
+Syntax highlighting follows the extension or a format-specific name. Examples
+include `leap.in`, `packmol.inp`, `in.lammps`, `in.lj`, `input.cp2k.inp`,
+`namd.conf`, `silicon.pw.in`, `system.gro`, and `mdin`. Use **Set Syntax…**
+for shared extensions such as `.in`, `.inp`, and `.conf`.
+
+Diagnostics suggest local edits and leave the document intact. Run the
+simulation tool to evaluate variables and Tcl expressions, expand external
+includes, and validate model-dependent settings.
 
 The PDB report locates residues by chain, residue number, insertion code, and
 model. The parent shown in a note, such as `MSE` with parent `MET`, comes

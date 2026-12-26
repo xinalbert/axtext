@@ -1,0 +1,38 @@
+{
+  "name": "GROMACS GRO",
+  "scopeName": "text.gromacs-gro",
+  "patterns": [
+    {
+      "match": "^([ 0-9+-]{5})(.{5})(.{5})([ 0-9+-]{5})(?=\\s*[+-]?\\d*\\.)",
+      "captures": {
+        "1": {
+          "name": "constant.numeric.residue.gro"
+        },
+        "2": {
+          "name": "entity.name.residue.gro"
+        },
+        "3": {
+          "name": "entity.name.atom.gro"
+        },
+        "4": {
+          "name": "constant.numeric.atom.gro"
+        }
+      }
+    },
+    {
+      "match": "\\b(t\\s*=)\\s*((?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.]))",
+      "captures": {
+        "1": {
+          "name": "keyword.other.time.gro"
+        },
+        "2": {
+          "name": "constant.numeric.time.gro"
+        }
+      }
+    },
+    {
+      "name": "constant.numeric.gro",
+      "match": "(?:[+-]|(?<![\\w.]))(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    }
+  ]
+}

@@ -23,7 +23,28 @@ current record.
 
 Keep the read-only checks in [simulation.star](../../../../src/ui/console/simulation.star).
 `bundled_simulation_checks_report_line_numbers_and_preserve_documents` checks
-marks and their removal for the eight format checks.
+marks and their removal. The
+`bundled_simulation_input_checks_accept_native_syntax_and_locate_errors` test
+covers the engine inputs, GRO, and MDIN, including help and completion.
+
+- Use a specific suffix or filename for syntax associations that share
+  `.in`, `.inp`, or `.conf`. The grammar test checks that generic inputs
+  and an existing `in.py` retain their own associations.
+- GRO frames can have blank titles. Infer the coordinate width from the
+  decimal positions and accept concatenated frames. Velocity fields use the
+  same width with one additional decimal place. The native scan covers large
+  coordinate files within the plugin budget and returns bounded field issues
+  for localization in Starlark.
+- LAMMPS `run 0` and NAMD `run norepeat <steps>` are valid. Accept LAMMPS
+  substitutions and NAMD Tcl expressions without evaluating them. CP2K
+  accepts local `&END` without a name. Resolve include-dependent sections
+  and conditional input in CP2K.
+- In AMBER MDIN and Quantum ESPRESSO namelists, a slash in a quoted value
+  leaves the namelist open. MDIN can contain group masks after its
+  namelists. For Quantum ESPRESSO, `K_POINTS gamma` has no grid row and
+  `ATOMIC_POSITIONS crystal_sg` can describe symmetry-reduced positions.
+  Use a name-to-position map for namelist ordering. The bundled Starlark
+  runtime has no tuple `index()` method.
 
 - For GROMACS MDP, accept empty assignment values and embedded equals signs
   in values such as preprocessor definitions. For explicit `tc-grps`,

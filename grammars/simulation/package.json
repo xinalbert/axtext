@@ -66,6 +66,78 @@
           ".prmtop",
           ".parm7"
         ]
+      },
+      {
+        "id": "lammps",
+        "extensions": [
+          ".lammps.in",
+          ".lmp.in",
+          ".lmpin"
+        ],
+        "filenames": [
+          "in.lammps",
+          "in.lj",
+          "in.melt"
+        ],
+        "filenamePatterns": [
+          "lammps*.in"
+        ]
+      },
+      {
+        "id": "cp2k",
+        "extensions": [
+          ".cp2k",
+          ".cp2k.inp"
+        ],
+        "filenames": [
+          "cp2k.inp",
+          "cp2k.in"
+        ],
+        "filenamePatterns": [
+          "cp2k_*.inp"
+        ]
+      },
+      {
+        "id": "namd",
+        "extensions": [
+          ".namd",
+          ".namd.conf"
+        ],
+        "filenames": [
+          "namd.conf"
+        ]
+      },
+      {
+        "id": "amber-mdin",
+        "extensions": [
+          ".mdin",
+          ".sander.in",
+          ".pmemd.in"
+        ],
+        "filenames": [
+          "mdin",
+          "sander.in",
+          "pmemd.in"
+        ]
+      },
+      {
+        "id": "quantum-espresso",
+        "extensions": [
+          ".pwi",
+          ".pw.in",
+          ".qe.in"
+        ],
+        "filenames": [
+          "pw.in",
+          "qe.in",
+          "pwscf.in"
+        ]
+      },
+      {
+        "id": "gromacs-gro",
+        "extensions": [
+          ".gro"
+        ]
       }
     ],
     "grammars": [
@@ -103,6 +175,36 @@
         "language": "amber-topology",
         "scopeName": "text.amber-topology",
         "path": "./syntaxes/amber-topology.tmLanguage.json"
+      },
+      {
+        "language": "lammps",
+        "scopeName": "source.lammps",
+        "path": "./syntaxes/lammps.tmLanguage.json"
+      },
+      {
+        "language": "cp2k",
+        "scopeName": "source.cp2k",
+        "path": "./syntaxes/cp2k.tmLanguage.json"
+      },
+      {
+        "language": "namd",
+        "scopeName": "source.namd",
+        "path": "./syntaxes/namd.tmLanguage.json"
+      },
+      {
+        "language": "amber-mdin",
+        "scopeName": "source.amber-mdin",
+        "path": "./syntaxes/amber-mdin.tmLanguage.json"
+      },
+      {
+        "language": "quantum-espresso",
+        "scopeName": "source.quantum-espresso",
+        "path": "./syntaxes/quantum-espresso.tmLanguage.json"
+      },
+      {
+        "language": "gromacs-gro",
+        "scopeName": "text.gromacs-gro",
+        "path": "./syntaxes/gromacs-gro.tmLanguage.json"
       }
     ]
   }

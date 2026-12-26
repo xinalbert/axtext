@@ -1,0 +1,70 @@
+{
+  "name": "CP2K Input",
+  "scopeName": "source.cp2k",
+  "patterns": [
+    {
+      "name": "comment.line.cp2k",
+      "match": "[#!].*$"
+    },
+    {
+      "name": "string.quoted.double.cp2k",
+      "begin": "\"",
+      "end": "\"|$"
+    },
+    {
+      "name": "string.quoted.single.cp2k",
+      "begin": "'",
+      "end": "'|$"
+    },
+    {
+      "name": "keyword.control.preprocessor.cp2k",
+      "match": "^\\s*@[a-zA-Z_]+\\b"
+    },
+    {
+      "match": "(?i)^\\s*(&END)\\b(?:\\s+([A-Z_][A-Z_0-9-]*))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.section.cp2k"
+        },
+        "2": {
+          "name": "entity.name.section.cp2k"
+        }
+      }
+    },
+    {
+      "match": "(?i)^\\s*(&)([A-Z_][A-Z_0-9-]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.section.cp2k"
+        },
+        "2": {
+          "name": "entity.name.section.cp2k"
+        }
+      }
+    },
+    {
+      "name": "variable.other.cp2k",
+      "match": "\\$(?:\\{[^}]+\\}|[a-zA-Z_][a-zA-Z_0-9]*)"
+    },
+    {
+      "name": "constant.language.cp2k",
+      "match": "(?i)\\.(?:true|false|t|f)\\.|\\b(?:true|false|yes|no|on|off)\\b"
+    },
+    {
+      "name": "constant.numeric.cp2k",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    },
+    {
+      "name": "storage.type.unit.cp2k",
+      "match": "\\[[A-Za-z0-9_*/^+.-]+\\]"
+    },
+    {
+      "match": "^\\s*([a-zA-Z_][a-zA-Z_0-9-]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.other.parameter.cp2k"
+        }
+      }
+    }
+  ]
+}

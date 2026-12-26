@@ -8,6 +8,30 @@ _PDB_VARIANTS = {"ASH": "ASP", "GLH": "GLU", "LYN": "LYS", "CYM": "CYS", "CYX": 
 _PDB_CAPS = {"ACE": "N", "NME": "C", "NH2": "C"}
 _PDB_BACKBONE = ("N", "CA", "C")
 _REPORT_LIMIT = 20
+_GRO_ISSUES = {
+    "empty": ("No GRO frames found.", "未找到 GRO 帧。"),
+    "missing_count": ("Add the atom count on the line after this title.", "请在标题下一行补上原子数。"),
+    "bad_count": ("The atom count must be a nonnegative integer.", "原子数应为非负整数。"),
+    "short_frame": ("Fewer atom rows than declared here. Check the count and the end of the frame.", "原子记录少于此处声明的数量，请核对原子数和帧尾。"),
+    "missing_box": ("Add the box dimensions after the last atom row.", "请在最后一条原子记录后补上盒子尺寸。"),
+    "bad_box": ("Enter 3 or 9 finite box components separated by spaces. Also check the declared atom count.", "盒子应给出 3 个或 9 个以空格分隔的有限实数，也请核对声明的原子数。"),
+    "short_atom": ("Use four 5-column ASCII fields before the coordinates.", "坐标前应有四个 5 列宽的 ASCII 字段。"),
+    "bad_residue": ("Put the residue number in columns 1–5.", "请把残基序号放在第 1–5 列。"),
+    "bad_serial": ("Put the atom number in columns 16–20.", "请把原子序号放在第 16–20 列。"),
+    "missing_resname": ("Put the residue name in columns 6–10.", "请把残基名称放在第 6–10 列。"),
+    "missing_atomname": ("Put the atom name in columns 11–15.", "请把原子名称放在第 11–15 列。"),
+    "bad_coordinates": ("Use three aligned coordinates, optionally followed by three velocities.", "请写入三个定宽坐标，之后可跟三个速度分量。"),
+    "bad_velocity": ("Use the coordinate field width and one more decimal place for velocities.", "速度应与坐标字段等宽，并多保留一位小数。"),
+}
+_LAMMPS_UNITS = ("lj", "real", "metal", "si", "cgs", "electron", "micro", "nano")
+_NAMELIST_NUMBERS = {
+    "cntrl": {"nstlim": "nonnegative-int", "maxcyc": "nonnegative-int", "dt": "real"},
+    "system": {"nat": "positive-int", "ntyp": "positive-int", "ecutwfc": "real", "ecutrho": "real"},
+}
+_QE_GROUP_ORDER = {"control": 0, "system": 1, "electrons": 2, "ions": 3, "cell": 4}
+_QE_CARDS = ("ATOMIC_SPECIES", "ATOMIC_POSITIONS", "K_POINTS", "ADDITIONAL_K_POINTS", "CELL_PARAMETERS",
+             "CONSTRAINTS", "OCCUPATIONS", "ATOMIC_FORCES", "ATOMIC_VELOCITIES", "SOLVENTS", "HUBBARD")
+_QE_K_POINTS = ("tpiba", "automatic", "crystal", "gamma", "tpiba_b", "crystal_b", "tpiba_c", "crystal_c")
 _MDP_INTEGER_KEYS = ("nsteps", "nstlist", "nstlog", "nstenergy", "nstxout", "nstvout", "nstxout-compressed", "gen-seed")
 _MDP_REAL_KEYS = ("dt", "emtol", "emstep", "rlist", "rcoulomb", "rvdw", "gen-temp")
 _MDP_DYNAMICS = ("md", "md-vv", "md-vv-avek", "sd", "bd")
@@ -63,6 +87,337 @@ def _finish(report, summary):
     if report["note_count"] > len(report["notes"]):
         print(_tr("{} more notes omitted.", "另有 {} 条提示未显示。").format(report["note_count"] - len(report["notes"])))
     print(_tr("{} | Errors: {} | Warnings: {}", "{} | 错误：{} | 警告：{}").format(summary, report["Error"], report["Warning"]))
+
+def gro_check():
+    """Check GROMACS GRO coordinates, optional velocities, atom counts and box vectors."""
+    report = _report()
+    frames, errors, issues = _check_gro(text(), _REPORT_LIMIT)
+    for line, code, span in issues:
+        english, chinese = _GRO_ISSUES[code]
+        start, end = span
+        columns = (start, end) if start and end > start else (None, None)
+        _diagnostic(report, "Error", line, _tr(english, chinese), columns)
+    report["Error"] = errors
+    _finish(report, _tr("GROMACS GRO | Frames: {}", "GROMACS GRO | 帧数：{}").format(frames))
+
+def _input_code(line, comments, quote = "", escapes = False, triple = False):
+    # Keep a placeholder for each quoted argument and hide its delimiters.
+    if not quote and "'" not in line and '"' not in line and (not escapes or "\\" not in line):
+        for mark in comments.elems():
+            line = line.split(mark, 1)[0]
+        return line, quote
+    code = []
+    escaped = False
+    skip = 0
+    chars = list(line.elems())
+    for index, char in enumerate(chars):
+        if skip:
+            skip -= 1
+            continue
+        if escaped:
+            escaped = False
+        elif escapes and char == "\\":
+            escaped = True
+            if not quote:
+                code.append("~")
+        elif triple and char == '"' and quote in ("", '"""') and chars[index:index + 3] == ['"', '"', '"']:
+            skip = 2
+            if quote:
+                quote = ""
+            else:
+                quote = '"""'
+                code.append("~")
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in comments:
+            break
+        elif char in ("'", '"'):
+            quote = char
+            code.append("~")
+        else:
+            code.append(char)
+    return "".join(code), quote
+
+def _literal_rule(value, rule, number_parser):
+    if rule.endswith("-int"):
+        number = _integer(value)
+        return number != None and number >= (1 if rule == "positive-int" else 0)
+    number = number_parser(value)
+    return number != None and (rule != "positive" or number > 0) and (rule != "nonnegative" or number >= 0)
+
+def _input_usage(report, line, usage):
+    _diagnostic(report, "Error", line, _tr("Use {}", "请使用 {}。").format(usage))
+
+def lammps_check():
+    """Check LAMMPS inputs for command continuations, quotes, and common literal arguments."""
+    report = _report()
+    commands = 0
+    start = 0
+    code = ""
+    quote = ""
+    comment = False
+    lines = text().split("\n")
+    if not lines[-1]:
+        lines.pop()
+    for number, line in enumerate(lines, 1):
+        trailing = line.rstrip()
+        continues = trailing.endswith("&")
+        if comment or (not start and line.lstrip().startswith("#")):
+            comment = continues
+            continue
+        part, quote = _input_code(trailing[:-1] if continues else line, "#", quote, triple = True)
+        if not part.strip() and not start:
+            continue
+        start = start or number
+        code += part
+        if continues or quote == '"""':
+            continue
+        word = code.split()
+        if quote:
+            _diagnostic(report, "Error", start, _tr("Close the quoted LAMMPS argument.", "请闭合 LAMMPS 参数的引号。"))
+        elif word:
+            commands += 1
+            name = word[0]
+            literal = len(word) < 2 or ("$" not in word[1] and "~" not in word[1])
+            if literal and name in ("units", "dimension", "timestep", "run"):
+                value = word[1] if len(word) > 1 else ""
+                if name == "units" and (len(word) != 2 or value not in _LAMMPS_UNITS):
+                    _input_usage(report, start, "units " + "|".join(_LAMMPS_UNITS))
+                elif name == "dimension" and (len(word) != 2 or value not in ("2", "3")):
+                    _input_usage(report, start, "dimension 2|3")
+                elif name == "timestep" and (len(word) != 2 or not _literal_rule(value, "positive", parse_number)):
+                    _input_usage(report, start, "timestep <positive number>")
+                elif name == "run" and not _literal_rule(value, "nonnegative-int", parse_number):
+                    _input_usage(report, start, "run <nonnegative integer> [options]")
+        start = 0
+        code = ""
+        quote = ""
+    if start:
+        _diagnostic(report, "Error", start, _tr("Finish the continued LAMMPS command.", "请补齐 LAMMPS 的续行命令。"))
+    if not commands and not report["Error"]:
+        _diagnostic(report, "Error", 0, _tr("No LAMMPS commands found.", "未找到 LAMMPS 命令。"))
+    _finish(report, _tr("LAMMPS | Commands: {}", "LAMMPS | 命令数：{}").format(commands))
+
+def cp2k_check():
+    """Check CP2K input section nesting, named endings and local preprocessor directives."""
+    report = _report()
+    sections = []
+    conditions = []
+    count = 0
+    includes = False
+    conditional = False
+    source = text()
+    for number, line in enumerate(source.split("\n"), 1):
+        code, unused = _input_code(line, "#!")
+        word = code.split()
+        if not word:
+            continue
+        token = word[0].upper()
+        if token.startswith("@"):
+            if token == "@IF":
+                conditional = True
+                conditions.append(number)
+                if len(word) == 1:
+                    _input_usage(report, number, "@IF <condition>")
+            elif token == "@ENDIF":
+                if conditions:
+                    conditions.pop()
+                else:
+                    _diagnostic(report, "Error", number, _tr("@ENDIF needs a preceding @IF.", "@ENDIF 缺少对应的 @IF。"))
+                if len(word) > 1:
+                    _input_usage(report, number, "@ENDIF")
+            elif token == "@INCLUDE":
+                includes = True
+                if len(word) != 2:
+                    _input_usage(report, number, "@INCLUDE <file>")
+            elif token == "@SET" and len(word) < 3:
+                _input_usage(report, number, "@SET <variable> <value>")
+            continue
+        if conditions or not token.startswith("&"):
+            continue
+        if token == "&END":
+            if len(word) > 2:
+                _input_usage(report, number, "&END [section]")
+            if not sections:
+                _diagnostic(report, "Warning", number, _tr("No opening section in this file. Verify the parent input or add the matching section.", "本文件缺少对应的起始段。请核对父输入文件或补齐起始段。"))
+                continue
+            name, opened = sections.pop()
+            if len(word) > 1 and word[1].upper() != name and "$" not in word[1] and "$" not in name:
+                level = "Warning" if includes or conditional else "Error"
+                _diagnostic(report, level, number, _tr("Use &END {} to close the section opened on line {}.", "请使用 &END {} 结束第 {} 行开启的段。").format(name, opened))
+        elif token == "&":
+            _input_usage(report, number, "&<section>")
+        else:
+            sections.append((token[1:], number))
+            count += 1
+    for opened in conditions:
+        _diagnostic(report, "Error", opened, _tr("Add the matching @ENDIF.", "请补齐对应的 @ENDIF。"))
+    for name, opened in sections:
+        level = "Warning" if includes or conditional else "Error"
+        _diagnostic(report, level, opened, _tr("Add &END {} to close this section.", "请添加 &END {} 以结束此段。").format(name))
+    if not source.strip():
+        _diagnostic(report, "Error", 0, _tr("No CP2K input found.", "未找到 CP2K 输入内容。"))
+    _finish(report, _tr("CP2K | Sections: {}", "CP2K | 段数：{}").format(count))
+
+def namd_check():
+    """Check common literal settings and run/minimize arguments in a NAMD configuration."""
+    report = _report()
+    checked = 0
+    depth = 0
+    continued = False
+    quote = ""
+    for number, line in enumerate(text().split("\n"), 1):
+        line = line.strip()
+        if not line or (not quote and line.startswith("#")):
+            continue
+        simple = not (depth or continued or quote)
+        code, quote = _input_code(line, "#", quote, escapes = True)
+        continued = line.endswith("\\")
+        depth = max(0, depth + code.count("{") + code.count("[") - code.count("}") - code.count("]"))
+        code = code.rstrip().rstrip(";")
+        if not simple or continued or any([char in code for char in ("{", "}", "[", "]", ";", "$", "~")]):
+            continue
+        word = code.replace("=", " = ").split()
+        if not word:
+            continue
+        name = word[0].lower()
+        if name in ("run", "minimize", "numsteps", "timestep", "temperature"):
+            checked += 1
+            args = word[1:]
+            if args[:1] == ["="] and name not in ("run", "minimize"):
+                args = args[1:]
+            if name == "run" and args[:1] == ["norepeat"]:
+                args = args[1:]
+            if name in ("run", "minimize", "numsteps"):
+                rule, usage = "nonnegative-int", name + (" [norepeat]" if name == "run" else "") + " <steps>"
+            elif name == "timestep":
+                rule, usage = "positive", "timestep <positive fs>"
+            else:
+                rule, usage = "nonnegative", "temperature <nonnegative K>"
+            if len(args) != 1 or not _literal_rule(args[0], rule, parse_number):
+                _input_usage(report, number, usage)
+    _finish(report, _tr("NAMD | Literal settings checked: {}", "NAMD | 已检查字面参数数：{}").format(checked))
+
+def _namelist_input(report, source, dialect):
+    group = ""
+    opened = 0
+    quote = ""
+    count = 0
+    settings = {}
+    outside = []
+    qe = dialect == "Quantum ESPRESSO"
+    last_group = -1
+    for number, line in enumerate(source.split("\n"), 1):
+        code, quote = _input_code(line, "!", quote)
+        words = code.replace("/", " / ").replace(",", " , ").replace("=", " = ").split()
+        # Outside namelists, AMBER allows titles and group masks and pw.x has cards.
+        if not group and (not words or words[0][:1] not in ("&", "$")):
+            quote = ""
+            if words and qe and not code.lstrip().startswith("#"):
+                outside.append((number, code))
+            continue
+        for index, word in enumerate(words):
+            lower = word.lower()
+            name = lower[1:]
+            if lower in ("/", "&end", "$end"):
+                if group:
+                    group = ""
+            elif lower[:1] in ("&", "$") and name and not name.strip(_KEY_CHARS):
+                if group:
+                    _diagnostic(report, "Error", opened, _tr("Terminate &{} with / before the next namelist.", "请在下一段前用 / 结束 &{}。").format(group.upper()))
+                group = name
+                opened = number
+                count += 1
+                order = _QE_GROUP_ORDER.get(name) if qe else None
+                if order != None:
+                    if order <= last_group:
+                        _diagnostic(report, "Error", number, _tr("Check namelist order and duplicates: &CONTROL, &SYSTEM, &ELECTRONS, &IONS, &CELL.", "请核对 namelist 是否重复，并按 &CONTROL、&SYSTEM、&ELECTRONS、&IONS、&CELL 的顺序排列。"))
+                    last_group = max(order, last_group)
+            elif group and index + 1 < len(words) and words[index + 1] == "=":
+                rules = _NAMELIST_NUMBERS.get(group, {})
+                rule = rules.get(lower)
+                if rule and (dialect, group) in (("AMBER", "cntrl"), ("Quantum ESPRESSO", "system")):
+                    value = words[index + 2] if index + 2 < len(words) else ""
+                    if not value:
+                        # Fortran permits an assignment value on the following line.
+                        continue
+                    if not _literal_rule(value, rule, _fortran_number):
+                        _diagnostic(report, "Error", number, _tr("Check the numeric value or supply a number for {}.", "请检查 {} 的数值或补上数值。").format(lower))
+                    elif rule.endswith("-int"):
+                        settings[lower] = _integer(value)
+    if group:
+        _diagnostic(report, "Error", opened, _tr("Terminate &{} with / and close any quoted values.", "请闭合引号，并用 / 结束 &{}。").format(group.upper()))
+    if not count:
+        _diagnostic(report, "Error", 0, _tr("No Fortran namelist found. Start with &{}.", "未找到 Fortran namelist。请使用 &{} 开始。").format("CNTRL" if dialect == "AMBER" else "CONTROL"))
+    return count, settings, outside
+
+def mdin_check():
+    """Check AMBER MDIN namelists and common control values. Accepts group masks after the namelists."""
+    report = _report()
+    count, unused_settings, unused_rows = _namelist_input(report, text(), "AMBER")
+    _finish(report, _tr("AMBER MDIN | Namelists: {}", "AMBER MDIN | Namelist 数：{}").format(count))
+
+def _qe_check_card(report, card, header, mode, rows, settings):
+    size = {"ATOMIC_SPECIES": settings.get("ntyp"), "CELL_PARAMETERS": 3}.get(card)
+    if card == "ATOMIC_POSITIONS" and mode != "crystal_sg":
+        size = settings.get("nat")
+    if size != None and len(rows) < size:
+        _diagnostic(report, "Error", header, _tr("{} has {} rows. Supply {}.", "{} 有 {} 行，应提供 {} 行。").format(card, len(rows), size))
+    if card == "CELL_PARAMETERS":
+        for number, words in rows[:3]:
+            if len(words) != 3 or any([_fortran_number(word) == None for word in words]):
+                _input_usage(report, number, "CELL_PARAMETERS: <x> <y> <z>")
+    if card == "ATOMIC_SPECIES" and size != None:
+        for number, words in rows[:size]:
+            if len(words) != 3 or _fortran_number(words[1]) == None:
+                _input_usage(report, number, "ATOMIC_SPECIES: <label> <mass> <pseudopotential>")
+    if card == "ATOMIC_POSITIONS" and size != None:
+        for number, words in rows[:size]:
+            if len(words) not in (4, 7) or any([_integer(word) not in (0, 1) for word in words[4:]]):
+                _input_usage(report, number, "ATOMIC_POSITIONS: <label> <x> <y> <z> [<0|1> <0|1> <0|1>]")
+    if card in ("K_POINTS", "ADDITIONAL_K_POINTS"):
+        valid_modes = _QE_K_POINTS if card == "K_POINTS" else [item for item in _QE_K_POINTS if item not in ("gamma", "automatic")]
+        if mode not in valid_modes:
+            _input_usage(report, header, card + " {" + "|".join(valid_modes) + "}")
+        elif mode == "automatic":
+            if not rows:
+                _diagnostic(report, "Error", header, _tr("Add the grid dimensions and offsets after K_POINTS automatic.", "请在 K_POINTS automatic 下一行补上网格和偏移量。"))
+            else:
+                number, words = rows[0]
+                if len(words) != 6 or any([not _literal_rule(word, "positive-int", _fortran_number) for word in words[:3]]) or any([_integer(word) not in (0, 1) for word in words[3:]]):
+                    _input_usage(report, number, "K_POINTS automatic: <n1> <n2> <n3> <0|1> <0|1> <0|1>")
+        elif mode != "gamma":
+            if not rows or len(rows[0][1]) != 1 or not _literal_rule(rows[0][1][0], "positive-int", _fortran_number):
+                _diagnostic(report, "Error", rows[0][0] if rows else header, _tr("Provide the number of k-points before the list.", "请先写明 k 点数量，再列出各点。"))
+            elif len(rows) - 1 < _integer(rows[0][1][0]):
+                _diagnostic(report, "Error", rows[0][0], _tr("The k-point list has fewer rows than declared.", "k 点列表的实际行数少于声明数量。"))
+            else:
+                for number, words in rows[1:1 + _integer(rows[0][1][0])]:
+                    if len(words) != 4 or any([_fortran_number(word) == None for word in words]):
+                        _input_usage(report, number, card + ": <kx> <ky> <kz> <weight or segment count>")
+
+def qe_check():
+    """Check Quantum ESPRESSO pw.x namelists, species counts, cell vectors and k-point cards."""
+    report = _report()
+    count, settings, outside = _namelist_input(report, text(), "Quantum ESPRESSO")
+    card = ""
+    rows = []
+    header = 0
+    mode = ""
+    for number, code in outside:
+        word = code.split()
+        name = word[0].upper()
+        if name in _QE_CARDS:
+            if card:
+                _qe_check_card(report, card, header, mode, rows, settings)
+            card, header, rows = name, number, []
+            mode = code.lstrip()[len(word[0]):].strip().strip("({})").strip().lower() or "tpiba"
+        elif card:
+            rows.append((number, word))
+    if card:
+        _qe_check_card(report, card, header, mode, rows, settings)
+    _finish(report, _tr("Quantum ESPRESSO | Namelists: {}", "Quantum ESPRESSO | Namelist 数：{}").format(count))
 
 def _pdb_check_atom(report, number, line):
     if line[:6] not in ("ATOM  ", "HETATM") or len(line) < 54 or line[:66].strip(_PDB_ASCII):

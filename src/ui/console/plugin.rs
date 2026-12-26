@@ -183,6 +183,42 @@ const BUNDLED_COMMANDS: &[BundledCommand] = &[
         label: "plugins-packmol-check",
         help: "plugins-help-packmol-check",
     },
+    BundledCommand {
+        id: "plugin.built_in.lammps_check",
+        name: "lammps_check",
+        label: "plugins-lammps-check",
+        help: "plugins-help-lammps-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.cp2k_check",
+        name: "cp2k_check",
+        label: "plugins-cp2k-check",
+        help: "plugins-help-cp2k-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.namd_check",
+        name: "namd_check",
+        label: "plugins-namd-check",
+        help: "plugins-help-namd-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.qe_check",
+        name: "qe_check",
+        label: "plugins-qe-check",
+        help: "plugins-help-qe-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.gro_check",
+        name: "gro_check",
+        label: "plugins-gro-check",
+        help: "plugins-help-gro-check",
+    },
+    BundledCommand {
+        id: "plugin.built_in.mdin_check",
+        name: "mdin_check",
+        label: "plugins-mdin-check",
+        help: "plugins-help-mdin-check",
+    },
 ];
 
 pub(crate) struct Plugins {

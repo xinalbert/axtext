@@ -32,6 +32,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod gro;
+
 pub(in super::super) const TEXT_LIMIT: usize = 8 * 1024 * 1024;
 const HEAP_LIMIT: usize = 64 * 1024 * 1024;
 const TICK_LIMIT: u64 = 200_000;
@@ -645,6 +647,11 @@ fn editor_api(builder: &mut GlobalsBuilder) {
             .ok()
             .filter(|number| number.is_finite())
             .map_or(Value::new_none(), |number| heap.alloc(number)))
+    }
+
+    fn _check_gro(source: &str, limit: usize) -> anyhow::Result<gro::Scan> {
+        check_size(source.len())?;
+        Ok(gro::check(source, limit.min(OUTPUT_LIMIT)))
     }
 
     // Keep fixed-width scans in native code while the script supplies the

@@ -1,0 +1,57 @@
+{
+  "name": "NAMD Configuration",
+  "scopeName": "source.namd",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.namd",
+      "match": "#.*$"
+    },
+    {
+      "name": "string.quoted.double.namd",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.namd",
+          "match": "\\\\."
+        },
+        {
+          "name": "variable.other.namd",
+          "match": "\\$(?:\\{[^}]+\\}|[a-zA-Z_][\\w:]*(?:\\([^)]*\\))?)"
+        }
+      ]
+    },
+    {
+      "name": "variable.other.namd",
+      "match": "\\$(?:\\{[^}]+\\}|[a-zA-Z_][\\w:]*(?:\\([^)]*\\))?)"
+    },
+    {
+      "match": "(?i)^\\s*(run|minimize|if|else|elseif|for|foreach|while|set|proc|source|exit)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.tcl.namd"
+        }
+      }
+    },
+    {
+      "match": "^\\s*([a-zA-Z_][\\w:]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.other.parameter.namd"
+        }
+      }
+    },
+    {
+      "name": "constant.language.namd",
+      "match": "(?i)\\b(?:yes|no|on|off|true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.namd",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?(?![\\w.])"
+    },
+    {
+      "name": "punctuation.section.namd",
+      "match": "[\\[\\]{}]"
+    }
+  ]
+}

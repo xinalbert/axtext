@@ -559,6 +559,63 @@ mod tests {
                     ("# region", "comment."),
                 ][..],
             ),
+            (
+                "in.lj",
+                "source.lammps",
+                "timestep ${step} # integration step",
+                &[
+                    ("timestep", "keyword."),
+                    ("${step}", "variable."),
+                    ("# integration step", "comment."),
+                ][..],
+            ),
+            (
+                "cp2k_water.inp",
+                "source.cp2k",
+                "  &END FORCE_EVAL ! block",
+                &[
+                    ("&END", "keyword."),
+                    ("FORCE_EVAL", "entity."),
+                    ("! block", "comment."),
+                ][..],
+            ),
+            (
+                "sample.namd.conf",
+                "source.namd",
+                "coordinates \"$root/model#1.pdb\" # input",
+                &[
+                    ("coordinates", "keyword."),
+                    ("$root", "variable."),
+                    ("/model#1.pdb", "string."),
+                    ("# input", "comment."),
+                ][..],
+            ),
+            (
+                "silicon.pw.in",
+                "source.quantum-espresso",
+                "K_POINTS {automatic}",
+                &[("K_POINTS", "keyword."), ("automatic", "support.")][..],
+            ),
+            (
+                "sample.mdin",
+                "source.amber-mdin",
+                "dt = 2.0D-3, ! ps",
+                &[
+                    ("dt", "keyword."),
+                    ("2.0D-3", "constant.numeric."),
+                    ("! ps", "comment."),
+                ][..],
+            ),
+            (
+                "sample.GRO",
+                "text.gromacs-gro",
+                "    1SOL     OW    1   0.123  10.567-123.891",
+                &[
+                    ("SOL", "entity."),
+                    ("OW", "entity."),
+                    ("-123.891", "constant.numeric."),
+                ][..],
+            ),
         ] {
             assert_eq!(
                 catalog.scope(&Selection::Auto, Some(Path::new(file)), line),
@@ -590,16 +647,61 @@ mod tests {
             ("sample.RST7", "text.amber-coordinates"),
             ("sample.parm7", "text.amber-topology"),
             ("custom.leapin", "source.amber-leap"),
+            ("namd.conf", "source.namd"),
+            ("system.cp2k.inp", "source.cp2k"),
+            ("prod.lammps.in", "source.lammps"),
+            ("pw.in", "source.quantum-espresso"),
+            ("mdin", "source.amber-mdin"),
         ] {
             assert_eq!(
                 catalog.scope(&Selection::Auto, Some(Path::new(file)), ""),
                 Some(expected)
             );
         }
+        for file in ["other.inp", "other.in", "in.other"] {
+            assert_eq!(
+                catalog.scope(&Selection::Auto, Some(Path::new(file)), ""),
+                None
+            );
+        }
         assert_eq!(
-            catalog.scope(&Selection::Auto, Some(Path::new("other.inp")), ""),
-            None,
+            catalog.scope(&Selection::Auto, Some(Path::new("in.py")), ""),
+            Some("source.python"),
         );
+    }
+
+    #[test]
+    fn lammps_highlights_triple_quoted_strings_across_lines() {
+        let catalog = Catalog::load([Path::new(env!("CARGO_MANIFEST_DIR")).join("grammars")]);
+        let mut session = catalog.session("source.lammps").unwrap();
+        let mut state = session.initial_state();
+        for (index, (line, value, scope)) in [
+            (r#"print """first"#, "first", "string.quoted.triple.lammps"),
+            (
+                "# literal text",
+                "# literal text",
+                "string.quoted.triple.lammps",
+            ),
+            (
+                r#"closing""" # comment"#,
+                "# comment",
+                "comment.line.number-sign.lammps",
+            ),
+            ("run 0", "run", "keyword.control.lammps"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = session.tokenize_line(line, &state, index == 0, TokenizeOptions::default());
+            assert!(
+                result.tokens.iter().any(|token| {
+                    token.text(line).contains(value)
+                        && session.scope_names(token.scopes).contains(&scope)
+                }),
+                "{line}: {scope} for {value:?}"
+            );
+            state = result.state;
+        }
     }
 
     #[test]

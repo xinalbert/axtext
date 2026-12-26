@@ -1,0 +1,55 @@
+{
+  "name": "AMBER MDIN",
+  "scopeName": "source.amber-mdin",
+  "patterns": [
+    {
+      "name": "comment.line.exclamation.namelist",
+      "match": "!.*$"
+    },
+    {
+      "name": "string.quoted.single.namelist",
+      "begin": "'",
+      "end": "'(?!')",
+      "patterns": [
+        {
+          "name": "constant.character.escape.namelist",
+          "match": "''"
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.double.namelist",
+      "begin": "\"",
+      "end": "\"(?!\")",
+      "patterns": [
+        {
+          "name": "constant.character.escape.namelist",
+          "match": "\"\""
+        }
+      ]
+    },
+    {
+      "name": "keyword.control.namelist",
+      "match": "[&$][A-Za-z][\\w]*|/"
+    },
+    {
+      "match": "(?i)\\b([a-z][\\w]*(?:\\([^\\n()]*\\))?)\\s*(=)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.parameter.namelist"
+        },
+        "2": {
+          "name": "keyword.operator.assignment.namelist"
+        }
+      }
+    },
+    {
+      "name": "constant.language.namelist",
+      "match": "(?i)\\.(?:true|false|t|f)\\."
+    },
+    {
+      "name": "constant.numeric.namelist",
+      "match": "(?<![\\w.])[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eEdD][+-]?\\d+)?(?![\\w.])"
+    }
+  ]
+}
